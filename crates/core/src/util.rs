@@ -36,7 +36,7 @@ fn write_replacing(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
     std::fs::create_dir_all(parent).with_context(|| crate::tr!("无法创建目录 {}", "Can't create the folder {}", parent.display()))?;
     moment::before(What::Write, path).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", path.display()))?;
     let (tmp, mut file) = create_temp(path, private).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", path.display()))?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let written = file.write_all(bytes).and_then(|()| flush(&file));
     drop(file);
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
@@ -53,6 +53,16 @@ fn write_replacing(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
         let _ = dir.sync_all();
     }
     Ok(())
+}
+
+/// Flushes a file to the disk. Not one in a data folder that a test has for
+/// itself ([`crate::paths::with_data_dir`]): such tests write a hundred
+/// thousand files and can't tell whether they were flushed.
+fn flush(file: &std::fs::File) -> std::io::Result<()> {
+    match crate::paths::own_data_dir() {
+        Some(_) => Ok(()),
+        None => file.sync_all(),
+    }
 }
 
 /// A new temporary file beside `path`: `<name>.<process>-<n>.lntmp`, ending

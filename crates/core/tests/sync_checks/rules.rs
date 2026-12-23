@@ -176,7 +176,7 @@ fn is_console(line: &str) -> bool {
 
 /// Who keeps the saves of a game installed through Steam.
 fn mode(device: &Device) -> Option<StoreMode> {
-    device.entry().and_then(|g| g.store).map(|s| s.mode)
+    device.now().entry.as_ref().and_then(|g| g.store.as_ref()).map(|s| s.mode)
 }
 
 impl Model {
@@ -248,7 +248,7 @@ impl Model {
     /// What `device` has, if that is one save: its last making, of the one it
     /// had and the one it says it is at.
     fn node_on(&self, n: usize, device: &Device, here: &Here) -> Option<Node> {
-        let at = device.state().last_synced_id.and_then(|id| self.versions.get(&id));
+        let at = device.now().state.last_synced_id.as_ref().and_then(|id| self.versions.get(id));
         let mut known: Vec<&Node> = at.into_iter().chain(&self.on[n].last).collect();
         known.sort_by_key(|node| std::cmp::Reverse(node.len()));
         Self::node(here, known)
@@ -301,7 +301,7 @@ impl Model {
             self.restored(done, &had[done.who]);
         }
         for (on, device) in self.on.iter_mut().zip(&world.devices) {
-            let Some(line) = device.state().line.map(|l| l.dir().to_string()) else { continue };
+            let Some(line) = device.now().state.line.as_ref().map(|l| l.dir().to_string()) else { continue };
             on.forgot |= on.line.replace(line).is_some_and(|was| Some(was) != on.line);
         }
         let (old, new) = self.take_in(world, &had);
@@ -310,7 +310,7 @@ impl Model {
             self.chose(world, d, &had[d.who], &new)?;
         }
         for (n, had) in had.iter().enumerate() {
-            let now = world.devices[n].read();
+            let now = world.devices[n].now().saves.clone();
             let at = &had.last().unwrap().0;
             // Those of a device that synced some; a new one gets them like that.
             let gone = *at == Here::Nothing && was[n].synced;
@@ -422,7 +422,7 @@ impl Model {
     /// say which: it is at the version it was to restore, as that was, or not.
     fn may_not_have_restored(&mut self, world: &World, done: &Done) {
         let (Some(save), None) = (&done.said.restored, &done.said.outcome) else { return };
-        let at = world.devices[done.who].state().last_synced_id.and_then(|id| self.versions.get(&id).cloned());
+        let at = world.devices[done.who].now().state.last_synced_id.as_ref().and_then(|id| self.versions.get(id).cloned());
         if let Some(at) = at.filter(|at| save_of(at) == save) {
             self.on[done.who].last = Some(at);
         }
@@ -458,7 +458,7 @@ impl Model {
             cloud.insert(path.clone(), version);
         }
         for (n, device) in world.devices.iter().enumerate() {
-            let waiting: BTreeMap<String, Here> = device.waiting().into_iter().map(|(id, hashes)| (id, self.whose(hashes))).collect();
+            let waiting: BTreeMap<String, Here> = device.now().waiting.iter().map(|(id, hashes)| (id.clone(), self.whose(hashes.clone()))).collect();
             new.extend(waiting.iter().map(|(id, here)| New { id: id.clone(), here: here.clone(), by: Some(n) }));
             self.on[n].waiting = waiting;
         }
@@ -474,8 +474,8 @@ impl Model {
     }
 
     /// The user of device `n` saw both and went on with `one`: it goes on from
-    /// the `other` now. An older one that is taken again is made again. What
-    /// the device made of it in this step is that.
+    /// the `other` now. An older one that they had is made again. What the
+    /// device made of it in this step is that.
     fn goes_with(&mut self, n: usize, one: &Node, other: &Node, new: &[New]) -> Node {
         let node = match self.goes_on(other, one) {
             true => self.again(save_of(one), [one.clone(), other.clone()]),
@@ -521,8 +521,13 @@ impl Model {
                     if !self.is_kept(&mine) {
                         return wrong(Rule::Lost, format!("{name} took {theirs}, and {mine} wasn't kept"));
                     }
-                    let theirs = self.goes_with(n, &theirs, &mine, new);
-                    let now = world.devices[n].read();
+                    // The newest is taken as it is: what they had is only
+                    // kept beside when they went back to it.
+                    let theirs = match self.goes_on(&mine, &theirs) {
+                        true => theirs,
+                        false => self.goes_with(n, &theirs, &mine, new),
+                    };
+                    let now = world.devices[n].now().saves.clone();
                     // The game may have written again since.
                     let written = had.len() > 1 && had.last().is_some_and(|(here, _)| *here == now);
                     if now.saves() == [save_of(&theirs)] {
@@ -571,9 +576,11 @@ impl Model {
                 return wrong(Rule::Torn, format!("{name} had {was} and has {now}"));
             }
             Here::One(save) if matches!(was, Here::One(_)) => {
-                let restored = done.who == n && done.said.restored.as_deref() == Some(save);
+                // The user went back to it: restored it, or chose it over this.
+                let chose = |a: &Asked| a.took == Some(Side::Cloud) && a.mine == *was && self.versions.get(&a.shown).is_some_and(|s| save_of(s) == save);
+                let back = done.who == n && (done.said.restored.as_deref() == Some(save) || done.said.asked.iter().any(chose));
                 let newer = |of: &str| self.from.keys().chain([save]).filter(|k| save_of(k) == save).any(|s| self.goes_on(s, of));
-                if let Some(mine) = mine.iter().find(|m| !restored && !newer(m)) {
+                if let Some(mine) = mine.iter().find(|m| !back && !newer(m)) {
                     return wrong(Rule::Replaced, format!("{name} had {mine} and has {now}, which doesn't go on from it"));
                 }
             }
@@ -737,7 +744,7 @@ impl Model {
             _ => {}
         }
         on.synced |= mine.is_some() && matches!(done.said.outcome, Some(Outcome::UpToDate | Outcome::Uploaded { .. } | Outcome::Pulled { .. }));
-        let at = world.devices[n].state().last_synced_id.and_then(|id| self.versions.get(&id).cloned());
+        let at = world.devices[n].now().state.last_synced_id.as_ref().and_then(|id| self.versions.get(id).cloned());
         let steams = self.on[n].mode == Some(StoreMode::Backup);
         if steams || matches!(done.act, Act::AddAgain | Act::Import | Act::CardIn) || done.said.ended || done.said.error.is_some() {
             self.on[n].forgot = true;
@@ -754,7 +761,7 @@ impl Model {
     fn look_at_outcome(&self, world: &World, done: &Done) -> Result<(), Wrong> {
         let (name, on) = (self.name(done.who), &self.on[done.who]);
         let in_cloud = |id: &String| self.cloud.values().any(|v| v.entry.id == *id);
-        let beside = world.devices[done.who].left_beside();
+        let beside = world.devices[done.who].now().beside.clone();
         if let (Some(save), Some(_)) = (&done.said.restored, &done.said.outcome) {
             let (save, line) = (Here::One(save.clone()), self.lines_of(world).swap_remove(done.who));
             let newest = self.lines().into_iter().filter(|(all, _)| all[0].line == line);
@@ -820,7 +827,7 @@ impl Model {
             let all: Vec<String> = on.waiting.values().map(Here::to_string).collect();
             let has = |left: &&Node| matches!(on.here, Here::One(_)) && on.last.as_ref() == Some(left);
             match on.left.as_ref().filter(has).filter(|left| !self.is_in_cloud(left)) {
-                _ if world.devices[n].state().conflict.is_some() => None,
+                _ if world.devices[n].now().state.conflict.is_some() => None,
                 _ if !all.is_empty() => Some(format!("{} still waits on {}, which is online", all.join(", "), self.name(n))),
                 left => left.map(|left| format!("{} is online and has {left}, which isn't in the cloud and doesn't wait for it either", self.name(n))),
             }
@@ -839,7 +846,7 @@ impl Model {
         let lines = self.lines_of(world);
         for n in synced() {
             let (name, on) = (self.name(n), &self.on[n]);
-            if world.devices[n].state().conflict.is_some() || !on.waiting.is_empty() {
+            if world.devices[n].now().state.conflict.is_some() || !on.waiting.is_empty() {
                 return wrong(Rule::Stuck, format!("{name} still has a question open or something waiting"));
             }
             if let Some(other) = synced().find(|&m| lines[m] == lines[n] && self.on[m].here != on.here) {
@@ -863,12 +870,13 @@ impl Model {
     /// of its own for a game that hasn't synced yet, whatever it looked at.
     fn lines_of(&self, world: &World) -> Vec<String> {
         let line = |device: &Device| {
-            let state = device.state();
-            if state.last_synced_id.is_none() && state.pending.is_empty() && device.config().independent_saves {
+            let now = device.now();
+            let state = &now.state;
+            if state.last_synced_id.is_none() && state.pending.is_empty() && now.config.independent_saves {
                 return format!("{}'s own", device.who.name);
             }
-            let noted = state.line.map(|l| l.dir().to_string());
-            let at = state.last_synced_id.unwrap_or_default();
+            let noted = state.line.as_ref().map(|l| l.dir().to_string());
+            let at = state.last_synced_id.clone().unwrap_or_default();
             noted.or_else(|| self.cloud.values().find(|v| v.entry.id == at).map(|v| v.line.clone())).unwrap_or_default()
         };
         world.devices.iter().map(line).collect()
@@ -878,10 +886,10 @@ impl Model {
     /// way.
     pub fn ending(&self, world: &World) -> String {
         let lines = self.lines_of(world);
-        let synced = |n: usize| world.devices[n].state().last_synced_id.is_some();
+        let synced = |n: usize| world.devices[n].now().state.last_synced_id.is_some();
         let one = |n: usize| {
             let with = (0..n).find(|&m| synced(m) && synced(n) && lines[m] == lines[n]).map(|m| format!(", with {}", self.name(m)));
-            let asked = if world.devices[n].state().conflict.is_some() { ", is asked" } else { "" };
+            let asked = if world.devices[n].now().state.conflict.is_some() { ", is asked" } else { "" };
             format!("{} has {}, {} waiting{}{asked}", self.name(n), self.on[n].here, self.on[n].waiting.len(), with.unwrap_or_default())
         };
         (0..self.on.len()).map(one).collect::<Vec<_>>().join("; ")

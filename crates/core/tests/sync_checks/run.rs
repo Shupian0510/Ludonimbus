@@ -155,7 +155,7 @@ impl Run {
     }
 
     fn step(&mut self, step: &Step) -> Result<(), Wrong> {
-        self.new.push((0..self.devices.len()).filter(|&n| self.world.devices[n].state().last_synced_id.is_none()).collect());
+        self.new.push((0..self.devices.len()).filter(|&n| self.world.devices[n].now().state.last_synced_id.is_none()).collect());
         let Step::Do { who, act, trouble } = step else {
             let Step::Days(days) = step else { unreachable!() };
             self.world.days(*days);

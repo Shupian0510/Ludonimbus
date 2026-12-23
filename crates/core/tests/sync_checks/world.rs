@@ -258,6 +258,21 @@ pub struct Device {
     cut_short: Arc<AtomicBool>,
     /// The page that is open, and the saves here when it was made.
     page: Arc<Mutex<Option<(Here, StatusReport)>>>,
+    now: Arc<Mutex<Option<Arc<Now>>>>,
+}
+
+/// What a device was left with by the last act.
+pub struct Now {
+    pub saves: Here,
+    /// What replacing the saves left beside them.
+    pub beside: Vec<String>,
+    pub state: state::GameState,
+    /// The versions that wait here for the cloud: their ids and their files'
+    /// hashes.
+    pub waiting: Vec<(String, Vec<String>)>,
+    pub config: AppConfig,
+    /// The game in the library.
+    pub entry: Option<GameEntry>,
 }
 
 impl Device {
@@ -324,6 +339,7 @@ impl Device {
             offline: Arc::default(),
             cut_short: Arc::default(),
             page: Arc::default(),
+            now: Arc::default(),
         };
         device.here(|| {
             let settings = config::update(|c| {
@@ -403,10 +419,18 @@ impl Device {
         }))
     }
 
-    /// What replacing the saves left beside them.
-    pub fn left_beside(&self) -> Vec<String> {
-        let names = fs::read_dir(&self.saves).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
-        names.filter(|name| !name.ends_with(".sav")).collect()
+    /// What it is left with. Looked up once after an act: there are thousands
+    /// of them, and on Windows that takes most of the time.
+    pub fn now(&self) -> Arc<Now> {
+        let look = || {
+            let names = fs::read_dir(&self.saves).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+            let beside = names.filter(|name| !name.ends_with(".sav")).collect();
+            let key = &self.who.key;
+            let (state, waiting, config) = self.here(|| (state::game(key), sync::pending_metas(key), config::load().unwrap()));
+            let waiting = waiting.into_iter().map(|m| (m.id, m.files.into_iter().map(|f| f.hash).collect())).collect();
+            Arc::new(Now { saves: self.read(), beside, state, waiting, entry: config.game(key).cloned(), config })
+        };
+        self.now.lock().unwrap().get_or_insert_with(look).clone()
     }
 
     /// The game writes its saves.
@@ -419,24 +443,6 @@ impl Device {
         }
     }
 
-    pub fn state(&self) -> state::GameState {
-        self.here(|| state::game(&self.who.key))
-    }
-
-    pub fn entry(&self) -> Option<GameEntry> {
-        self.here(|| config::load().unwrap().game(&self.who.key).cloned())
-    }
-
-    pub fn config(&self) -> AppConfig {
-        self.here(|| config::load().unwrap())
-    }
-
-    /// The versions that wait here for the cloud: their ids and their files'
-    /// hashes.
-    pub fn waiting(&self) -> Vec<(String, Vec<String>)> {
-        self.here(|| sync::pending_metas(&self.who.key)).into_iter().map(|m| (m.id, m.files.into_iter().map(|f| f.hash).collect())).collect()
-    }
-
     /// The card with the saves is out.
     pub fn is_out(&self) -> bool {
         self.dir.join("card").exists()
@@ -447,9 +453,10 @@ impl Device {
     pub fn act(&self, act: &Act, plan: Option<(When, Happens)>) -> Said {
         // Adding the game again was cut short: the user sees that it is gone
         // and does it over.
-        if self.entry().is_none() {
+        if self.now().entry.is_none() {
             self.here(|| self.add_again(None)).unwrap();
         }
+        self.now.lock().unwrap().take();
         let moments = Moments::new([&self.home, &self.dir, &self.saves], &self.who.key, self.is_offline(), plan);
         let said = RefCell::new(Said::default());
         let watch = moments.clone();
