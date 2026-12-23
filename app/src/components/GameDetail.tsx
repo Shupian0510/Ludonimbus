@@ -6,7 +6,7 @@ import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
 import { sceneIs } from "../scene";
 import { detectedGroup, groupBySource } from "../source";
-import { notBackedUp, syncRuleOf, syncRuleText } from "../syncRule";
+import { notBackedUp, steamMayAsk, syncRuleOf } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
 import { GameBackupPanel } from "./GameBackup";
@@ -23,7 +23,8 @@ import { familyOf, UndoRow, useVersions, VersionSwitch, variantLabel } from "./S
 import { Progress } from "./Progress";
 import { SavePlaces } from "./SavePlaces";
 import { TakeOverDialog } from "./SteamCloud";
-import { SteamGamePanel, useOf, useSteamUse } from "./SteamGames";
+import { withSteamClosed } from "./steamAction";
+import { SteamGamePanel, useSteamUse } from "./SteamGames";
 import { SyncRow, useGameSync } from "./SyncRow";
 import { GameAchievements } from "./Achievements";
 import { useSaveActions } from "./saveActions";
@@ -37,30 +38,18 @@ const XBOX_DIR = /[\\/](XboxGames|WindowsApps|ModifiableWindowsApps)[\\/]/i;
 
 /**
  * Steam changes need Steam closed unless the Steam plugin makes them live:
- * tried as they are, then asked once and done with Steam closed (the
+ * tried as they are, then, when the backend says Steam runs (by its code,
+ * {@link withSteamClosed}), asked once and done with Steam closed (the
  * backend closes and reopens it). `okText` is said when it worked.
  */
 function useSteamAction(onChanged: () => Promise<void>) {
   const ui = useUi();
   return async (f: (closeSteam: boolean) => Promise<void>, okText: string) => {
     try {
-      await f(false);
+      if ((await withSteamClosed(ui, f)) === null) return;
       ui.toast(okText);
     } catch (e) {
-      const text = errorText(e);
-      if (!text.includes("STEAM_RUNNING")) {
-        ui.toast(text, "bad");
-        return;
-      }
-      const m = msg().steamAction;
-      const ok = await ui.confirm({ title: m.title, text: m.text, confirm: m.confirm });
-      if (!ok) return;
-      try {
-        await f(true);
-        ui.toast(okText);
-      } catch (e2) {
-        ui.toast(errorText(e2), "bad");
-      }
+      ui.toast(errorText(e), "bad");
     }
     await onChanged();
   };
@@ -222,7 +211,7 @@ export function GameDetail({
     [
       game.xboxContainers ? t.saves.xboxNote : "",
       tooNew ? t.saves.tooNew(tooNew) : "",
-      game.store && game.store.mode !== "managed" ? t.steamCloud.restoreNote : "",
+      steamMayAsk(game) ? t.steamCloud.restoreNote : "",
     ].filter(Boolean);
   const confirmWrite = async (title: string, notes: string[]) =>
     notes.length === 0 ||
@@ -265,12 +254,12 @@ export function GameDetail({
   // Saves missing here (deleted, or on a drive that isn't there): taking them back is the way too.
   const newerHere = check?.status === "cloudNewer" || check?.status === "canRestore" || check?.status === "savesMissing";
   const rule = syncRuleOf(game, overview.paused);
-  const ruleText = syncRuleText(rule);
   // A Steam game set to 「不备份」: Ludonimbus keeps nothing of it now; the main button backs it up again.
   const idle = notBackedUp(game);
+  // Without Steam Cloud's choices there is nothing to back up beside: Ludonimbus syncs it again.
+  const syncAgain = game.store?.shown.cloudChoices === false;
   const steamUse = useSteamUse(() => after());
-  const backUpAgain = () =>
-    steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: useOf(game.store!.mode, game.autoSync, true), cloudUsed: true }, "backup");
+  const backUpAgain = () => steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: "none" }, syncAgain ? "sync" : "backup");
 
   // 备份 / 打开存档文件夹 / 不再管理: the same actions as the card's menu in the save library.
   const actions = useSaveActions({
@@ -440,7 +429,7 @@ export function GameDetail({
   const versionLabel = me ? variantLabel(me) : "";
   const several = family.length > 1;
   const steamTone = !game.steam ? "off" : game.health.state === "ok" ? "ok" : game.health.state === "disabled" ? "off" : health.tone === "bad" ? "bad" : "warn";
-  /** Start it from Steam: its shortcut goes through Ludonimbus, which syncs before and after. */
+  /** Start it from Steam: its shortcut goes through Ludonimbus. */
   const startFromSteam = async () => {
     try {
       await api.launchGame(game.key);
@@ -492,10 +481,10 @@ export function GameDetail({
           ) : (
             <h1 title={game.name}>{game.name}</h1>
           )}
-          <span className={`hero-rule rule-${rule}`} title={t.syncRule.title}>
-            <Icon name={rule === "none" ? "cloud-off" : "sync"} size={14} />
-            {ruleText.text}
-            <Hint text={ruleText.hint} />
+          <span className={`hero-rule rule-${rule.rule}`} title={t.syncRule.title}>
+            <Icon name={rule.rule === "none" || rule.nobody ? "cloud-off" : "sync"} size={14} />
+            {rule.text}
+            <Hint text={rule.hint} />
           </span>
         </div>
       </div>
@@ -506,8 +495,8 @@ export function GameDetail({
       <div className="actionbar">
         {/* One word for it everywhere: 同步. Another device's update is taken (its saves missing here: restored from the cloud); otherwise it looks both ways. Uploading needs no button: it happens by itself. A Steam game set to 「不备份」 has nothing to sync: its one button about backups turns backing up on again (no named backup beside it: Ludonimbus leaves the game alone until then). */}
         {idle ? (
-          <Button kind="primary" icon="upload" onClick={backUpAgain} disabled={steamUse.busy !== null} title={t.steamUse.backupTitle}>
-            {t.steamUse.backupAgain}
+          <Button kind="primary" icon={syncAgain ? "sync" : "upload"} onClick={backUpAgain} disabled={steamUse.busy !== null} title={syncAgain ? t.steamUse.syncNoCloudTitle : t.steamUse.backupTitle}>
+            {syncAgain ? t.steamUse.sync : t.steamUse.backupAgain}
           </Button>
         ) : newerHere ? (
           <Button kind="primary" icon={check?.status === "cloudNewer" ? "sync" : "download"} onClick={takeNewer} disabled={game.running || conflict} busyText={g.syncing} title={t.policy.takeTitle}>
@@ -720,7 +709,7 @@ export function GameDetail({
             )}
           </section>
           {game.store ? (
-            <SteamGamePanel game={game} onChanged={() => after()} />
+            <SteamGamePanel game={game} changes={versionsKey} onChanged={() => after()} onStale={onChanged} />
           ) : (
             <section className={`panel steam-card${game.steam?.enabled ? " on" : ""}`}>
               <div className="panel-head">
@@ -745,7 +734,7 @@ export function GameDetail({
                 <>
                   <p className={`steam-state ${steamTone}`}>
                     <Icon name={steamTone === "ok" ? "check" : steamTone === "off" ? "info" : "warn"} size={15} />
-                    {game.health.state === "ok" ? g.steamStateOn : game.health.state === "disabled" ? g.steamStateOff : health.text}
+                    {game.health.state === "ok" ? (game.comes === "atLaunch" ? g.steamStateOn : g.steamStateThrough) : game.health.state === "disabled" ? g.steamStateOff : health.text}
                   </p>
                   {!overview.steamRunning && game.steam.name != null && game.steam.name !== game.steam.wanted && (
                     <p className="steam-state warn">
@@ -781,7 +770,7 @@ export function GameDetail({
                     </dl>
                     <span className="grow" />
                     {game.health.state === "ok" ? (
-                      <Button small icon="play" onClick={startFromSteam} disabled={game.running} title={g.startFromSteamTitle}>
+                      <Button small icon="play" onClick={startFromSteam} disabled={game.running} title={game.comes === "atLaunch" ? g.startFromSteamTitle : undefined}>
                         {g.startFromSteam}
                       </Button>
                     ) : (
@@ -890,7 +879,11 @@ export function GameDetail({
       {dialog === "takeover" && (
         <TakeOverDialog
           game={game}
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            // It may have stopped halfway: Steam Cloud off, the game not synced yet.
+            setDialog(null);
+            void after();
+          }}
           onDone={async () => {
             setDialog(null);
             await after();
@@ -1081,19 +1074,22 @@ function Config({
             <Hint text={t.source.fieldHint} />
           </div>
         </label>
-        <label>
-          <span>
-            {c.autoSync} <Hint text={c.autoSyncHint} />
-          </span>
-          <div className="row">
-            <Toggle
-              checked={game.autoSync}
-              onChange={(v) =>
-                api.updateGame(game.key, { autoSync: v }).then(onChanged, (e) => ui.toast(errorText(e), "bad"))
-              }
-            />
-          </div>
-        </label>
+        {/* A game Steam installed: its panel's choice says who syncs it (turned off here, nobody would, #327). */}
+        {!game.store && (
+          <label>
+            <span>
+              {c.autoSync} <Hint text={c.autoSyncHint} />
+            </span>
+            <div className="row">
+              <Toggle
+                checked={game.autoSync}
+                onChange={(v) =>
+                  api.updateGame(game.key, { autoSync: v }).then(onChanged, (e) => ui.toast(errorText(e), "bad"))
+                }
+              />
+            </div>
+          </label>
+        )}
         <label>
           <span>{c.uploadWhen}</span>
           <div className="row">

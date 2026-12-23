@@ -3,6 +3,7 @@
 //! (`plugin-millennium/`, bundled as a resource) so the cloud save status
 //! shows up on game pages inside Steam.
 
+use crate::commands::{blocking, CmdResult};
 use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::millennium::{self, Install};
 use ludonimbus_core::{config, logger, paths, steam};
@@ -10,12 +11,6 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager};
 use ts_rs::TS;
-
-type CmdResult<T> = std::result::Result<T, String>;
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> CmdResult<T> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?.map_err(|e| format!("{e:#}"))
-}
 
 fn log(msg: impl AsRef<str>) {
     logger::log("steam-plugin", msg);

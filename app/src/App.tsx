@@ -21,7 +21,7 @@ import { UpdateDialog } from "./components/Update";
 import { pluginStep, useUpdates } from "./components/updates";
 import { deckyPutIn } from "./components/decky";
 import { outcomeText } from "./format";
-import { notBackedUp } from "./syncRule";
+import { comesOf, notBackedUp } from "./syncRule";
 import { msg, useT } from "./i18n";
 import { importProgress } from "./importRun";
 import { useTauriEvent } from "./useTauriEvent";
@@ -324,9 +324,10 @@ export default function App({ onHandheld }: { onHandheld?: () => void }) {
     let n = 0;
     for (const g of overview.games) {
       if (g.running || notBackedUp(g)) continue;
-      const st = checks[g.key]?.status;
+      const check = checks[g.key];
+      const st = check?.status;
       const badHealth = ["changed", "runnerMoved", "shortcutMissing"].includes(g.health.state) || (!g.exeExists && !!g.exe);
-      const actionable = st === "conflict" || !!g.conflict || st === "savesMissing" || st === "error" || ((st === "cloudNewer" || st === "canRestore") && !g.autoPull) || badHealth;
+      const actionable = st === "conflict" || !!g.conflict || st === "savesMissing" || st === "error" || ((st === "cloudNewer" || st === "canRestore") && comesOf(g, check) === "byHand") || badHealth;
       if (actionable) n++;
     }
     return n;

@@ -7,7 +7,10 @@
 use crate::{busy, watcher};
 use anyhow::{anyhow, bail, Result};
 use ludonimbus_core::config::GameEntry;
+use ludonimbus_core::steamcloud;
 use ludonimbus_core::sync::{self, Ctx};
+use serde::Serialize;
+use ts_rs::TS;
 
 pub mod accounts;
 pub mod bigscreen;
@@ -30,10 +33,47 @@ pub(crate) use games::adopt_cloud_key;
 pub(crate) use overview::{cloud_only_views, playtime_view, CloudOnlyView, PlaytimeView, Playtimes};
 pub(crate) use steam::with_steam_closed;
 
-pub(crate) type CmdResult<T> = std::result::Result<T, String>;
+pub(crate) type CmdResult<T> = std::result::Result<T, CmdError>;
+
+/// What a command that failed sends the window: its words (every message it
+/// is made of, the outer one first) and, for an error about Steam a window
+/// acts on, its code ([`steamcloud::Code`]). A window decides by the code,
+/// never by the words: they may name a game or a folder called like a code.
+#[derive(Debug, Serialize, TS)]
+#[ts(rename = "CommandError")]
+pub(crate) struct CmdError {
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub code: Option<steamcloud::Code>,
+}
+
+impl From<anyhow::Error> for CmdError {
+    fn from(e: anyhow::Error) -> Self {
+        CmdError { code: steamcloud::Code::of(&e), message: format!("{e:#}") }
+    }
+}
+
+impl From<String> for CmdError {
+    fn from(message: String) -> Self {
+        CmdError { message, code: None }
+    }
+}
+
+impl From<&str> for CmdError {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+impl std::fmt::Display for CmdError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
 
 pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> CmdResult<T> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?.map_err(|e| format!("{e:#}"))
+    Ok(tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())??)
 }
 
 fn with_game<T>(key: &str, f: impl FnOnce(&Ctx, &GameEntry) -> Result<T>) -> Result<T> {
@@ -87,4 +127,27 @@ fn with_free_line<T>(key: &str, f: impl FnOnce(&Ctx, &GameEntry) -> Result<T>) -
 
 fn restoring_while_running() -> String {
     ludonimbus_core::tr!("游戏正在运行，请先退出游戏再恢复存档", "The game is running. Quit it before restoring saves")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A window gets the code of an error about Steam next to its words,
+    /// under a context too, and none for a game called like a code.
+    #[test]
+    fn a_failed_command_sends_its_code_apart() {
+        let running = CmdError::from(anyhow!("STEAM_RUNNING"));
+        assert_eq!(serde_json::to_value(&running).unwrap(), json!({ "message": "STEAM_RUNNING", "code": "STEAM_RUNNING" }));
+        let inside = CmdError::from(anyhow!("STEAM_RUNNING: Steam needs to be closed").context("Not switched to sync"));
+        assert_eq!(inside.code, Some(steamcloud::Code::SteamRunning));
+        assert_eq!(inside.message, "Not switched to sync: STEAM_RUNNING: Steam needs to be closed");
+        let named = CmdError::from(anyhow::Error::from(steamcloud::ChangedMeanwhile { game: "STEAM_RUNNING".into(), cloud_off: false }));
+        assert_eq!(named.code, None);
+        assert!(named.message.contains("STEAM_RUNNING"));
+        assert!(serde_json::to_value(&named).unwrap().get("code").is_none(), "no code at all, not a null one");
+        let words = CmdError::from("STEAM_RUNNING".to_string());
+        assert_eq!(serde_json::to_value(&words).unwrap(), json!({ "message": "STEAM_RUNNING" }));
+    }
 }

@@ -605,6 +605,39 @@ pub struct StoreLink {
     /// ([`crate::steamcloud::finish_wanted`]).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub wants_sync: bool,
+    /// Steam Cloud is off for the game for Ludonimbus's sake: it was taken
+    /// over from Steam Cloud, or a hand-over had a Steam plugin turn the
+    /// switch off and went no further (still backup only: nothing syncs it
+    /// until the hand-over is done or the switch is on again). Noted before
+    /// the switch is turned, and taken back when it reads on after that
+    /// (Steam didn't take it); gone once the game is given back to Steam
+    /// Cloud, once Steam turns the switch on again for Ludonimbus, or once
+    /// it is found on later ([`crate::steamcloud::recheck`]).
+    /// Steam Cloud goes on again when Ludonimbus lets go of the game
+    /// ([`crate::steamcloud::cloud_back`]). Older versions didn't note it
+    /// ([`crate::steamcloud::gives_cloud_back`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cloud_turned_off: bool,
+    /// When Steam itself (a Steam plugin) last said that the switch is off,
+    /// as it turned it or took the game over. Steam writes its files when it
+    /// closes: older than this, they can't tell how the switch is now
+    /// ([`crate::steamcloud::Unsure::NotWritten`]). Stays when the game is
+    /// given back without a plugin, as those files don't know that it was off,
+    /// and when files written since say that it is on: that the game has a
+    /// switch is known by it.
+    /// `None` when Steam's files said it (taken over with Steam closed), and
+    /// in what older versions left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud_turned_off_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl StoreLink {
+    /// Steam Cloud isn't off (any more), for Ludonimbus's sake or as Steam
+    /// said.
+    pub fn cloud_not_off(&mut self) {
+        self.cloud_turned_off = false;
+        self.cloud_turned_off_at = None;
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -696,6 +729,7 @@ impl Files {
     /// A file that can't be read (another program keeps it open) is an
     /// error: it isn't lost.
     fn read(&self) -> Result<Read> {
+        crate::moment::before(&self.config);
         let bytes = match util::read_retrying(&self.config) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Read::Missing),

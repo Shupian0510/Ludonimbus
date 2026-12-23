@@ -26,9 +26,9 @@ Click "Scan to sign in again" in Settings → Cloud and scan with the Quark app 
 
 They can be added to Steam. An Xbox game's own program is protected and can't be started by other programs, so Ludonimbus starts it through `gamelaunchhelper.exe` in the game folder and uploads saves after the game itself exits. When picking a program by hand, choose `gamelaunchhelper.exe` in the `Content` folder too. See [Add to Steam](../steam/add-to-steam.md#xbox).
 
-### Why does the scan say Steam Cloud already syncs some games?
+### Why does the scan list some games under "With Steam Cloud"?
 
-Those games are installed in Steam and Steam Cloud already syncs them, so Ludonimbus doesn't need to. If you uninstall one from Steam and play it on another store, it shows up under "Ready to add".
+Those games are installed in Steam and have Steam Cloud. While it is on, Steam syncs them, so Ludonimbus usually doesn't need to. If you uninstall one from Steam and play it on another store, it shows up under "Ready to add".
 
 ### What happens to my saves when I switch clouds?
 
@@ -74,7 +74,7 @@ When reporting a problem, the relevant log helps a lot (have a look first and re
 | "Test connection" reports a certificate error | The NAS has no trusted HTTPS certificate; use an `http://` address |
 | Jianguoyun / Nextcloud say the user name or password is wrong | They need an app password, not your sign-in password; see [WebDAV](../clouds/webdav.md) |
 | S3 says the bucket doesn't exist, or a signature error | Check the endpoint, region and bucket name; see [S3-compatible storage](../clouds/s3.md#troubleshooting) |
-| Starting from Steam doesn't sync | Check that "Steam auto-sync" on the game page says it syncs when started from Steam; click "Repair" if the shortcut was changed |
+| Starting from Steam doesn't sync | Check that "Steam auto-sync" on the game page says newer saves come down first when the game is started from Steam; click "Repair" if the shortcut was changed |
 | `ludonimbus-run.exe` can't be found | Reinstall Ludonimbus |
 | No cloud status in Steam | Make sure Ludonimbus is running in the tray; the status only shows in desktop mode and for games Ludonimbus manages; after a plugin update, restart Steam |
 | The Steam play bar says Ludonimbus isn't running | Open Ludonimbus (it stays in the tray when you close the window) |

@@ -16,6 +16,7 @@ import { keepsAlike, matchCloud, steamGame } from "../cloudMatch";
 import { bytes, duration, playtimeSources, playtimeTip } from "../format";
 import { startImport, useImportRows } from "../importRun";
 import { msg, useT } from "../i18n";
+import { steamChosen, steamPlan } from "../steamCloudBack";
 import { AccountPicker, useAccounts } from "./AddGame";
 import { importText } from "./CloudFound";
 import { CloudDevices, familyOf, type Member, variantLabel, VersionSwitch } from "./SaveLibrary";
@@ -88,10 +89,10 @@ export function CloudGameDetail({
     );
     return () => void (live = false);
   }, [game.key]);
-  // Steam Cloud keeps it (backing up is a choice), unless Steam says it has none.
-  const cloudUsed = steamApp?.cloudUsed ?? true;
+  // Steam Cloud keeps it (backing up is a choice), unless the backend says it doesn't: Ludonimbus syncs it then.
+  const cloudChoices = steamApp?.shown.cloudChoices ?? true;
   const [steamMode, setSteamMode] = useState<"backup" | "sync" | null>(null);
-  const mode = steamMode ?? (cloudUsed ? "backup" : "sync");
+  const mode = steamMode ?? (cloudChoices ? "backup" : "sync");
   const [taking, setTaking] = useState<{ key: string; name: string } | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
@@ -169,14 +170,16 @@ export function CloudGameDetail({
   const restoreSteam = async () => {
     const appid = steamInstall ? Number(steamInstall.id.slice("steam:".length)) : NaN;
     if (!Number.isInteger(appid)) return;
-    const m = msg().steamUse;
     try {
       const [d] = await api.steamCloudAdd([appid]);
       if (!d?.key || d.error) throw new Error(d?.error ?? "");
       forgetScan();
-      if (mode === "sync" && cloudUsed) return setTaking({ key: d.key, name: game.name });
-      if (mode === "sync") await api.updateGame(d.key, { autoSync: true });
-      ui.toast(mode === "sync" ? m.syncOn(game.name) : m.backupOn(game.name), "ok");
+      // Added backed up, or synced when Steam Cloud doesn't keep it.
+      const s = await api.steamCloudStatus(d.key);
+      if (mode === "sync" && steamPlan(s, "sync").first === "takeOver") return setTaking({ key: d.key, name: game.name });
+      const said = steamChosen(s.shown.now === "sync" ? "sync" : "backup", s.shown, game.name, false);
+      if (said.tone === "warn") ui.note(said.text, said.tone);
+      else ui.toast(said.text, said.tone);
       await onAdded(d.key);
     } catch (e) {
       ui.toast(errorText(e).replace(/^[A-Z_]+:\s*/, ""), "bad");
@@ -289,12 +292,12 @@ export function CloudGameDetail({
                 <div className="restore-steam">
                   <span className="muted small">{s.steamHow}</span>
                   <div className="seg seg-text steam-use" role="radiogroup" aria-label={s.steamHow}>
-                    {cloudUsed && (
+                    {cloudChoices && (
                       <button type="button" role="radio" aria-checked={mode === "backup"} className={mode === "backup" ? "on" : ""} title={u.backupTitle} onClick={() => setSteamMode("backup")}>
                         {u.backup}
                       </button>
                     )}
-                    <button type="button" role="radio" aria-checked={mode === "sync"} className={mode === "sync" ? "on" : ""} title={cloudUsed ? u.syncTitle : u.syncNoCloudTitle} onClick={() => setSteamMode("sync")}>
+                    <button type="button" role="radio" aria-checked={mode === "sync"} className={mode === "sync" ? "on" : ""} title={cloudChoices ? u.syncTitle : u.syncNoCloudTitle} onClick={() => setSteamMode("sync")}>
                       {u.sync}
                     </button>
                   </div>
@@ -320,7 +323,7 @@ export function CloudGameDetail({
           <div className="restore-foot">
             <span className="caption">
               <Icon name="shield" size={14} />
-              {chosen === "steam" ? (mode === "sync" ? (cloudUsed ? u.syncTitle : u.syncNoCloudTitle) : u.backupTitle) : game.source.kind === "xbox" ? s.restoreXbox : chosen === null && found ? s.restoreNeedsProgram : version ? s.restoreVersion : s.restoreSafe}
+              {chosen === "steam" ? (mode === "sync" ? (cloudChoices ? u.syncTitle : u.syncNoCloudTitle) : u.backupTitle) : game.source.kind === "xbox" ? s.restoreXbox : chosen === null && found ? s.restoreNeedsProgram : version ? s.restoreVersion : s.restoreSafe}
             </span>
             {chosen === "steam" ? (
               <Button kind="primary" icon={mode === "sync" ? "sync" : "cloud"} onClick={restoreSteam}>

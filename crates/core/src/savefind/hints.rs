@@ -568,7 +568,7 @@ pub fn steam_auto_cloud(userdata: &Path, appid: u32, places: &Places, install: O
         .map(|f| Hint {
             path: f.dir,
             files: f.files,
-            reason: crate::tr!("Steam 云在同步这里的存档（应用 {appid}）", "Steam Cloud syncs the saves here (app {appid})"),
+            reason: crate::tr!("Steam 云同步过这里的存档（应用 {appid}）", "Steam Cloud has synced the saves here (app {appid})"),
             likely: true,
             score: 320,
         })
@@ -584,7 +584,7 @@ pub fn steam_declared(userdata: &Path, appid: u32, places: &Places, install: Opt
     for account in subdirs(userdata) {
         for (f, _) in crate::autocloud::declared(&cloud, &name_of(&account), places, install) {
             if !out.iter().any(|h| h.path == f.dir && h.files == f.files) {
-                let reason = crate::tr!("Steam 云会同步这里的存档（应用 {appid}）", "Steam Cloud would sync the saves here (app {appid})");
+                let reason = crate::tr!("游戏让 Steam 云保管这里的存档（应用 {appid}）", "The game has Steam Cloud keep the saves here (app {appid})");
                 out.push(Hint { path: f.dir, files: f.files, reason, likely: true, score: 310 });
             }
         }

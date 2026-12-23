@@ -11,6 +11,8 @@
 //! - What became of the games played here is followed by [`Watch`].
 
 use crate::config::{AppConfig, GameEntry};
+use crate::snapshot::SnapshotSummary;
+use crate::standing::{Comes, Standing};
 use crate::state::{self, State};
 use crate::sync::{Status, StatusReport};
 use crate::{catchup, logger, paths, sync, tr, util};
@@ -152,26 +154,93 @@ pub fn ago(at: DateTime<Utc>) -> String {
 
 /// What to say about a game that is open here while another device moved on,
 /// and the version it is about: what is in the game's memory is the old
-/// progress, and what it saves goes another way.
-pub fn newer_elsewhere(g: &GameEntry, report: &StatusReport) -> Option<(String, String)> {
-    let head = report.head.as_ref()?;
+/// progress, and what it saves goes another way. That it gets here is only
+/// said where it does without the user (`comes`); taking it, or one of the
+/// two, in Ludonimbus works for every game. Nothing once syncing was paused:
+/// then neither does, and the background doesn't look any more.
+pub fn newer_elsewhere(report: &StatusReport, comes: Comes) -> Option<(String, String)> {
+    let head = report.head.as_ref().filter(|_| comes != Comes::Paused)?;
     let (device, when) = (&head.device_name, ago(head.created_at));
     let text = match report.status {
-        Status::CloudNewer if sync::pulls_by_itself(g) => tr!(
-            "{device} 上有更新的进度（{when}）。先退出游戏再启动，就会取回。",
-            "{device} has newer progress ({when}). Quit the game and start it again to get it."
+        Status::CloudNewer if comes == Comes::AtLaunch => tr!(
+            "{device} 上有更新的进度（{when}）。先退出游戏，再从 Steam 启动，就会取回。",
+            "{device} has newer progress ({when}). Quit the game and start it from Steam again to get it."
         ),
+        Status::CloudNewer if comes == Comes::InBackground => tr!(
+            "{device} 上有更新的进度（{when}）。先退出游戏，过几分钟会在后台取回，然后再启动。",
+            "{device} has newer progress ({when}). Quit the game, give it a few minutes to come in the background, then start the game again."
+        ),
+        // What it saves here goes on top of a game that is only backed up:
+        // that version is then one of the list, not one to get.
         Status::CloudNewer => tr!(
-            "{device} 上有更新的进度（{when}）。先退出游戏，在 Ludonimbus 里取回，再启动。",
-            "{device} has newer progress ({when}). Quit the game, get it in Ludonimbus, then start the game again."
+            "{device} 上有更新的进度（{when}）。先退出游戏，在 Ludonimbus 里选用那一份，再启动。",
+            "{device} has newer progress ({when}). Quit the game, choose that version in Ludonimbus, then start the game again."
         ),
         Status::Conflict => tr!(
-            "{device} 上也有新的进度（{when}），和这里的不一样。退出游戏后选用哪一份。",
-            "{device} has new progress too ({when}), which differs from what is here. Choose which to use after you quit."
+            "{device} 上也有新的进度（{when}），和这里的不一样。退出游戏后，在 Ludonimbus 里选用哪一份。",
+            "{device} has new progress too ({when}), which differs from what is here. After you quit, choose which to use in Ludonimbus."
         ),
         _ => return None,
     };
     Some((head.id.clone(), text))
+}
+
+/// The newer version in the cloud to notify the user of while the game is
+/// closed here: one that waits for them, as it doesn't get here by itself
+/// (`comes`: how such do).
+pub fn waits_for_you<'a>(g: &GameEntry, report: &'a StatusReport, comes: impl FnOnce() -> Comes) -> Option<&'a SnapshotSummary> {
+    let newer = report.head.as_ref().filter(|_| report.status == Status::CloudNewer)?;
+    (comes().of(g, report) == Comes::ByHand).then_some(newer)
+}
+
+/// Why a sync the user asked for isn't done while the game runs. What is new
+/// here goes up by itself after that where the game's auto-sync is on and
+/// syncing isn't paused; no more than that is promised.
+pub fn still_running(g: &GameEntry) -> String {
+    match g.auto_sync && !crate::pause::is_paused() {
+        true => tr!("游戏正在运行，退出游戏后会自动上传", "The game is running; its saves are uploaded after you quit"),
+        false => tr!("游戏正在运行，请先退出游戏", "The game is running. Quit it first"),
+    }
+}
+
+/// What is said when the background finds Steam Cloud on again for a game
+/// that Ludonimbus synced ([`crate::steamcloud::Polled::Demoted`]). Nothing of
+/// one that wasn't synced: it isn't backed up either, as the user chose.
+pub fn steam_cloud_again(g: &GameEntry) -> Option<String> {
+    g.auto_sync.then(|| tr!("Steam 云存档又打开了，之后只备份它的存档。", "Steam Cloud is on again; from now on its saves are only backed up."))
+}
+
+/// What the launch wrapper says when the sync after playing finds that both
+/// the saves here and the cloud's (`cloud`) are new. The next start asks which
+/// to use only where it syncs first ([`Standing::syncs_first`]): said after
+/// each session then. Elsewhere the user chooses in Ludonimbus, and hears of
+/// it once per version in the cloud.
+pub fn both_changed(cfg: &AppConfig, g: &GameEntry, cloud: &SnapshotSummary) -> Option<String> {
+    let (device, name) = (&cloud.device_name, &g.name);
+    if Standing::syncs_first_now(cfg, g) {
+        return Some(tr!(
+            "{device} 也上传了「{name}」的新存档，和这里的不一样。\n\n两份存档都已保存到云端。下次启动时会让你选择使用哪一份，也可以在 Ludonimbus 里处理。",
+            "{device} also uploaded new saves of \"{name}\", and they differ from the ones here.\n\nBoth are kept in the cloud. You'll be asked which one to use the next time you start the game, or you can sort it out in Ludonimbus."
+        ));
+    }
+    once(format!("conflict:{}", g.key), &cloud.id).then(|| {
+        tr!(
+            "{device} 也上传了「{name}」的新存档，和这里的不一样。\n\n两份存档都已保存到云端。在 Ludonimbus 里选择使用哪一份。",
+            "{device} also uploaded new saves of \"{name}\", and they differ from the ones here.\n\nBoth are kept in the cloud. Choose which one to use in Ludonimbus."
+        )
+    })
+}
+
+/// What the app in the tray says when a sync it did by itself found the same,
+/// and nobody was there to be asked: a title and a text. Once per version in
+/// the cloud, whoever tells it ([`both_changed`], [`Teller`]).
+pub fn nothing_written(g: &GameEntry, cloud_id: &str) -> Option<(String, String)> {
+    once(format!("conflict:{}", g.key), cloud_id).then(|| {
+        (
+            tr!("《{}》在两台设备上都改过", "{} changed on two devices", g.name),
+            tr!("没有自动写入。在 Ludonimbus 里选用哪一份", "Nothing was written by itself. Choose which to use in Ludonimbus"),
+        )
+    })
 }
 
 // ---------------------------------------------------------------------------

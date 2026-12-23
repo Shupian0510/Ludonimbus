@@ -1,9 +1,9 @@
 //! A system notification while the app sits in the tray
-//! (docs/archive/plan-positioning.md, section 6): a game that isn't brought up to
-//! date by itself (it doesn't start through Steam, `overview::auto_pull`)
-//! got newer saves on its own line in the cloud. One per game and cloud
-//! version; clicking it opens the app on the game's page, where 「取回」
-//! takes them. Turned off in Settings (`cloud_newer_notifications`).
+//! (docs/archive/plan-positioning.md, section 6): a game whose newer saves
+//! only the user takes ([`Comes::ByHand`]) got some on its own line in the
+//! cloud. One per game and cloud version; clicking it opens the app on the
+//! game's page, where 「取回」 takes them. Turned off in Settings
+//! (`cloud_newer_notifications`).
 //!
 //! Nothing is asked of the cloud for this: it goes by the checks that
 //! happen anyway (the library's checks after a game ends and every ten
@@ -13,13 +13,14 @@
 //! the library. The watcher's round of online auto-sync (`sync::auto`) checks
 //! the games another device just uploaded, so this works with the window
 //! hidden too; it also says when auto-sync brought saves here
-//! ([`auto_pulled`]), when it found a conflict ([`auto_conflict`]), and when
-//! another device moved on a game that is open here ([`while_open`]).
+//! ([`auto_pulled`]), when it or the sync after a game found a conflict
+//! ([`auto_conflict`]), and when another device moved on a game that is open
+//! here ([`while_open`]).
 
-use crate::commands::overview::auto_pull;
 use chrono::{DateTime, Utc};
 use ludonimbus_core::config::GameEntry;
-use ludonimbus_core::sync::{Status, StatusReport};
+use ludonimbus_core::standing::Comes;
+use ludonimbus_core::sync::StatusReport;
 use ludonimbus_core::{logger, notices, tr};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -54,13 +55,17 @@ fn looking(app: &AppHandle) -> bool {
     app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
 }
 
+/// Whether the Decky plugin shows here what the agent would tell
+/// ([`notices::Teller`]): the app is open in Game Mode.
+pub fn in_game_mode() -> bool {
+    cfg!(target_os = "linux") && notices::plugin_here()
+}
+
 /// After a check of game `g`: tell the user when its own line has a newer
-/// version that won't come by itself, once per version.
-pub fn after_check(app: &AppHandle, enabled: bool, g: &GameEntry, report: &StatusReport) {
-    if report.status != Status::CloudNewer || auto_pull(g) {
-        return;
-    }
-    let Some(head) = &report.head else { return };
+/// version that won't come by itself ([`notices::waits_for_you`]), once per
+/// version.
+pub fn after_check(app: &AppHandle, enabled: bool, g: &GameEntry, report: &StatusReport, comes: impl FnOnce() -> Comes) {
+    let Some(head) = notices::waits_for_you(g, report, comes) else { return };
     let newer = Newer { key: g.key.clone(), name: g.name.clone(), id: head.id.clone(), device: head.device_name.clone(), at: head.created_at };
     if !enabled || looking(app) {
         // Shown in the app (or not wanted): not told again later.
@@ -118,15 +123,16 @@ fn tell(app: &AppHandle, items: Vec<Newer>) {
     }
 }
 
-/// Online auto-sync (`sync::auto`) found the saves here and the cloud's
-/// both changed: nothing was written, and the game waits for the user's
-/// choice. Told while the app sits in the tray, once per cloud version.
+/// A sync in the background, after a game or of online auto-sync, found the
+/// saves here and the cloud's both changed: nothing was written, and the game
+/// waits for the user's choice. Told while the app sits in the tray, once per
+/// cloud version. In Game Mode [`notices::Teller`] says it, with the choice
+/// beside it ([`in_game_mode`]).
 pub fn auto_conflict(app: &AppHandle, enabled: bool, g: &GameEntry, cloud_id: &str) {
-    if !enabled || looking(app) || !notices::once(format!("conflict:{}", g.key), cloud_id) {
+    if !enabled || looking(app) || in_game_mode() {
         return;
     }
-    let title = tr!("《{}》在两台设备上都改过", "{} changed on two devices", g.name);
-    let body = tr!("没有自动写入。打开游戏选一份留下", "Nothing was written by itself. Open the game to choose which to keep");
+    let Some((title, body)) = notices::nothing_written(g, cloud_id) else { return };
     if let Err(e) = show(app, &title, &body, Some(g.key.clone())) {
         logger::log("notify", format!("the notification wasn't shown: {e:#}"));
     }
@@ -149,8 +155,8 @@ pub fn auto_pulled(app: &AppHandle, enabled: bool, g: &GameEntry, device: &str) 
 /// Another device moved on while the game is open here: what it goes on from
 /// is the old progress. Told once per version, also while the window is shown
 /// (the game is in front of it).
-pub fn while_open(app: &AppHandle, enabled: bool, g: &GameEntry, report: &StatusReport) {
-    let Some((id, text)) = notices::newer_elsewhere(g, report) else { return };
+pub fn while_open(app: &AppHandle, enabled: bool, g: &GameEntry, report: &StatusReport, comes: Comes) {
+    let Some((id, text)) = notices::newer_elsewhere(report, comes) else { return };
     if !enabled || !notices::once(format!("open:{}", g.key), &id) {
         return;
     }

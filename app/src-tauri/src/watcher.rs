@@ -23,7 +23,7 @@ use chrono::{DateTime, Utc};
 use ludonimbus_core::catchup::{self, Wrapper};
 use ludonimbus_core::localapi;
 use ludonimbus_core::news::{self, Told};
-use ludonimbus_core::notices::{self, Teller};
+use ludonimbus_core::notices::Teller;
 use ludonimbus_core::played::Sitting;
 use ludonimbus_core::playtime::{self, Via};
 use ludonimbus_core::snapshot::Trigger;
@@ -139,6 +139,20 @@ fn vdf_stamp(cfg: &config::AppConfig) -> Option<SystemTime> {
     cfg.games.iter().filter_map(|g| g.steam.as_ref()).filter_map(|l| std::fs::metadata(steam::shortcuts_path(&root, &l.account)).ok()?.modified().ok()).max()
 }
 
+/// A sync the tray did by itself is over: the window hears of it, and the
+/// user of a conflict, where that is on (`notify`): nobody was there to be
+/// asked ([`crate::notify::auto_conflict`]).
+fn finished(app: &AppHandle, notify: bool, g: &config::GameEntry, result: anyhow::Result<Outcome>) {
+    if let Ok(Outcome::Conflict { cloud, .. }) = &result {
+        crate::notify::auto_conflict(app, notify, g, &cloud.id);
+    }
+    let (outcome, error) = match result {
+        Ok(outcome) => (Some(outcome), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+    let _ = app.emit("sync-finished", SyncEvent { key: g.key.clone(), name: g.name.clone(), outcome, error });
+}
+
 /// Sync a game after it ran, on a thread of its own: a slow cloud never
 /// holds up noticing other games start and stop, nor their playtime. One
 /// sync of a game at a time: when this app syncs it already, this one is
@@ -165,10 +179,7 @@ fn background_sync(app: &AppHandle, cfg: &config::AppConfig, g: &config::GameEnt
         let ctx = Ctx::from_config(cfg);
         let result = sync::sync(&ctx, &g, Resolution::Auto, Trigger::Passive);
         logger::log("watcher", format!("{}: background sync {:?}", g.key, result.as_ref().map_err(|e| e.to_string())));
-        let _ = app.emit(
-            "sync-finished",
-            SyncEvent { key: g.key.clone(), name: g.name.clone(), outcome: result.as_ref().ok().cloned(), error: result.err().map(|e| format!("{e:#}")) },
-        );
+        finished(&app, ctx.cfg.cloud_newer_notifications, &g, result);
     });
 }
 
@@ -288,14 +299,12 @@ fn backlog_pass(app: &AppHandle, cfg: &config::AppConfig, owed: &[String], pendi
             Ok(None) => {}
             Ok(Some(out)) => {
                 logger::log("watcher", format!("{key}: post-exit (handed over) {out:?}"));
-                if out.is_final() {
-                    // What the wrapper would have done after it.
-                    if let Some(g) = cfg.game(key) {
-                        ludonimbus_core::achievements::after_exit(&ctx, g);
-                    }
-                    let _ = app.emit("sync-finished", SyncEvent { key: key.clone(), name: name(key), outcome: Some(out), error: None });
-                } else {
+                if !out.is_final() {
                     ok = false;
+                } else if let Some(g) = cfg.game(key) {
+                    // What the wrapper would have done after it.
+                    ludonimbus_core::achievements::after_exit(&ctx, g);
+                    finished(app, cfg.cloud_newer_notifications, g, Ok(out));
                 }
             }
             Err(e) => {
@@ -343,7 +352,9 @@ const UNWRAPPED_EACH: Duration = Duration::from_secs(60);
 /// Steam Cloud is still off first). One listing per game when there is
 /// nothing to do; less often with many such games and while the cloud
 /// can't be reached, as in [`Backlog`]. After the game, the usual sync of a
-/// game that ran outside the wrapper.
+/// game that ran outside the wrapper. Of the ones that aren't synced now, or
+/// whose hand-over stopped halfway, only Steam Cloud is checked, which asks
+/// the cloud nothing ([`steamcloud::polls`]).
 struct Unwrapped {
     next: Instant,
     pause: Duration,
@@ -380,14 +391,14 @@ impl Unwrapped {
         let games: Vec<config::GameEntry> = cfg
             .games
             .iter()
-            .filter(|g| g.auto_sync && g.store.as_ref().is_some_and(|s| s.mode == config::StoreMode::Managed && !s.wrapper))
+            .filter(|g| steamcloud::polls(g))
             .filter(|g| !playing.of(g) && !crate::busy::is_busy(&g.key) && !sync::sync_running(&g.key))
             .cloned()
             .collect();
         if games.is_empty() {
             return;
         }
-        self.floor = UNWRAPPED_EVERY.max(UNWRAPPED_EACH * games.len() as u32);
+        self.floor = UNWRAPPED_EVERY.max(UNWRAPPED_EACH * games.iter().filter(|g| g.auto_sync).count() as u32);
         self.next = Instant::now() + self.pause.max(self.floor);
         self.running.store(true, Ordering::SeqCst);
         let (app, cfg, running, last) = (app.clone(), cfg.clone(), self.running.clone(), self.last.clone());
@@ -408,7 +419,7 @@ impl Unwrapped {
                         if !out.is_final() {
                             ok = false;
                         }
-                        let _ = app.emit("sync-finished", SyncEvent { key: g.key.clone(), name: g.name.clone(), outcome: Some(out), error: None });
+                        finished(&app, ctx.cfg.cloud_newer_notifications, g, Ok(out));
                     }
                     Err(e) => {
                         logger::log("watcher", format!("{}: background sync (no wrapper) failed: {e:#}", g.key));
@@ -468,26 +479,21 @@ fn hear(app: &AppHandle, notify: bool, told: Told) {
             let _ = app.emit("library-changed", ());
         }
         Told::Synced(g, Ok(out)) => {
-            match out {
-                Outcome::Pulled { device, .. } => crate::notify::auto_pulled(app, notify, g, device),
-                Outcome::Conflict { .. } => {
-                    let cloud_id = ludonimbus_core::state::game(&g.key).conflict.map(|c| c.cloud_id).unwrap_or_default();
-                    crate::notify::auto_conflict(app, notify, g, &cloud_id);
-                }
-                _ => {}
+            if let Outcome::Pulled { device, .. } = out {
+                crate::notify::auto_pulled(app, notify, g, device);
             }
             if !matches!(out, Outcome::UpToDate | Outcome::NothingToSave) {
-                let _ = app.emit("sync-finished", SyncEvent { key: g.key.clone(), name: g.name.clone(), outcome: Some(out.clone()), error: None });
+                finished(app, notify, g, Ok(out.clone()));
             }
         }
         Told::Synced(_, Err(_)) => {}
         // Another device moved on: the tray says so (once per version).
-        Told::Checked { game, report, up } => {
+        Told::Checked { game, report, up, comes } => {
             sync::note_check(&game.key, report);
             if up {
-                crate::notify::while_open(app, notify, game, report);
+                crate::notify::while_open(app, notify, game, report, comes);
             } else {
-                crate::notify::after_check(app, notify, game, report);
+                crate::notify::after_check(app, notify, game, report, || comes);
             }
         }
     }
@@ -681,7 +687,7 @@ pub fn spawn(app: AppHandle) {
                 move |t| hear(&hearing, notify, t),
             );
             // In Game Mode with the app open: what the agent would tell there.
-            if cfg!(target_os = "linux") && notices::plugin_here() && !ludonimbus_core::pause::is_paused() {
+            if crate::notify::in_game_mode() && !ludonimbus_core::pause::is_paused() {
                 teller.look(&cfg, &open);
             }
 

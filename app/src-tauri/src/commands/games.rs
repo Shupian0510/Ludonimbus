@@ -11,7 +11,7 @@ use ludonimbus_core::discover::{self, Located};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::state;
 use ludonimbus_core::sync::{self, Ctx};
-use ludonimbus_core::{games, join, ludusavi, placement, savelib, spec};
+use ludonimbus_core::{games, join, ludusavi, notices, placement, savelib, spec, steamcloud};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -103,8 +103,7 @@ pub async fn import_games(app: tauri::AppHandle, items: Vec<cloudimport::Item>) 
                 while crate::busy::is_busy(&g.key) && since.elapsed() < Duration::from_secs(60) {
                     std::thread::sleep(Duration::from_millis(200));
                 }
-                let running = ludonimbus_core::tr!("游戏正在运行，退出游戏后会自动同步", "The game is running; saves sync after you quit");
-                let _busy = hold_free(g, running)?;
+                let _busy = hold_free(g, notices::still_running(g))?;
                 sync::sync_with(ctx, g, resolution, Trigger::SyncNow, gate)
             },
             &|p| {
@@ -158,6 +157,8 @@ pub async fn update_game(key: String, patch: GamePatch) -> CmdResult<()> {
                 join::forget(&ctx, g)?;
             }
         }
+        // Where Steam's files are, for a game Steam installed that stops being synced.
+        let cfg = config::load()?;
         games::update_game(&key, |g| {
             // A new name to show: the first rename keeps the old one as the name it is matched by
             // (versions, save locations, artwork; `games::rename`). Steam's follows (`steam_rename`).
@@ -186,6 +187,9 @@ pub async fn update_game(key: String, patch: GamePatch) -> CmdResult<()> {
                 g.args = a;
             }
             if let Some(a) = patch.auto_sync {
+                if !a {
+                    steamcloud::may_stop_syncing(&cfg, g)?;
+                }
                 g.auto_sync = a;
             }
             if let Some(v) = patch.upload_on_game_exit {
@@ -217,8 +221,10 @@ pub async fn place_saves_here(key: String, folder: String) -> CmdResult<()> {
     blocking(move || placement::place_here(&key, Path::new(&folder)).map(|_| ())).await
 }
 
+/// What became of Steam Cloud for the game, which Ludonimbus may have had
+/// off ([`steamcloud::cloud_back`]).
 #[tauri::command]
-pub async fn remove_game(key: String) -> CmdResult<()> {
+pub async fn remove_game(key: String) -> CmdResult<steamcloud::CloudBack> {
     blocking(move || games::remove(&key)).await
 }
 

@@ -2,7 +2,7 @@
 // the library's filter and order): A picks, B closes. And a yes-or-no
 // question as a big-screen dialog, for the few things that ask first.
 import { Fragment, ReactNode, useCallback, useState } from "react";
-import { errorText } from "../api";
+import { closingSteamIfAsked } from "../errors";
 import { Icon } from "../components/ui";
 import { msg } from "../i18n";
 import { Dialog } from "./Dialog";
@@ -95,16 +95,11 @@ export function useAsk(): { ask: (q: Question) => Promise<boolean>; dialog: Reac
 
 /**
  * A change to Steam's files needs Steam closed unless the Steam plugin makes
- * it live: tried as it is first, then asked once and done with Steam closed
- * (Ludonimbus closes and reopens it). `null`: the user said no.
+ * it live: tried as it is first, then, when the backend says Steam runs (by
+ * its code, {@link closingSteamIfAsked}), asked once and done with Steam
+ * closed (Ludonimbus closes and reopens it). `null`: the user said no.
  */
-export async function withSteamClosedAsk<T>(ask: (q: Question) => Promise<boolean>, f: (closeSteam: boolean) => Promise<T>): Promise<T | null> {
-  try {
-    return await f(false);
-  } catch (e) {
-    if (!errorText(e).includes("STEAM_RUNNING")) throw e;
-    const m = msg().steamAction;
-    if (!(await ask({ title: m.title, text: m.text, confirm: m.confirm }))) return null;
-    return await f(true);
-  }
+export function withSteamClosedAsk<T>(ask: (q: Question) => Promise<boolean>, f: (closeSteam: boolean) => Promise<T>): Promise<T | null> {
+  const m = msg().steamAction;
+  return closingSteamIfAsked(() => ask({ title: m.title, text: m.text, confirm: m.confirm }), f);
 }

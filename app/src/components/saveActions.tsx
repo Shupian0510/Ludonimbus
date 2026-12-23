@@ -14,7 +14,8 @@ import { withActivity } from "../activity";
 import { api, errorText, seenOf, type GameView, type Outcome, type StatusReport } from "../api";
 import { outcomeText } from "../format";
 import { msg } from "../i18n";
-import { notBackedUp } from "../syncRule";
+import { removalCloudNote, removedToast } from "../steamCloudBack";
+import { comesOf, notBackedUp, steamMayAsk } from "../syncRule";
 import { withSteamClosed } from "./steamAction";
 import { focusAnchor, type MenuItem, useUi } from "./ui";
 
@@ -24,7 +25,7 @@ export function writeNotes(game: GameView, check: StatusReport): string[] {
   return [
     game.xboxContainers ? t.saves.xboxNote : "",
     check.tooNew ? t.saves.tooNew(check.tooNew) : "",
-    game.store && game.store.mode !== "managed" ? t.steamCloud.restoreNote : "",
+    steamMayAsk(game) ? t.steamCloud.restoreNote : "",
   ].filter(Boolean);
 }
 
@@ -53,7 +54,7 @@ export function cardAction(game: GameView, check?: StatusReport): CardAction | n
   if (!check || game.running || notBackedUp(game)) return null;
   if (check.status === "conflict" || game.conflict) return { kind: "compare", label: msg().library.openGame };
   if (check.status === "savesMissing" || check.status === "canRestore") return plainlyOlder(game, check) ? { kind: "restore", label: msg().savelib.addTitle } : { kind: "compare", label: msg().library.openGame };
-  if (check.status === "cloudNewer" && !game.autoPull) return plainlyOlder(game, check) ? { kind: "sync", label: a.sync } : { kind: "compare", label: msg().library.openGame };
+  if (check.status === "cloudNewer" && comesOf(game, check) === "byHand") return plainlyOlder(game, check) ? { kind: "sync", label: a.sync } : { kind: "compare", label: msg().library.openGame };
   return null;
 }
 
@@ -126,17 +127,21 @@ export function useSaveActions({
       const c = msg().game.config;
       // The Steam shortcut Ludonimbus made for it goes with it; one the user made stays.
       const created = !!game.steam?.created;
+      // The control that asked, taken before anything waits.
+      const anchor = focusAnchor();
+      // Steam Cloud off for Ludonimbus's sake: on again, or how to (#344).
+      const cloud = await removalCloudNote(game);
       const ok = await ui.confirm({
         title: c.removeTitle(game.name),
-        text: c.removeText + (created ? c.removeSteamToo : ""),
+        text: c.removeText + cloud + (created ? c.removeSteamToo : ""),
         confirm: c.remove,
-        anchor: focusAnchor(),
+        anchor,
       });
       if (!ok) return false;
       try {
         if (created && (await withSteamClosed(ui, (close) => api.steamRemoveGame(game.key, close).then(() => true))) === null) return false;
-        await api.removeGame(game.key);
-        ui.toast(c.removed);
+        const done = removedToast(await api.removeGame(game.key));
+        ui.toast(done.text, done.tone);
         await onChanged([]);
         return true;
       } catch (e) {

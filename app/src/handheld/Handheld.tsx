@@ -29,10 +29,10 @@ import { steamable } from "../components/gameTags";
 import { cmpOf, ConvertChip, Delta, DeviceChip, learnDeviceKinds, Pill, PlatformMark, PlayDelta, playedOf, SaveCard, SaveCompare, Side, Stat, When } from "../components/kit";
 import { Badge, Icon, Spinner, useUi } from "../components/ui";
 import { useUpdates } from "../components/updates";
-import { bytes, dateTime, duration, outcomeText, statusInfo } from "../format";
+import { bytes, dateTime, duration, outcomeText } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
-import { notBackedUp } from "../syncRule";
+import { gameStatus, steamMayAsk, syncRuleOf } from "../syncRule";
 import { useTauriEvent } from "../useTauriEvent";
 import { useWindowVisible } from "../useWindowVisible";
 import { AddGames } from "./AddGames";
@@ -268,13 +268,9 @@ function cardStatus(c: Card): { tone: "ok" | "warn" | "bad" | "info" | "muted"; 
   const g = c.main.game;
   return g?.running
     ? { tone: "info", label: t.library.running, icon: "play" }
-    : g && notBackedUp(g)
-      ? { tone: "muted", label: t.library.idle, icon: "eye" }
-      : g?.lastCheck
-        ? statusInfo(g.lastCheck.status, g.lastCheck.localFiles)
-        : g
-          ? { tone: "muted", label: t.library.notChecked, icon: "clock" }
-          : { tone: "muted", label: t.savelib.cloudOnly, icon: "cloud" };
+    : g
+      ? gameStatus(g, g.lastCheck)
+      : { tone: "muted", label: t.savelib.cloudOnly, icon: "cloud" };
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -771,8 +767,8 @@ function Game({
   const currentHash = data?.snapshots.find((s) => s.id === current)?.contentHash;
   const isCurrent = (s: SnapshotSummary) => s.id === current || (!!currentHash && s.contentHash === currentHash);
   const isSide = (s: SnapshotSummary) => s.side ?? (s.trigger === "pre-restore" || s.trigger === "conflict-keep");
-  // Steam Cloud keeps this game's saves too; writing into the Xbox app's containers is experimental.
-  const note = game?.store && game.store.mode !== "managed" ? t.steamCloud.restoreNote : game?.xboxContainers ? t.saves.xboxNote : null;
+  // Steam Cloud may keep this game's saves too; writing into the Xbox app's containers is experimental.
+  const note = game && steamMayAsk(game) ? t.steamCloud.restoreNote : game?.xboxContainers ? t.saves.xboxNote : null;
   const marks = { ...(sources?.platforms ?? {}), ...(data?.platforms ?? {}) };
   const row = (s: SnapshotSummary) => {
     const named = s.locked && !!s.comment;
@@ -864,11 +860,7 @@ function Game({
     );
   }
   const backups = data ? data.snapshots.filter((s) => s.locked).length : 0;
-  const status = game
-    ? check
-      ? statusInfo(check.status, check.localFiles)
-      : { tone: "muted" as const, label: t.library.notChecked, icon: "clock" }
-    : { tone: "muted" as const, label: t.savelib.cloudOnly, icon: "cloud" };
+  const status = game ? gameStatus(game, check) : { tone: "muted" as const, label: t.savelib.cloudOnly, icon: "cloud" };
   const playtime = game?.playtime.totalSecs ?? cloud?.playtime?.totalSecs ?? 0;
 
   return (
@@ -975,7 +967,7 @@ function Game({
                 {/* What matters for writing the cloud's saves here, said before the choice. */}
                 {game.xboxContainers && <p className="muted">{t.saves.xboxNote}</p>}
                 {check?.tooNew && <p className="muted">{t.saves.tooNew(check.tooNew)}</p>}
-                {game.store && game.store.mode !== "managed" && <p className="muted">{t.steamCloud.restoreNote}</p>}
+                {steamMayAsk(game) && <p className="muted">{t.steamCloud.restoreNote}</p>}
                 <div className="hh-row">
                   <button data-nav data-autofocus onClick={() => sync("cloud")} disabled={busy || game.running || !check?.head}>
                     {h.useCloud}
@@ -1099,7 +1091,7 @@ function Game({
               )}
               {links.shown && !links.loading && (
                 <div>
-                  <dt>{links.bySteam ? t.savelib.syncRowSteam : t.savelib.syncRow}</dt>
+                  <dt>{links.title}</dt>
                   <dd className="hh-dd-chips">
                     {joined.map((n) => (
                       <span key={n.id} className="hh-sync-mark">
@@ -1129,7 +1121,7 @@ function Game({
               {game && (
                 <div>
                   <dt>Steam</dt>
-                  <dd>{game.store ? h.steamStore : game.steam ? (game.steam.enabled ? h.steamSyncOn : h.off) : h.steamNotAdded}</dd>
+                  <dd>{game.store ? h.steamStore : !game.steam ? h.steamNotAdded : game.comes === "atLaunch" ? h.steamSyncOn : game.comes === "paused" ? syncRuleOf(game, overview.paused).text : h.off}</dd>
                 </div>
               )}
             </dl>

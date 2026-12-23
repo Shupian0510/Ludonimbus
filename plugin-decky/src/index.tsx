@@ -31,6 +31,7 @@ import { type Notice, SteamHands } from "./hands";
 import { ask, lines, type Message, openPanel, runningApps, say, usePanelOpen } from "./say";
 import { NoCloud, Setup, installing, useInstall, watchInstall, whyNot } from "./setup";
 import { beforeSleep } from "./sleep";
+import { errorOf, inConflict, leftText, leftTo, type LocalSaves, mb, rowText, type State, stateText, takesBack } from "./status";
 
 type Reply<T> = { ok: boolean; status: number; body: T & { error?: string } };
 const request = callable<[method: string, path: string], Reply<any>>("request");
@@ -62,14 +63,6 @@ const POLL_MS = 5000;
 /** Ludonimbus doesn't answer: looked at again this often. */
 const RETRY_MS = 3000;
 
-type Phase = "idle" | "syncing" | "preLaunch" | "playing" | "uploading";
-
-interface Backlog {
-  state: "uploading" | "waiting";
-  versions: number;
-  bytes: number;
-}
-
 /** API 7: the cloud's version a game's comparison is about: what 「取回」 or "use the cloud's" takes. */
 interface CloudHead {
   id?: string;
@@ -77,14 +70,6 @@ interface CloudHead {
   createdAt: string;
   totalSize?: number;
   playtime?: number;
-}
-
-/** API 7: the saves here as the last check found them. */
-interface LocalSaves {
-  hash: string;
-  files: number;
-  size: number;
-  at: string | null;
 }
 
 /** What a side picked from is: the cloud's version shown and the saves here then (API 7). */
@@ -97,7 +82,7 @@ interface Shown {
   writeNotes?: string[];
 }
 
-interface Status extends Shown {
+interface Status extends Shown, State {
   managed: boolean;
   /** API 11, for a game that isn't in the library: it can be added from here. */
   addable?: boolean;
@@ -110,34 +95,20 @@ interface Status extends Shown {
   wantsSync?: boolean;
   key: string;
   name: string;
-  phase: Phase;
-  status: string | null;
   lastSyncAt: string | null;
   lastSyncedDevice: string | null;
-  conflict: boolean;
-  lastError: string | null;
   lang: string;
-  /** API 4: a game Steam itself installed: "steam", "backup" or "managed". */
-  store?: string | null;
-  /** API 4: what is left to do in the background after playing. */
-  backlog?: Backlog | null;
   /** API 6: syncing is paused on this device. */
   paused?: boolean;
   apiVersion?: number;
 }
 
 /** A game in `GET /v1/games` (API 6; `cloudHead`, `local`: API 7). */
-interface Listed extends Shown {
+interface Listed extends Shown, State {
   key: string;
   name: string;
   appid: number | null;
-  phase: Phase;
-  status: string | null;
-  conflict: boolean;
-  lastError: string | null;
   lastSyncAt: string | null;
-  store: string | null;
-  backlog: Backlog | null;
   cover: number | null;
   wide: number | null;
 }
@@ -217,7 +188,7 @@ const TEXT = {
     addedBefore: (name: string) => `已加入「${name}」，下次启动前先取回最新的存档`,
     addedWaiting: (name: string) => `已加入「${name}」，退出游戏后改成同步`,
     addTitle: (name: string) => `加入「${name}」`,
-    addCloud: "同步：退出游戏后关掉它的 Steam 云存档，之后由 Ludonimbus 在启动前取回最新的存档、退出后上传。\n只备份：Steam 云照常同步，Ludonimbus 另存一份历史。",
+    addCloud: "同步：退出游戏后关掉它的 Steam 云存档，之后由 Ludonimbus 在启动前取回最新的存档、退出后上传。\n只备份：Steam 云保持原样，Ludonimbus 另存一份历史。",
     addStore: "启动前取回最新的存档，退出后上传。会改这个游戏在 Steam 里的启动选项。",
     addShortcut: "同步：启动前取回最新的存档，退出后上传。会改这个快捷方式的启动选项。\n只备份：退出后上传，不往游戏里写。",
     addSync: "同步",
@@ -229,7 +200,7 @@ const TEXT = {
     waiting: "退出游戏后改成同步。",
     waitingOff: "不改了",
     addElsewhere: "可以在 Ludonimbus 的「添加游戏」里指定存档位置。",
-    steamKeeps: "这个游戏的存档由 Steam 云管。",
+    steamKeeps: "这个游戏的同步交给 Steam 云。",
     backlogUploading: (size: string) => `正在后台上传${size ? `（${size}）` : ""}`,
     backlogWaiting: "没连上，稍后再传",
     backlogQueued: (size: string) => `等待上传${size ? `（${size}）` : ""}`,
@@ -366,7 +337,7 @@ const TEXT = {
     waiting: "Switched to sync once you quit the game.",
     waitingOff: "Don't switch",
     addElsewhere: "You can choose the save location in Ludonimbus, under Add games.",
-    steamKeeps: "Steam Cloud keeps this game's saves.",
+    steamKeeps: "Syncing this game is left to Steam Cloud.",
     backlogUploading: (size: string) => `Uploading in the background${size ? ` (${size})` : ""}`,
     backlogWaiting: "Couldn't reach the cloud; trying again later",
     backlogQueued: (size: string) => `Waiting to upload${size ? ` (${size})` : ""}`,
@@ -452,8 +423,6 @@ const text = (l?: string): Text => {
 };
 
 const when = (iso: string) => new Date(iso).toLocaleString();
-
-const mb = (n: number) => (n > 0 ? `${(n / 1024 / 1024).toFixed(1)} MB` : "");
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -603,25 +572,7 @@ function useArt(key: string, kind: "cover" | "wide" | "icon", version: number | 
 }
 
 // ---------------------------------------------------------------------------
-// What a game's status says
-
-function stateText(t: Text, s: { status: string | null; store?: string | null; backlog?: Backlog | null; phase?: Phase; local?: LocalSaves | null }): string {
-  // What is due after playing is said once it was played.
-  const b = s.phase === "playing" ? null : s.backlog;
-  // Played, and the cloud doesn't have it yet: said first.
-  if (b) return b.state === "uploading" ? t.backlogUploading(mb(b.bytes)) : s.status === "offline" ? t.backlogWaiting : t.backlogQueued(mb(b.bytes));
-  if (s.store === "steam") return t.steamCloud;
-  if (s.store === "backup" && s.status === "synced") return t.backedUp;
-  if (!s.status) return t.notChecked;
-  // The folder of some saves is gone, the others are here.
-  if (s.status === "savesMissing" && s.local?.files) return t.someMissing;
-  return t.status[s.status] ?? "";
-}
-
-/** The newer saves in the cloud are taken back (a sync the user starts takes them). */
-const takesBack = (status: string | null) => status === "savesMissing" || status === "cloudNewer" || status === "canRestore";
-
-const inConflict = (s: { conflict: boolean; status: string | null }) => s.conflict || s.status === "conflict";
+// What is done from here
 
 /** Run an action of the API. The panel shows what it does; why it didn't start is said. `title`: the game it is about. */
 async function post(path: string, title?: string): Promise<void> {
@@ -705,8 +656,9 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
   const [status, setStatus] = useState<Status | null>(null);
   const [newer, setNewer] = useState<Newer | null>(null);
   const [snapshots, setSnapshots] = useState<Snapshot[] | null>(null);
-  // Whose line the game follows here (API 7): what "设为当前" reaches.
+  // Whose line the game follows here (API 7): what "设为当前" reaches. And what matters for writing one of the versions here (API 13).
   const [line, setLine] = useState<string | null>(null);
+  const [writeNotes, setWriteNotes] = useState<string[]>([]);
   const t = text(status?.lang);
   const cover = useArt(listed?.key ?? "", listed?.wide ? "wide" : "cover", listed?.wide ?? listed?.cover, !!listed && !!(listed.wide || listed.cover));
 
@@ -740,6 +692,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
     setNewer(n.ok ? n.body : null);
     setSnapshots(v.ok ? (v.body.snapshots as Snapshot[]).filter((x) => x.trigger !== "pre-restore" && x.trigger !== "conflict-keep").slice(0, 8) : null);
     setLine(v.ok && typeof v.body.line === "string" ? v.body.line : null);
+    setWriteNotes((v.ok && v.body.writeNotes) || []);
   }, [appid]);
   useEffect(() => {
     refreshed.current = false;
@@ -847,7 +800,9 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
       </PanelSection>
     );
   }
-  if (status.store === "steam") return <PanelSection title={status.name}><PanelSectionRow>{t.steamKeeps}</PanelSectionRow></PanelSection>;
+  // Not Ludonimbus's to sync: who does, or that nobody does.
+  const left = leftText(t, status);
+  if (left) return <PanelSection title={status.name}><PanelSectionRow>{left}</PanelSectionRow></PanelSection>;
 
   const busy = status.phase !== "idle";
   const stopped = busy || paused;
@@ -900,7 +855,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
     ask(
       <ConfirmModal
         strTitle={t.restoreTitle}
-        strDescription={lines(t.restoreText(s.deviceName, when(s.createdAt), line ?? undefined))}
+        strDescription={lines([t.restoreText(s.deviceName, when(s.createdAt), line ?? undefined), ...writeNotes].join("\n"))}
         strOKButtonText={t.restore}
         strCancelButtonText={t.cancel}
         onOK={() => void act(`/v1/games/${key}/restore/${s.id}`)}
@@ -917,7 +872,8 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
         <PanelSectionRow>
           {stateText(t, status)} · {status.lastSyncAt ? t.lastSync(when(status.lastSyncAt), status.lastSyncedDevice ?? "") : t.never}
         </PanelSectionRow>
-        {status.lastError && <PanelSectionRow>{status.lastError}</PanelSectionRow>}
+        {errorOf(status) && <PanelSectionRow>{errorOf(status)}</PanelSectionRow>}
+        {status.syncNote && <PanelSectionRow>{status.syncNote}</PanelSectionRow>}
         {main}
         {full && (
           <PanelSectionRow>
@@ -943,7 +899,8 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
             </PanelSectionRow>
           </>
         )}
-        {(status.apiVersion ?? 0) >= 12 && hands.connected && !status.steamEnabled && !status.wantsSync && (!status.store || status.store === "managed") && (
+        {/* With its auto-sync off, nothing is taken before it starts either way. */}
+        {(status.apiVersion ?? 0) >= 12 && hands.connected && !status.steamEnabled && !status.wantsSync && (status.store ? status.store === "managed" : status.autoSync) && (
           <PanelSectionRow>
             <ButtonItem layout="below" description={t.beforeNote} disabled={paused || switching} onClick={() => void steamSync(key, true)}>
               {t.before}
@@ -988,7 +945,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
 function rank(g: Listed): number {
   if (inConflict(g)) return 0;
   if (g.status === "savesMissing") return 1;
-  if (g.lastError || g.status === "error") return 2;
+  if (errorOf(g) || g.status === "error") return 2;
   return 3;
 }
 
@@ -1005,9 +962,9 @@ function GameRow({ g, t, paused }: { g: Listed; t: Text; paused: boolean }) {
       <ButtonItem
         layout="below"
         label={g.name}
-        description={g.lastError && !conflict ? `${stateText(t, g)} · ${g.lastError}` : stateText(t, g)}
+        description={rowText(t, g)}
         icon={icon ? <img src={icon} style={{ width: "20px", height: "20px", objectFit: "contain" }} /> : undefined}
-        disabled={busy || paused || g.store === "steam"}
+        disabled={busy || paused || !!leftTo(g)}
         onClick={onClick}
       >
         {action}

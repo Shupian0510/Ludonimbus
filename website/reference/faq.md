@@ -26,9 +26,9 @@
 
 能加进 Steam。Xbox 游戏自己的程序受系统保护，其他程序不能直接启动，Ludonimbus 会用游戏文件夹里的 `gamelaunchhelper.exe` 启动它，并等游戏本身退出后再上传存档。手动选择时也请选 `Content` 文件夹里的 `gamelaunchhelper.exe`。见[一键加入 Steam](../steam/add-to-steam.md#xbox)。
 
-### 扫描时为什么有些游戏显示「Steam 云已经在同步」？
+### 扫描时为什么有些游戏列在「有 Steam 云的」里？
 
-这些游戏现在装在 Steam 里，Steam 云存档已经在同步它们，不需要 Ludonimbus 再管。如果你在 Steam 里卸载了它、改在别的平台玩，它会出现在「可以直接添加」里。
+这些游戏现在装在 Steam 里，有 Steam 云存档。它开着时由 Steam 同步，一般不需要 Ludonimbus 再管。如果你在 Steam 里卸载了它、改在别的平台玩，它会出现在「可以直接添加」里。
 
 ### 换云盘之后，以前的存档怎么办？
 
@@ -74,7 +74,7 @@ Windows 10 / 11 是主要平台。从 1.0 开始有 Linux、Steam Deck 和 Droid
 | 「测试连接」报证书错误 | 局域网 NAS 没有受信任的 HTTPS 证书，改用 `http://` 地址 |
 | 坚果云 / Nextcloud 提示用户名或密码错误 | 要用应用密码，不是登录密码，见 [WebDAV](../clouds/webdav.md) |
 | S3 提示 Bucket 不存在或签名错误 | 检查 Endpoint、区域和 Bucket 名称，见 [S3 兼容存储](../clouds/s3.md#troubleshooting) |
-| 从 Steam 启动没有同步 | 详情页的「Steam 自动同步」是否显示「从 Steam 启动时会自动同步」；快捷方式被改过时点「一键修复」 |
+| 从 Steam 启动没有同步 | 游戏页的「Steam 自动同步」是否显示「从 Steam 启动时，先取回云端的新存档；退出后上传」；快捷方式被改过时点「一键修复」 |
 | 「找不到 ludonimbus-run.exe」 | 重新安装 Ludonimbus |
 | Steam 里不显示云存档状态 | 确认 Ludonimbus 在托盘里运行；只在桌面模式、只对 Ludonimbus 管理的游戏显示；插件刚更新时要重新打开 Steam |
 | Steam 状态栏显示「Ludonimbus 未运行」 | 打开 Ludonimbus（关闭窗口后它会留在托盘） |

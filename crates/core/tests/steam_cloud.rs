@@ -4,19 +4,22 @@
 //! memory. One test at a time ([`bench`]), because the data directory is
 //! chosen through an environment variable.
 
+mod fake_steam;
+mod steam_choices;
 mod unreadable;
 
 use anyhow::Result;
+use fake_steam::SteamRuns;
 use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::{v2, Cloud, Unavailable};
 use ludonimbus_core::config::{self, AppConfig, GameEntry, StoreMode};
 use ludonimbus_core::games::{self, FoundChoice};
-use ludonimbus_core::localapi::plugin::AppReport;
+use ludonimbus_core::localapi::plugin::{self, AppReport};
 use ludonimbus_core::lockfile::FileLock;
 use ludonimbus_core::snapshot::{self, SnapshotSummary, Trigger};
 use ludonimbus_core::steam::{self, WrapperHealth};
-use ludonimbus_core::steamcloud::{self, Polled, State, SteamHands};
+use ludonimbus_core::steamcloud::{self, CloudBack, Code, First, Leaving, NotOurs, Polled, Recheck, State, SteamHands, Syncs, Unsure, Use};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip};
 use ludonimbus_core::{paths, pause, state, vdf};
 use std::fs;
@@ -131,6 +134,7 @@ struct Logged {
 impl Logged {
     fn note(&self, what: &str, path: &str) -> Result<()> {
         let request = format!("{what} {path}");
+        ludonimbus_core::moment::before(Path::new(&request));
         let change = self.meanwhile.lock().unwrap().take_if(|(now, _)| now(&request));
         let failure = self.fails.lock().unwrap().take_if(|(now, _)| now(&request));
         self.log.lock().unwrap().push(request);
@@ -269,10 +273,26 @@ impl FakeSteam {
         fs::read_to_string(steam::localconfig_path(&self.root, ACCOUNT)).unwrap()
     }
 
-    /// `sharedconfig.vdf` with `lines` in its Steam block.
+    /// `sharedconfig.vdf` with `lines` in its Steam block, as Steam writes
+    /// it now: its time is the clock's, which a file system's lags behind
+    /// by up to a tick.
     fn set_shared(&self, lines: &str) {
         let text = "\"UserRoamingConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\nLINES\t\t\t}\n\t\t}\n\t}\n}\n";
-        write(&steam::sharedconfig_path(&self.root, ACCOUNT), &text.replace("LINES", lines));
+        let path = steam::sharedconfig_path(&self.root, ACCOUNT);
+        write(&path, &text.replace("LINES", lines));
+        fs::File::options().write(true).open(&path).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+    }
+
+    /// `sharedconfig.vdf` as Steam wrote it `ago`: before the switch was
+    /// turned, while Steam has run since.
+    fn shared_written(&self, ago: Duration) {
+        self.shared_written_at(std::time::SystemTime::now() - ago);
+    }
+
+    /// `sharedconfig.vdf` as Steam wrote it at `when`.
+    fn shared_written_at(&self, when: std::time::SystemTime) {
+        let path = steam::sharedconfig_path(&self.root, ACCOUNT);
+        fs::File::options().write(true).open(&path).unwrap().set_modified(when).unwrap();
     }
 
     fn launch_options(&self) -> Option<String> {
@@ -365,6 +385,15 @@ impl Device {
         sync::sync(&ctx, &ctx.game(KEY).unwrap(), Resolution::Auto, trigger).unwrap()
     }
 
+    /// The launch wrapper's sync of `key` before the game starts; `Err`: how
+    /// the sync found that the game stands, when Ludonimbus doesn't sync it
+    /// and nothing was done.
+    fn before_launch(&self, key: &str) -> std::result::Result<Outcome, Recheck> {
+        let ctx = self.ctx();
+        let done = sync::sync(&ctx, &ctx.game(key).unwrap(), Resolution::Auto, Trigger::PreLaunch);
+        done.map_err(|e| NotOurs::of(&e).unwrap_or_else(|| panic!("{key}: {e:#}")).stands)
+    }
+
     fn versions(&self) -> Vec<SnapshotSummary> {
         self.ctx().cloud().unwrap().list_snapshots(KEY).unwrap()
     }
@@ -420,19 +449,41 @@ fn uploaded(outcome: Outcome) -> String {
     }
 }
 
+/// The entry [`steamcloud::recheck`] gave back to Steam Cloud, backup only;
+/// `None` while Steam Cloud is still off.
+fn demoted(game: &GameEntry) -> Option<GameEntry> {
+    let found = steamcloud::recheck(game);
+    match found.stands {
+        Recheck::Off => None,
+        Recheck::On { noted: true } => Some(found.game),
+        other => panic!("{}: {other:?}", game.key),
+    }
+}
+
 fn head(dev: &Device) -> SnapshotSummary {
     sync::mainline_head(&dev.versions()).unwrap()
 }
 
+/// What the window is told of a game of Steam's: who syncs it, why that
+/// can't be told, and what becomes of Steam Cloud when it leaves the library.
+fn said_of(dev: &Device, key: &str) -> (Syncs, Option<Unsure>, Leaving) {
+    let cfg = dev.cfg();
+    let status = steamcloud::status(&cfg, cfg.game(key).unwrap()).unwrap();
+    (status.shown.syncs, status.shown.unsure, status.leaving)
+}
+
 /// A temporary folder with the launch wrapper in it, for one test at a time:
-/// the environment is the whole process's.
+/// the environment is the whole process's. On Linux it is in memory: the app
+/// waits for the disk whenever it writes, and over all the cases gone through
+/// here that takes as long again as the rest.
 fn bench() -> (MutexGuard<'static, ()>, tempfile::TempDir, PathBuf) {
     static ONE: Mutex<()> = Mutex::new(());
     let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir_in("/dev/shm").or_else(|_| tempfile::tempdir()).unwrap();
     let runner = tmp.path().join("bin").join("ludonimbus-run.exe");
     write(&runner, "exe");
     std::env::set_var("LUDONIMBUS_RUNNER", &runner);
+    plugin::pretend_connected(ACCOUNT, None);
     (one, tmp, runner)
 }
 
@@ -564,6 +615,18 @@ impl FakeHands {
         self.now.lock().unwrap().clone()
     }
 
+    /// What Steam says to a plugin that asks: how it is at that moment.
+    fn answers(&self) -> AppReport {
+        AppReport { at: chrono::Utc::now(), ..self.now() }
+    }
+
+    /// A switch is turned, and Steam says so from then on.
+    fn turned(&self, switch: impl FnOnce(&mut AppReport)) {
+        let mut now = self.now.lock().unwrap();
+        switch(&mut now);
+        now.at = chrono::Utc::now();
+    }
+
     fn calls(&self) -> Vec<String> {
         std::mem::take(&mut *self.calls.lock().unwrap())
     }
@@ -590,12 +653,12 @@ impl SteamHands for FakeHands {
     }
     fn read(&self, _account: &str, _appid: u32) -> Result<AppReport> {
         self.called("read".into())?;
-        Ok(self.now())
+        Ok(self.answers())
     }
     fn set_cloud(&self, _account: &str, _appid: u32, on: bool) -> Result<AppReport> {
         self.called(format!("cloud {on}"))?;
-        self.now.lock().unwrap().app_enabled = on;
-        Ok(self.now())
+        self.turned(|now| now.app_enabled = on);
+        Ok(self.answers())
     }
     fn set_launch_options(&self, _account: &str, _appid: u32, options: &str) -> Result<AppReport> {
         self.called(format!("options {options}"))?;
@@ -603,7 +666,7 @@ impl SteamHands for FakeHands {
             anyhow::bail!("Steam didn't take them");
         }
         self.now.lock().unwrap().launch_options = Some(options.to_string());
-        Ok(self.now())
+        Ok(self.answers())
     }
 }
 
@@ -797,7 +860,9 @@ fn changed_while_handed_over(root: &Path) {
 
     // Removed from the library meanwhile.
     again();
-    let removed: fn() = || games::remove(KEY).unwrap();
+    let removed: fn() = || {
+        games::remove(KEY).unwrap();
+    };
     let hands = Arc::new(FakeHands { meanwhile: Mutex::new(Some(("options ", removed))), ..FakeHands::new(true) });
     assert!(background(&d.ctx(), &hands).is_empty() && d.cfg().game(KEY).is_none());
     assert_eq!((hands.now().app_enabled, hands.now().launch_options.as_deref()), (true, Some(USER_OPTIONS)));
@@ -1229,9 +1294,11 @@ fn nothing_goes_up_once_backup_is_off_after_a_failure() {
 /// Once the user has turned backup off, nothing of it waits.
 #[test]
 fn a_large_save_goes_on_where_it_broke_off_while_backup_is_on() {
-    let (_one, tmp, _runner) = bench();
+    let (_one, _tmp, _runner) = bench();
+    // On the disk: memory set aside for files can be too small for these.
+    let disk = tempfile::tempdir().unwrap();
     for off in [false, true] {
-        let (d, hands) = about_to_hand_over(tmp.path(), &format!("L-{off}"), Before::New, Way::File);
+        let (d, hands) = about_to_hand_over(disk.path(), &format!("L-{off}"), Before::New, Way::File);
         for slot in ["slot2.sav", "slot3.sav"] {
             d.steam.save(slot, &slot.repeat(34 * 1024 * 1024 / slot.len()));
         }
@@ -1790,7 +1857,7 @@ fn removed_while_the_hand_over_keeps_the_saves() {
         let r = removing.clone();
         d.store.during_upload(move || {
             let waited = waits_for_the_game();
-            *r.lock().unwrap() = Some(std::thread::spawn(|| games::remove(KEY)));
+            *r.lock().unwrap() = Some(std::thread::spawn(|| games::remove(KEY).map(|_| ())));
             until("the removal waits for the game", || waits_for_the_game() > waited);
         });
         let handed = hand_over(&d.ctx(), &hands, Way::File);
@@ -1821,7 +1888,7 @@ fn removed_while_the_hand_over_changes_steam() {
     let (d, mut hands) = about_to_hand_over(tmp.path(), "C", Before::PlayedOn, way);
     hands.meanwhile = Mutex::new(Some(("cloud false", || {
         let waited = waits_for_the_game();
-        *REMOVING.lock().unwrap() = Some(std::thread::spawn(|| games::remove(KEY)));
+        *REMOVING.lock().unwrap() = Some(std::thread::spawn(|| games::remove(KEY).map(|_| ())));
         let done = || REMOVING.lock().unwrap().as_ref().is_some_and(|r| r.is_finished());
         until("the removal waits for the game, or is done", || waits_for_the_game() > waited || done());
         *WAITED.lock().unwrap() = Some(config::load().unwrap().game(KEY).is_some());
@@ -1884,7 +1951,7 @@ fn removed_as_an_older_plugin_turns_steam_cloud_off() {
     // forgotten where the game synced to, and waits to take it out of the
     // settings.
     let read = || {
-        *REMOVING.lock().unwrap() = Some(std::thread::spawn(|| games::remove(KEY)));
+        *REMOVING.lock().unwrap() = Some(std::thread::spawn(|| games::remove(KEY).map(|_| ())));
         until("the removal has the game", || state::game(KEY).last_synced_id.is_none());
     };
     let hands = Arc::new(FakeHands { meanwhile: Mutex::new(Some(("read", read as fn()))), ..FakeHands::new(false) });
@@ -1923,11 +1990,15 @@ fn steam_cloud_goes_on_again_when_the_hand_over_stops() {
     assert!(err.contains("wrapper") && !err.contains("Steam Cloud"), "{err}");
     assert_eq!(old.calls(), ["read", "cloud false", "cloud true"]);
     assert!(old.now().app_enabled);
-    // The plugin is gone once it has turned the switch off.
+    assert!(as_it_is() == before, "Steam Cloud is on again: nothing to note");
+    // The plugin is gone once it has turned the switch off: that is noted,
+    // and the game is still backup only.
     let gone = FakeHands { meanwhile: Mutex::new(Some(("cloud false", || {}))), then_gone: true, ..FakeHands::new(false) };
     let err = format!("{:#}", steamcloud::take_over_through(&d.ctx(), KEY, true, &gone).unwrap_err());
     assert!(err.contains("Steam Cloud couldn't be turned on again") && err.contains("wrapper"), "{err}");
     assert_eq!(gone.calls(), ["read", "cloud false"]);
+    let link = d.entry().store.unwrap();
+    assert!(link.cloud_turned_off && link.mode == StoreMode::Backup, "{link:?}");
     std::env::set_var("LUDONIMBUS_RUNNER", &runner);
     // A plugin that sets launch options: Steam doesn't take them, and the
     // plugin is gone after that.
@@ -1936,7 +2007,15 @@ fn steam_cloud_goes_on_again_when_the_hand_over_stops() {
     assert!(err.contains("Steam Cloud couldn't be turned on again") && err.contains("didn't take them"), "{err}");
     let wrapped = format!("options {}", steam::wrapper_options(&runner, KEY, USER_OPTIONS));
     assert_eq!(refused.calls(), ["read", "cloud false", wrapped.as_str()]);
-    assert!(as_it_is() == before, "the game or Steam's file changed");
+    // Steam's file and the game as they were, but for that note (and when
+    // Steam said the switch was off).
+    let (entry, local) = as_it_is();
+    assert_eq!(local, before.1, "Steam's file changed");
+    let mut noted = before.0.clone();
+    noted["store"]["cloudTurnedOff"] = true.into();
+    assert!(entry["store"]["cloudTurnedOffAt"].is_string(), "{entry}");
+    noted["store"]["cloudTurnedOffAt"] = entry["store"]["cloudTurnedOffAt"].clone();
+    assert_eq!(entry, noted);
 }
 
 /// The same when the game is called like a code that leaves Steam Cloud off
@@ -1969,6 +2048,1142 @@ fn steam_cloud_goes_on_again_for_a_game_called_like_a_code() {
         assert_eq!(hands.calls(), ["read", "cloud false", "cloud true"], "{name}");
         assert!(hands.now().app_enabled, "{name}");
     }
+}
+
+/// How a plugin's turn of Steam Cloud goes, for the tests below.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Turning {
+    /// Steam doesn't take it: the switch reads as before after.
+    NotTaken,
+    /// The plugin fails before Steam turns it.
+    Failed,
+    /// Steam turns it, and the plugin's answer is lost.
+    AnswerLost,
+    /// The plugin fails, and nothing can be read from it after that.
+    Gone,
+}
+
+/// The fake plugin's hands, but for that turn: the one `to` on or off.
+struct Turns {
+    hands: Arc<FakeHands>,
+    how: Turning,
+    to: bool,
+    gone: std::sync::atomic::AtomicBool,
+}
+
+impl SteamHands for Turns {
+    fn sets_launch_options(&self) -> bool {
+        self.hands.sets_launch_options()
+    }
+    fn read(&self, a: &str, i: u32) -> Result<AppReport> {
+        if self.gone.load(std::sync::atomic::Ordering::SeqCst) {
+            anyhow::bail!("the plugin is gone");
+        }
+        self.hands.read(a, i)
+    }
+    fn set_cloud(&self, a: &str, i: u32, on: bool) -> Result<AppReport> {
+        if on != self.to {
+            return self.hands.set_cloud(a, i, on);
+        }
+        match self.how {
+            Turning::NotTaken => self.hands.read(a, i),
+            Turning::Failed => anyhow::bail!("the plugin didn't answer"),
+            Turning::AnswerLost => {
+                self.hands.set_cloud(a, i, on)?;
+                anyhow::bail!("the plugin didn't answer")
+            }
+            Turning::Gone => {
+                self.gone.store(true, std::sync::atomic::Ordering::SeqCst);
+                anyhow::bail!("the plugin is gone")
+            }
+        }
+    }
+    fn set_launch_options(&self, a: &str, i: u32, o: &str) -> Result<AppReport> {
+        self.hands.set_launch_options(a, i, o)
+    }
+}
+
+/// A hand-over through a plugin that didn't get Steam Cloud off notes
+/// nothing: Steam didn't take the turn (the switch reads on after), or the
+/// plugin failed before Steam turned it. Should the user turn the switch
+/// off in Steam later, for the game that is still backup only, that is
+/// theirs: the window doesn't say that the hand-over stopped halfway, and a
+/// removal leaves the switch alone. Noted all the same when Steam turned it
+/// off and the plugin's answer was lost (the window says so, and a removal
+/// turns it on again), or when nothing can be read once the plugin failed:
+/// the window says that it can't be told (Steam's files are from before),
+/// and a removal reads the switch first then, and leaves it on.
+#[test]
+fn steam_cloud_that_wasnt_turned_off_isnt_noted() {
+    let (_one, tmp, _runner) = bench();
+    let way = Way::Plugin { wrapper: true };
+    for how in [Turning::NotTaken, Turning::Failed, Turning::AnswerLost, Turning::Gone] {
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("{how:?}"), Before::PlayedOn, way);
+        let hands = Arc::new(hands);
+        let turns = Turns { hands: hands.clone(), how, to: false, gone: Default::default() };
+        steamcloud::take_over_through(&d.ctx(), KEY, true, &turns).unwrap_err();
+        let link = d.entry().store.unwrap();
+        let off = how == Turning::AnswerLost;
+        assert_eq!((link.mode, hands.now().app_enabled), (StoreMode::Backup, !off), "{how:?}");
+        assert_eq!(link.cloud_turned_off, matches!(how, Turning::AnswerLost | Turning::Gone), "{how:?}");
+        if how != Turning::Gone {
+            // Off from now on, and Steam's file says so: the user turned it
+            // off in Steam, unless Steam did for the hand-over.
+            hands.now.lock().unwrap().app_enabled = false;
+            d.steam.set_shared(GAME_OFF);
+        }
+        let said = said_of(&d, KEY);
+        hands.calls();
+        let back = games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap();
+        let calls = hands.calls();
+        match how {
+            Turning::NotTaken | Turning::Failed => {
+                assert_eq!((said, back, calls.len()), ((Syncs::Off, None, Leaving::StaysOff), CloudBack::AsItWas, 0), "{how:?}");
+                assert!(!hands.now().app_enabled, "{how:?}");
+            }
+            Turning::AnswerLost => {
+                assert_eq!((said, back), ((Syncs::Halfway, None, Leaving::TurnOn), CloudBack::On));
+                assert_eq!(calls, ["read", "cloud true"]);
+                assert!(hands.now().app_enabled);
+            }
+            Turning::Gone => {
+                assert_eq!((said, back), ((Syncs::Halfway, Some(Unsure::NotWritten), Leaving::Look), CloudBack::AsItWas));
+                assert_eq!(calls, ["read"]);
+                assert!(hands.now().app_enabled);
+            }
+        }
+    }
+}
+
+/// Steam writes its files as the plugin's turn begins, before the switch
+/// is off: they say on. The hand-over then stops (Steam doesn't take the
+/// launch options, and the plugin is gone), Steam Cloud off and noted, the
+/// game backup only. Those files are from before the switch read off, so
+/// they can't tell: the window says so, and a removal without the plugin
+/// says to look in Steam. Going by when the switch was to be turned, they would count, and
+/// the switch would be left off without a word.
+#[test]
+fn steams_files_written_during_the_turn_cant_tell() {
+    let (_one, tmp, _runner) = bench();
+    let (d, _) = about_to_hand_over(tmp.path(), "D", Before::PlayedOn, Way::Plugin { wrapper: true });
+    fn steam_writes_its_files() {
+        let root = config::load().unwrap().steam.root.unwrap();
+        FakeSteam { root }.set_shared("");
+    }
+    let hands = FakeHands { options_fail: true, meanwhile: Mutex::new(Some(("cloud false", steam_writes_its_files))), then_gone: true, ..FakeHands::new(true) };
+    let err = format!("{:#}", steamcloud::take_over_through(&d.ctx(), KEY, true, &hands).unwrap_err());
+    assert!(err.contains("Steam Cloud couldn't be turned on again"), "{err}");
+    assert!(!hands.now().app_enabled);
+    let link = d.entry().store.unwrap();
+    assert!(link.mode == StoreMode::Backup && link.cloud_turned_off, "{link:?}");
+    assert_eq!(said_of(&d, KEY), (Syncs::Halfway, Some(Unsure::NotWritten), Leaving::Look));
+    assert_eq!(games::remove_with(KEY, &removal_hands(None)).unwrap(), CloudBack::Off);
+}
+
+/// Steam's files say that the switch is off, and Steam wrote them since the
+/// plugin turned it, but just now they can't be read: Steam holds the file
+/// open as it writes it, or it is written halfway (the game's switch isn't
+/// in it yet). With no plugin to say how the switch is, that can't be told,
+/// as with files from before the turn: whatever syncs the game, it stays
+/// managed, Steam Cloud off for its sake still noted, and when that was
+/// said; a removal turns Steam Cloud on again through the plugin, or says
+/// to look in Steam. Taken for on, as a file that says nothing is off, the
+/// game would go back to backup only and the note with it, and Steam Cloud
+/// would be left off without a word. The same for a game taken over with
+/// Steam closed (Steam's files said off; no time noted), and for one an
+/// older version took over (`old`: nothing noted, as every game of a user
+/// who updates), whichever way.
+#[test]
+fn steams_files_that_cant_be_read_cant_tell() {
+    let (_one, tmp, _runner) = bench();
+    let plugin = Way::Plugin { wrapper: true };
+    for (name, way, old, held, plugin_at_removal) in [
+        ("H", plugin, false, true, true),
+        ("HN", plugin, false, true, false),
+        ("C", plugin, false, false, true),
+        ("CN", plugin, false, false, false),
+        ("F", Way::File, false, true, false),
+        ("OH", plugin, true, true, true),
+        ("OCN", plugin, true, false, false),
+        ("OFH", Way::File, true, true, false),
+        ("OFC", Way::File, true, false, false),
+    ] {
+        let (d, hands) = about_to_hand_over(tmp.path(), name, Before::PlayedOn, way);
+        hand_over(&d.ctx(), &hands, way).unwrap();
+        let hands = Arc::new(hands);
+        if way == plugin {
+            // Steam has written its files since: the switch is off.
+            d.steam.set_shared(GAME_OFF);
+        }
+        if old {
+            // As an older version wrote the entry.
+            games::update_game(KEY, |g| {
+                if let Some(s) = g.store.as_mut() {
+                    (s.cloud_turned_off, s.cloud_turned_off_at) = (false, None);
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert_eq!(steamcloud::recheck(&d.entry()).stands, Recheck::Off, "{name}");
+        let taken = serde_json::to_value(d.entry()).unwrap();
+        assert_eq!(taken["store"]["cloudTurnedOff"].as_bool(), (!old).then_some(true), "{name}: {taken}");
+        assert_eq!(taken["store"]["mode"], "managed", "{name}: {taken}");
+        let shared = steam::sharedconfig_path(&d.steam.root, ACCOUNT);
+        let cant_tell = || {
+            assert_eq!(steamcloud::recheck(&d.entry()).stands, Recheck::CantTell(Unsure::CantRead), "{name}");
+            for trigger in [Trigger::Passive, Trigger::AutoExit, Trigger::SyncNow] {
+                let out = d.sync_as(trigger);
+                assert_eq!(serde_json::to_value(d.entry()).unwrap(), taken, "{name}: {trigger:?}: {out:?}");
+            }
+            assert_eq!(said_of(&d, KEY), (Syncs::UploadsOnly, Some(Unsure::CantRead), Leaving::Look), "{name}");
+            (!plugin_at_removal).then(|| games::remove_with(KEY, &removal_hands(None)).unwrap())
+        };
+        let removed = if held {
+            // As Steam may hold it while it writes it.
+            let _held = Unreadable::now(shared.clone());
+            cant_tell()
+        } else {
+            // Written halfway, up to the switch that is off (the game's, or
+            // the account's in a take-over with Steam closed).
+            let whole = fs::read_to_string(&shared).unwrap();
+            fs::write(&shared, &whole[..whole.find("\"CloudEnabled\"").unwrap()]).unwrap();
+            cant_tell()
+        };
+        let back = removed.unwrap_or_else(|| {
+            hands.calls();
+            let back = games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap();
+            assert_eq!(hands.calls(), ["read", "cloud true"], "{name}");
+            back
+        });
+        assert_eq!(back, if plugin_at_removal { CloudBack::On } else { CloudBack::Off }, "{name}");
+    }
+}
+
+/// While it can't be told whether Steam Cloud is still off (Steam's files
+/// are from before the plugin turned it, and the plugin says nothing since),
+/// saves missing here are left missing, also by the syncs that write them
+/// back for a managed game: 「立即同步」, and the one before a launch, which
+/// does nothing then. One place the game keeps saves in is gone here (a drive
+/// that isn't there, or Steam took the folder away); 「立即同步」 says that they
+/// are missing, and nothing is written into the saves. Once Steam has written
+/// its files since and they say off, the game is managed as before, and they
+/// come back.
+#[test]
+fn saves_missing_here_stay_missing_while_it_cant_tell() {
+    let (_one, tmp, _runner) = bench();
+    let way = Way::Plugin { wrapper: true };
+    for (name, trigger) in [("MN", Trigger::SyncNow), ("MP", Trigger::PreLaunch)] {
+        let (d, hands) = about_to_hand_over(tmp.path(), name, Before::PlayedOn, way);
+        d.steam.set_shared("");
+        d.steam.shared_written(Duration::from_secs(60));
+        hand_over(&d.ctx(), &hands, way).unwrap();
+        // A second place the game keeps saves in, uploaded with the rest.
+        config::update(|c| {
+            c.game_mut(KEY).unwrap().saves.push(format!("{{steamuser}}/{APPID}/extra/**"));
+            Ok(())
+        })
+        .unwrap();
+        let extra = d.steam.userdata().join(APPID.to_string()).join("extra");
+        write(&extra.join("e.sav"), "e2");
+        let up = d.sync();
+        assert!(matches!(up, Outcome::Uploaded { .. }), "{name}: {up:?}");
+        let cant_tell = Recheck::CantTell(Unsure::NotWritten);
+        assert_eq!(steamcloud::recheck(&d.entry()).stands, cant_tell, "{name}");
+
+        fs::remove_dir_all(&extra).unwrap();
+        match trigger {
+            Trigger::PreLaunch => assert_eq!(d.before_launch(KEY).unwrap_err(), cant_tell, "{name}"),
+            _ => {
+                let out = d.sync_as(trigger);
+                assert!(matches!(out, Outcome::Skipped { why: Skip::SavesMissing, .. }), "{name}: {out:?}");
+            }
+        }
+        assert!(!extra.exists(), "{name}: written back while it can't be told");
+        assert_eq!(d.mode(), StoreMode::Managed, "{name}");
+
+        // Steam has written its files since: the switch is off.
+        d.steam.set_shared(GAME_OFF);
+        let out = d.sync_as(trigger);
+        assert_eq!(fs::read_to_string(extra.join("e.sav")).ok().as_deref(), Some("e2"), "{name}: {out:?}");
+    }
+}
+
+/// Steam's hands for the removal: `hands`, or none.
+fn removal_hands(hands: Option<&Arc<FakeHands>>) -> impl Fn(&str) -> Option<Box<dyn SteamHands>> {
+    let hands = hands.cloned();
+    move |_| hands.clone().map(|h| Box::new(Shared(h)) as Box<dyn SteamHands>)
+}
+
+/// Given back to Steam Cloud through a plugin that doesn't get the switch
+/// on (Steam doesn't take the turn, the plugin fails before Steam turns it,
+/// or the plugin is gone after it failed): nothing changes, and the error
+/// says where to turn it on. The game is still synced by Ludonimbus, through
+/// the wrapper as before, and Steam Cloud is still off for its sake; the
+/// window stops there, and stopping its syncing stays refused. Given back
+/// anyway, the window would go on to 「不备份」 and nobody would sync it.
+/// When Steam turned it on and only the answer was lost, a read says so and
+/// the game is given back. Turned on in Steam by the user, trying again
+/// gives it back.
+#[test]
+fn given_back_through_a_plugin_only_once_steam_cloud_reads_on() {
+    let (_one, tmp, runner) = bench();
+    let way = Way::Plugin { wrapper: true };
+    let wrapped = steam::wrapper_options(&runner, KEY, USER_OPTIONS);
+    for how in [Turning::NotTaken, Turning::Failed, Turning::Gone, Turning::AnswerLost] {
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("B{how:?}"), Before::PlayedOn, way);
+        hand_over(&d.ctx(), &hands, way).unwrap();
+        let hands = Arc::new(hands);
+        hands.calls();
+        let before = serde_json::to_value(d.entry()).unwrap();
+        let turns = Turns { hands: hands.clone(), how, to: true, gone: Default::default() };
+        let back = steamcloud::hand_back_through(&d.ctx(), KEY, &turns);
+        let calls = hands.calls();
+        if how == Turning::AnswerLost {
+            let link = back.unwrap().store.unwrap();
+            assert_eq!((link.mode, link.wrapper, link.cloud_turned_off, link.cloud_turned_off_at), (StoreMode::Backup, false, false, None));
+            assert_eq!(calls, ["cloud true".to_string(), "read".into(), "read".into(), format!("options {USER_OPTIONS}")]);
+            assert!(hands.now().app_enabled && hands.now().launch_options.as_deref() == Some(USER_OPTIONS));
+            continue;
+        }
+        let err = format!("{:#}", back.unwrap_err());
+        assert!(err.contains("Steam didn't turn Steam Cloud on") && err.contains("nothing was changed") && err.contains("Properties"), "{how:?}: {err}");
+        assert_eq!(serde_json::to_value(d.entry()).unwrap(), before, "{how:?}");
+        assert_eq!(steamcloud::state(&d.entry()), State::Managed);
+        assert!(!hands.now().app_enabled, "{how:?}");
+        assert_eq!(hands.now().launch_options.as_deref(), Some(wrapped.as_str()), "{how:?}: {calls:?}");
+        assert!(steamcloud::may_stop_syncing(&d.cfg(), &d.entry()).is_err(), "{how:?}");
+        // Turned on in Steam by the user, and tried again.
+        hands.now.lock().unwrap().app_enabled = true;
+        let link = steamcloud::hand_back_through(&d.ctx(), KEY, &*hands).unwrap().store.unwrap();
+        assert_eq!((link.mode, link.wrapper, link.cloud_turned_off), (StoreMode::Backup, false, false), "{how:?}");
+        assert_eq!(hands.now().launch_options.as_deref(), Some(USER_OPTIONS), "{how:?}");
+    }
+}
+
+/// When Steam says the game has no Steam Cloud (`bCloudAvailable` false),
+/// there is no switch to turn on: given back through a plugin, it goes
+/// through whether Steam leaves the switch as it is or the plugin fails at
+/// it. Backup only, the launch options the user's own, nothing noted. Taken
+/// for a switch that didn't go on, such a game could never be given back.
+#[test]
+fn given_back_through_a_plugin_without_steam_cloud_to_turn_on() {
+    let (_one, tmp, _runner) = bench();
+    let way = Way::Plugin { wrapper: true };
+    for how in [Turning::NotTaken, Turning::Failed] {
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("V{how:?}"), Before::PlayedOn, way);
+        hand_over(&d.ctx(), &hands, way).unwrap();
+        let hands = Arc::new(hands);
+        hands.now.lock().unwrap().available = false;
+        let turns = Turns { hands: hands.clone(), how, to: true, gone: Default::default() };
+        let link = steamcloud::hand_back_through(&d.ctx(), KEY, &turns).unwrap().store.unwrap();
+        assert_eq!((link.mode, link.wrapper, link.cloud_turned_off, link.cloud_turned_off_at), (StoreMode::Backup, false, false, None), "{how:?}");
+        assert_eq!(hands.now().launch_options.as_deref(), Some(USER_OPTIONS), "{how:?}");
+        steamcloud::may_stop_syncing(&d.cfg(), &d.entry()).unwrap();
+    }
+}
+
+/// A plugin turned Steam Cloud off for the hand-over (or said it was off
+/// already), and says nothing since: it is gone while Steam runs on, or
+/// Steam crashed. Steam's files are from before, and say the switch is on;
+/// Steam writes them when it quits. They can't tell: the game stays managed,
+/// Steam Cloud off for its sake noted, and meanwhile nothing is written into
+/// the saves by itself. A newer version isn't pulled, not even before a
+/// launch, nor in the background for a game without the wrapper, and saves
+/// played on meanwhile are a conflict for the user, not settled as Steam
+/// Cloud's. The window says that it can't be told and that saves are only
+/// uploaded, and a removal turns Steam Cloud on again through the plugin, or
+/// says to look in Steam. Taken back to backup only by these files, with the note gone, a
+/// removal would leave it off without a word, and the saves here would go
+/// over the other device's. Files Steam wrote since count as ever.
+#[test]
+fn steams_files_from_before_the_turn_cant_tell() {
+    let (_one, tmp, _runner) = bench();
+    for (name, wrapper, off_already, plugin_at_removal) in [("T", true, false, true), ("A", true, true, false), ("N", false, false, false)] {
+        let way = Way::Plugin { wrapper };
+        let (d, hands) = about_to_hand_over(tmp.path(), name, Before::PlayedOn, way);
+        // As Steam wrote its files a while before: on.
+        d.steam.set_shared("");
+        d.steam.shared_written(Duration::from_secs(60));
+        hands.now.lock().unwrap().app_enabled = !off_already;
+        hand_over(&d.ctx(), &hands, way).unwrap();
+        let hands = Arc::new(hands);
+        let link = d.entry().store.unwrap();
+        assert!(link.cloud_turned_off && link.cloud_turned_off_at.is_some(), "{name}: {link:?}");
+        let taken = serde_json::to_value(d.entry()).unwrap();
+        let u = Device::new(tmp.path(), &d.store, &format!("U{name}"));
+        u.add();
+        u.steam.save("slot1.sav", "u1");
+        let from_u = uploaded(u.sync());
+
+        let cant_tell = Recheck::CantTell(Unsure::NotWritten);
+        assert_eq!(steamcloud::recheck(&d.entry()).stands, cant_tell, "{name}");
+        if wrapper {
+            assert_eq!(d.before_launch(KEY).unwrap_err(), cant_tell, "{name}");
+            assert!(matches!(d.sync_as(Trigger::SyncNow), Outcome::Skipped { why: Skip::SteamCloudUnsure, ref cloud } if cloud.id == from_u), "{name}");
+        } else {
+            assert!(matches!(steamcloud::poll(&d.ctx(), &d.entry()).unwrap(), Polled::Nothing), "{name}");
+        }
+        assert_eq!(d.steam.read_save("slot1.sav").as_deref(), Some("now"), "{name}");
+        d.steam.save("slot1.sav", "d2");
+        assert!(matches!(d.sync(), Outcome::Conflict { ref cloud, .. } if cloud.id == from_u), "{name}");
+        assert_eq!(d.steam.read_save("slot1.sav").as_deref(), Some("d2"), "{name}");
+        assert_eq!(head(&d).id, from_u, "{name}: the other device's saves are still the newest");
+        assert_eq!(serde_json::to_value(d.entry()).unwrap(), taken, "{name}: nothing written down");
+        assert_eq!(said_of(&d, KEY), (Syncs::UploadsOnly, Some(Unsure::NotWritten), Leaving::Look), "{name}");
+
+        hands.calls();
+        let back = games::remove_with(KEY, &removal_hands(plugin_at_removal.then_some(&hands))).unwrap();
+        if plugin_at_removal {
+            assert_eq!((back, hands.calls()), (CloudBack::On, vec!["read".to_string(), "cloud true".into()]), "{name}");
+        } else {
+            assert_eq!(back, CloudBack::Off, "{name}");
+        }
+    }
+
+    // Steam's files from before say that Steam Cloud is off for the whole
+    // account (the user's switch), and nothing said otherwise since: Steam
+    // Cloud is off for the game either way, and Ludonimbus syncs it. A
+    // removal says that it is off for every game, and to turn on the game's
+    // own switch too: that stays off once the user turns the account's on.
+    let way = Way::Plugin { wrapper: false };
+    let (d, hands) = about_to_hand_over(tmp.path(), "G", Before::PlayedOn, way);
+    d.steam.set_shared(ALL_OFF);
+    d.steam.shared_written(Duration::from_secs(60));
+    hand_over(&d.ctx(), &hands, way).unwrap();
+    assert_eq!(said_of(&d, KEY), (Syncs::Ludonimbus, None, Leaving::AllOff));
+    assert_eq!(games::remove_with(KEY, &removal_hands(None)).unwrap(), CloudBack::AllOff);
+
+    // Steam has written its files since: they count. Off, the game stays
+    // managed; on (the user turned it on), it is backup only, nothing to
+    // give back.
+    let way = Way::Plugin { wrapper: true };
+    let (d, hands) = about_to_hand_over(tmp.path(), "W", Before::PlayedOn, way);
+    d.steam.set_shared("");
+    d.steam.shared_written(Duration::from_secs(60));
+    hand_over(&d.ctx(), &hands, way).unwrap();
+    d.steam.set_shared(GAME_OFF);
+    assert_eq!(steamcloud::recheck(&d.entry()).stands, Recheck::Off);
+    // Written at the very moment the time was noted: that may still be
+    // from before (a file system's time lags behind the clock), so it
+    // can't tell. A second later it counts.
+    d.steam.set_shared("");
+    let at = d.entry().store.unwrap().cloud_turned_off_at.expect("the time it was turned off");
+    d.steam.shared_written_at(at.into());
+    assert_eq!(steamcloud::recheck(&d.entry()).stands, Recheck::CantTell(Unsure::NotWritten));
+    d.steam.shared_written_at(std::time::SystemTime::from(at) + Duration::from_secs(1));
+    let link = demoted(&d.entry()).expect("Steam Cloud reads on").store.unwrap();
+    assert_eq!((link.mode, link.cloud_turned_off, link.cloud_turned_off_at), (StoreMode::Backup, false, Some(at)));
+    assert_eq!((d.mode(), said_of(&d, KEY).0), (StoreMode::Backup, Syncs::SteamCloud));
+}
+
+/// A plugin that can't set launch options turns Steam Cloud off, and the
+/// rest goes into Steam's file, which needs Steam closed. On a real machine
+/// Steam runs then (the plugin runs inside it): the hand-over stops at the
+/// code `STEAM_RUNNING`, the switch stays off for what comes once Steam is
+/// closed, and that is noted (the game is still backup only). Once Steam is
+/// closed it is done, through the wrapper. Handing back while Steam runs
+/// turns Steam Cloud on and stops at the same code; done once it is closed.
+/// Steam runs as a stand-in ([`SteamRuns`]). Turned on again at the first
+/// stop, the switch would read on in Steam's file once Steam is closed,
+/// and the hand-over would never get done.
+#[test]
+fn an_older_plugin_waits_for_steam_to_close() {
+    let (_one, tmp, runner) = bench();
+    // On the disk: a program isn't allowed to run from memory everywhere.
+    let disk = tempfile::tempdir().unwrap();
+    let (d, _) = about_to_hand_over(tmp.path(), "R", Before::PlayedOn, Way::File);
+    // As Steam wrote it before the switch was turned: on.
+    d.steam.set_shared("");
+    let Some(steam_runs) = SteamRuns::start(&d.steam.root, disk.path()) else { return };
+    let old = FakeHands::new(false);
+    // The user says no to closing Steam, and tries again later.
+    for calls in [&["read", "cloud false"][..], &["read"]] {
+        let err = steamcloud::take_over_through(&d.ctx(), KEY, true, &old).unwrap_err();
+        assert_eq!(Code::of(&err), Some(Code::SteamRunning), "{err:#}");
+        assert_eq!(old.calls(), calls, "{err:#}");
+        assert!(!old.now().app_enabled, "Steam Cloud stays off until Steam is closed");
+        let link = d.entry().store.unwrap();
+        assert!(link.mode == StoreMode::Backup && link.cloud_turned_off, "{link:?}");
+    }
+    drop(steam_runs);
+    // Steam closed has written the switch down. What the window does then.
+    d.steam.set_shared(GAME_OFF);
+    let link = steamcloud::take_over(&d.ctx(), KEY, true).unwrap().store.unwrap();
+    assert_eq!((link.mode, link.wrapper, link.cloud_turned_off), (StoreMode::Managed, true, true));
+    assert_eq!(d.steam.launch_options(), Some(steam::wrapper_options(&runner, KEY, USER_OPTIONS)));
+
+    let Some(steam_runs) = SteamRuns::start(&d.steam.root, disk.path()) else { return };
+    let err = steamcloud::hand_back_through(&d.ctx(), KEY, &old).unwrap_err();
+    assert_eq!(Code::of(&err), Some(Code::SteamRunning), "{err:#}");
+    assert_eq!(old.calls(), ["cloud true"]);
+    assert!(old.now().app_enabled);
+    assert_eq!(d.mode(), StoreMode::Managed);
+    drop(steam_runs);
+    d.steam.set_shared("");
+    let link = steamcloud::hand_back(&d.ctx(), KEY).unwrap().store.unwrap();
+    assert_eq!((link.mode, link.wrapper, link.cloud_turned_off), (StoreMode::Backup, false, false));
+    assert_eq!(d.steam.launch_options().as_deref(), Some(USER_OPTIONS));
+}
+
+/// The user gives a game back to Steam Cloud while Steam's file with its
+/// launch options can't be read. That is done, and they go through the wrapper
+/// for now. They are given back once they can be read and Ludonimbus lets go
+/// of the game for good: it leaves the library, or Ludonimbus is uninstalled.
+/// Neither is done before: without the launcher or the game's entry, Steam
+/// couldn't start it any more.
+#[test]
+fn launch_options_that_cant_be_read_are_given_back_later() {
+    let (_one, tmp, runner) = bench();
+    // Through a plugin that sets launch options but doesn't say what they
+    // are, one that does neither, and with Steam closed.
+    for sets_options in [Some(true), Some(false), None] {
+        for end in ["removed", "uninstalled", "synced again"] {
+            let name = format!("{sets_options:?} {end}");
+            let (d, hands) = about_to_hand_over(tmp.path(), &name, Before::PlayedOn, Way::File);
+            d.take_over(true).unwrap();
+            let wrapped = Some(steam::wrapper_options(&runner, KEY, USER_OPTIONS));
+            assert_eq!(d.steam.launch_options(), wrapped, "{name}");
+            let json = |g: &GameEntry| serde_json::to_value(g).unwrap();
+            let taken = json(&d.entry());
+
+            let held = Unreadable::now(steam::localconfig_path(&d.steam.root, ACCOUNT));
+            let done = steamcloud::hand_back_all(&d.ctx());
+            let refused = format!("{:#}", games::remove_with(KEY, &removal_hands(None)).unwrap_err());
+            assert_eq!(done.iter().map(|d| d.error.as_deref()).collect::<Vec<_>>(), [Some(refused.as_str())], "{name}");
+            assert!(refused.contains("have to be put back first") && refused.contains("can't be read just now"), "{name}: {refused}");
+            assert_eq!(json(&d.entry()), taken, "{name}");
+
+            let back = match sets_options {
+                Some(sets_options) => {
+                    let hands = FakeHands { sets_options, ..hands };
+                    hands.turned(|now| (now.app_enabled, now.launch_options) = (false, None));
+                    steamcloud::hand_back_through(&d.ctx(), KEY, &hands)
+                }
+                None => steamcloud::hand_back(&d.ctx(), KEY),
+            };
+            let link = back.unwrap().store.unwrap();
+            assert_eq!((link.mode, link.wrapper, link.original_options.as_deref()), (StoreMode::Backup, true, Some(USER_OPTIONS)), "{name}");
+            drop(held);
+            assert_eq!(d.steam.launch_options(), wrapped, "{name}");
+
+            match end {
+                "removed" => assert_eq!(games::remove_with(KEY, &removal_hands(None)).unwrap(), CloudBack::AsItWas, "{name}"),
+                "uninstalled" => assert!(steamcloud::hand_back_all(&d.ctx()).iter().all(|done| done.error.is_none()), "{name}"),
+                _ => {
+                    d.take_over(true).unwrap();
+                    assert_eq!(d.steam.launch_options(), wrapped, "{name}");
+                    steamcloud::hand_back(&d.ctx(), KEY).unwrap();
+                }
+            }
+            assert_eq!(d.steam.launch_options().as_deref(), Some(USER_OPTIONS), "{name}");
+        }
+    }
+}
+
+/// An older plugin turned Steam Cloud off, and Steam's file says its last
+/// sync of the game isn't complete (`STEAM_NOT_SYNCED`), though the plugin
+/// said it was: no reason to wait for Steam to close. The hand-over goes no
+/// further, and Steam Cloud goes on again, nothing noted.
+#[test]
+fn steam_cloud_goes_on_again_when_steam_isnt_done_syncing() {
+    let (_one, tmp, _runner) = bench();
+    let (d, _) = about_to_hand_over(tmp.path(), "S", Before::PlayedOn, Way::File);
+    d.steam.set_shared("");
+    d.steam.set_sync_state("changesincloud");
+    let old = FakeHands::new(false);
+    assert_eq!(old.now().synced(), Some(true));
+    let err = steamcloud::take_over_through(&d.ctx(), KEY, true, &old).unwrap_err();
+    assert_eq!(Code::of(&err), Some(Code::SteamNotSynced), "{err:#}");
+    assert_eq!(old.calls(), ["read", "cloud false", "cloud true"]);
+    assert!(old.now().app_enabled);
+    let link = d.entry().store.unwrap();
+    assert!(link.mode == StoreMode::Backup && !link.cloud_turned_off, "{link:?}");
+}
+
+/// The game leaves the library while a hand-over through an older plugin
+/// waits for Steam to close (Steam Cloud off, the game backup only; here
+/// Steam's file still says the switch is on, as Steam writes it only once
+/// it is closed). The window's Steam page says so. Steam Cloud goes on
+/// again through the plugin, and the removal says that. Left off, nothing
+/// would keep the saves played from then on.
+#[test]
+fn removed_while_an_older_plugin_waits_for_steam_to_close() {
+    let (_one, tmp, _runner) = bench();
+    for with_plugin in [true, false] {
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("H{with_plugin}"), Before::PlayedOn, Way::File);
+        d.steam.set_shared("");
+        let old = Arc::new(FakeHands::new(false));
+        let err = steamcloud::take_over_through(&d.ctx(), KEY, true, old.as_ref()).unwrap_err();
+        assert_eq!(Code::of(&err), Some(Code::SteamCloudOn), "{err:#}");
+        assert_eq!(old.calls(), ["read", "cloud false"]);
+        // Steam has written the switch down (closed meanwhile, or as the
+        // plugin says it now).
+        d.steam.set_shared(GAME_OFF);
+        assert_eq!((steamcloud::state(&d.entry()), said_of(&d, KEY).0), (State::Backup, Syncs::Halfway));
+        let back = games::remove_with(KEY, &removal_hands(with_plugin.then_some(&old))).unwrap();
+        assert!(d.cfg().game(KEY).is_none());
+        assert_eq!(d.steam.launch_options().as_deref(), Some(USER_OPTIONS));
+        if with_plugin {
+            assert_eq!(back, CloudBack::On);
+            assert_eq!(old.calls(), ["read", "cloud true"]);
+            assert!(old.now().app_enabled);
+        } else {
+            assert_eq!(back, CloudBack::Off);
+            assert!(old.calls().is_empty() && !old.now().app_enabled);
+        }
+    }
+}
+
+/// A game handed over leaves the library: Steam Cloud goes on again through
+/// the plugin, as handing back turns it on, whichever way it was handed over
+/// (through the plugin, or the user turned the switch off in Steam);
+/// without a plugin it stays off, and the removal says so. Turned on again
+/// in Steam since, it is left as it is: the switch is read first, as
+/// turning it is a toggle. A game backup only (also one given back to
+/// Steam Cloud through the plugin), or one Steam Cloud never kept, leaves
+/// as ever: nothing is turned.
+#[test]
+fn removed_after_the_hand_over_steam_cloud_goes_on_again() {
+    let (_one, tmp, _runner) = bench();
+    // Through the plugin.
+    let way = Way::Plugin { wrapper: true };
+    let (d, hands) = about_to_hand_over(tmp.path(), "P", Before::PlayedOn, way);
+    hand_over(&d.ctx(), &hands, way).unwrap();
+    let hands = Arc::new(hands);
+    hands.calls();
+    assert!(steamcloud::gives_cloud_back(&d.cfg(), &d.entry()));
+    assert_eq!(games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap(), CloudBack::On);
+    assert_eq!(hands.calls(), ["read", "cloud true"]);
+    assert!(hands.now().app_enabled && d.cfg().game(KEY).is_none());
+
+    // Turned on again in Steam since.
+    let (d, hands) = about_to_hand_over(tmp.path(), "Q", Before::PlayedOn, way);
+    hand_over(&d.ctx(), &hands, way).unwrap();
+    let hands = Arc::new(hands);
+    hands.calls();
+    hands.now.lock().unwrap().app_enabled = true;
+    assert_eq!(games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap(), CloudBack::AsItWas);
+    assert_eq!(hands.calls(), ["read"]);
+    assert!(hands.now().app_enabled && d.cfg().game(KEY).is_none());
+
+    // The user turned the game's switch off in Steam, with Steam closed.
+    for with_plugin in [true, false] {
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("F{with_plugin}"), Before::PlayedOn, Way::File);
+        d.steam.set_shared(GAME_OFF);
+        assert!(d.take_over(true).unwrap().store.unwrap().cloud_turned_off);
+        let shared = fs::read_to_string(steam::sharedconfig_path(&d.steam.root, ACCOUNT)).unwrap();
+        let hands = Arc::new(FakeHands::new(false));
+        hands.now.lock().unwrap().app_enabled = false;
+        let back = games::remove_with(KEY, &removal_hands(with_plugin.then_some(&hands))).unwrap();
+        assert!(d.cfg().game(KEY).is_none());
+        assert_eq!(d.steam.launch_options().as_deref(), Some(USER_OPTIONS), "the launch options are given back as ever");
+        assert_eq!(fs::read_to_string(steam::sharedconfig_path(&d.steam.root, ACCOUNT)).unwrap(), shared, "Steam's file isn't where the switch is turned");
+        if with_plugin {
+            assert_eq!((back, hands.calls()), (CloudBack::On, vec!["read".to_string(), "cloud true".into()]));
+        } else {
+            assert_eq!(back, CloudBack::Off);
+        }
+    }
+
+    // Backup only: Steam Cloud is the user's.
+    let (d, _) = about_to_hand_over(tmp.path(), "B", Before::PlayedOn, Way::Plugin { wrapper: true });
+    let hands = Arc::new(FakeHands::new(true));
+    hands.now.lock().unwrap().app_enabled = false;
+    assert!(!steamcloud::gives_cloud_back(&d.cfg(), &d.entry()));
+    assert_eq!(games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap(), CloudBack::AsItWas);
+    assert!(hands.calls().is_empty() && d.cfg().game(KEY).is_none());
+
+    // Given back to Steam Cloud through the plugin: the user's again, also
+    // once they turned it off in Steam.
+    let (d, hands) = about_to_hand_over(tmp.path(), "G", Before::PlayedOn, way);
+    hand_over(&d.ctx(), &hands, way).unwrap();
+    let link = steamcloud::hand_back_through(&d.ctx(), KEY, &hands).unwrap().store.unwrap();
+    assert_eq!((link.mode, link.cloud_turned_off), (StoreMode::Backup, false));
+    let hands = Arc::new(hands);
+    hands.calls();
+    hands.now.lock().unwrap().app_enabled = false;
+    d.steam.set_shared(GAME_OFF);
+    assert_eq!(said_of(&d, KEY), (Syncs::Off, None, Leaving::StaysOff));
+    assert_eq!(games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap(), CloudBack::AsItWas);
+    assert!(hands.calls().is_empty() && !hands.now().app_enabled);
+
+    // Managed from the start: Steam Cloud never kept it.
+    let store = Logged::default();
+    let n = Device::new(tmp.path(), &store, "N");
+    let choice = FoundChoice { saves: vec!["{install}/save/**".to_string()], ..Default::default() };
+    let entry = steamcloud::add(&n.cfg(), ACCOUNT, OTHER, choice, false).unwrap();
+    assert_eq!(steamcloud::state(&entry), State::Managed);
+    let entry = steamcloud::take_over(&n.ctx(), &entry.key, true).unwrap();
+    assert!(!steamcloud::gives_cloud_back(&n.cfg(), &entry));
+    let hands = Arc::new(FakeHands::new(true));
+    hands.now.lock().unwrap().app_enabled = false;
+    assert_eq!(games::remove_with(&entry.key, &removal_hands(Some(&hands))).unwrap(), CloudBack::AsItWas);
+    assert!(hands.calls().is_empty());
+}
+
+/// A game an older version took over has no note that Steam Cloud is off
+/// for Ludonimbus's sake, as every game of a user who updates: Steam's files
+/// saying that Steam Cloud keeps it on this device count for that. Its
+/// syncing isn't simply stopped, and a removal turns it on again through the
+/// plugin, or says to turn it on in Steam, as the window does beforehand.
+#[test]
+fn taken_over_by_an_older_version_steam_cloud_goes_on_again() {
+    let (_one, tmp, _runner) = bench();
+    let mut seen = Vec::new();
+    for with_plugin in [true, false] {
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("O{with_plugin}"), Before::PlayedOn, Way::File);
+        d.steam.set_shared(GAME_OFF);
+        d.take_over(true).unwrap();
+        // As an older version wrote the entry.
+        games::update_game(KEY, |g| {
+            if let Some(s) = g.store.as_mut() {
+                s.cloud_turned_off = false;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let entry = d.entry();
+        assert!(!serde_json::to_value(&entry).unwrap()["store"].as_object().unwrap().contains_key("cloudTurnedOff"));
+        let hands = Arc::new(FakeHands::new(true));
+        hands.now.lock().unwrap().app_enabled = false;
+        seen.push((
+            steamcloud::gives_cloud_back(&d.cfg(), &entry),
+            steamcloud::may_stop_syncing(&d.cfg(), &entry).is_err(),
+            said_of(&d, KEY).2,
+            games::remove_with(KEY, &removal_hands(with_plugin.then_some(&hands))).unwrap(),
+            hands.now().app_enabled,
+        ));
+    }
+    assert_eq!(seen, [(true, true, Leaving::TurnOn, CloudBack::On, true), (true, true, Leaving::TurnOn, CloudBack::Off, false)]);
+}
+
+/// A game Ludonimbus syncs from the start, as Steam never synced it here
+/// (its developer gave it Steam Cloud; the user turned its switch off): its
+/// Steam Cloud isn't off for Ludonimbus's sake, and it leaves the library as
+/// it is, also with a plugin connected. Also while Steam's files can't be
+/// read just now (held open, or written halfway). Taken for on and for
+/// "synced here", that made the game look like one an older version took
+/// over, and the plugin turned Steam Cloud on against the user's own switch
+/// (Steam could then ask which saves to keep, and older ones from its cloud
+/// take the place of the ones here). Without the switch file it can't be
+/// told whether Steam Cloud is on, and the settings say Steam never synced
+/// the game here: nothing was turned for Ludonimbus. Without the settings,
+/// whether it is off for Ludonimbus's sake can't be told: nothing is turned,
+/// the window says so before, and the user is asked to look in Steam.
+#[test]
+fn steam_cloud_the_user_turned_off_stays_off() {
+    let (_one, tmp, _runner) = bench();
+    let ufs = r#""appinfo" { "ufs" { "quota" "1000" "maxnumfiles" "10" "savefiles" { "0" { "root" "gameinstall" "path" "Saves" "pattern" "*.dat" } } } }"#;
+    let off = GAME_OFF.replace(&format!("\"{APPID}\""), &format!("\"{OTHER}\""));
+    // The file that can't be read, held open (or written halfway), with a
+    // plugin connected (or not), and whether it can be told.
+    for (name, file, held, plugin, unsure) in [
+        ("R", "", false, true, false),
+        ("S", "shared", true, true, false),
+        ("SC", "shared", false, true, false),
+        ("L", "local", true, true, true),
+        ("LC", "local", false, true, true),
+        ("LN", "local", true, false, true),
+    ] {
+        let store = Logged::default();
+        let d = Device::new(tmp.path(), &store, name);
+        let dir = d.steam.root.join("appcache");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("appinfo.vdf"), ludonimbus_core::appinfo::write_for_tests(&[(OTHER, ufs)])).unwrap();
+        d.steam.set_shared(&off);
+        let entry = steamcloud::add(&d.cfg(), ACCOUNT, OTHER, FoundChoice::default(), false).unwrap();
+        let link = entry.store.clone().unwrap();
+        assert_eq!((link.mode, link.cloud_turned_off), (StoreMode::Managed, false), "{name}");
+        let hands = Arc::new(FakeHands::new(false));
+        hands.now.lock().unwrap().app_enabled = false;
+        let path = match file {
+            "shared" => Some(steam::sharedconfig_path(&d.steam.root, ACCOUNT)),
+            "local" => Some(steam::localconfig_path(&d.steam.root, ACCOUNT)),
+            _ => None,
+        };
+        let (status, back) = {
+            let _held = path.clone().filter(|_| held).map(Unreadable::now);
+            if let Some(path) = path.as_ref().filter(|_| !held) {
+                let whole = fs::read_to_string(path).unwrap();
+                let cut = whole.find("\"CloudEnabled\"").or_else(|| whole.find("\"apps\"")).unwrap();
+                fs::write(path, &whole[..cut]).unwrap();
+            }
+            let status = steamcloud::status(&d.cfg(), &entry).unwrap();
+            // Nor does stopping its syncing say that Steam Cloud is off for
+            // Ludonimbus's sake: refused, as it may be, while that can't be
+            // told; Steam never synced it here, it may be left.
+            match steamcloud::may_stop_syncing(&d.cfg(), &entry) {
+                Err(e) => assert!(unsure && format!("{e:#}").contains("can't be told just now"), "{name}: {e:#}"),
+                Ok(()) => assert!(!unsure, "{name}"),
+            }
+            (status, games::remove_with(&entry.key, &removal_hands(plugin.then_some(&hands))).unwrap())
+        };
+        // Not told whose sake it is off for, the window gives it back first.
+        assert_eq!((status.shown.now, status.shown.cloud_choices, status.first.none), (Use::Sync, unsure, unsure.then_some(First::GiveBack)), "{name}");
+        let said = match file {
+            "shared" => (Syncs::UploadsOnly, Some(Unsure::CantRead), Leaving::Look),
+            "local" => (Syncs::Ludonimbus, None, Leaving::MaybeOurs),
+            _ => (Syncs::Ludonimbus, None, Leaving::StaysOff),
+        };
+        assert_eq!((status.shown.syncs, status.shown.unsure, status.leaving), said, "{name}");
+        let calls = hands.calls();
+        assert!(!hands.now().app_enabled && !calls.contains(&"cloud true".to_string()), "{name}: turned on against the user's own switch: {calls:?}");
+        assert_eq!(back, if unsure { CloudBack::Unsure } else { CloudBack::AsItWas }, "{name}");
+    }
+}
+
+/// A game an older version took over (no note) leaves the library while
+/// Steam's settings can't be read: that Steam synced it here, which says
+/// Steam Cloud was turned off for Ludonimbus, is still known by the list of
+/// its files in the cloud (`remotecache.vdf`), and Steam Cloud goes on
+/// again through the plugin. Without that list it can't be told: the plugin
+/// only reads the switch, and the user is asked to look.
+#[test]
+fn taken_over_by_an_older_version_while_steams_settings_cant_be_read() {
+    let (_one, tmp, _runner) = bench();
+    for (name, cache) in [("K", true), ("N", false)] {
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("Q{name}"), Before::PlayedOn, Way::File);
+        d.steam.set_shared(GAME_OFF);
+        d.take_over(false).unwrap();
+        // As an older version wrote the entry.
+        games::update_game(KEY, |g| {
+            if let Some(s) = g.store.as_mut() {
+                s.cloud_turned_off = false;
+            }
+            Ok(())
+        })
+        .unwrap();
+        if cache {
+            write(&d.steam.userdata().join(APPID.to_string()).join("remotecache.vdf"), &format!("\"{APPID}\"\n{{\n}}\n"));
+        }
+        let hands = Arc::new(FakeHands::new(true));
+        hands.now.lock().unwrap().app_enabled = false;
+        let (said, back) = {
+            let _held = Unreadable::now(steam::localconfig_path(&d.steam.root, ACCOUNT));
+            (said_of(&d, KEY).2, games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap())
+        };
+        let calls = hands.calls();
+        if cache {
+            assert_eq!((said, back, calls), (Leaving::TurnOn, CloudBack::On, vec!["read".to_string(), "cloud true".into()]), "{name}");
+        } else {
+            assert_eq!((said, back, calls), (Leaving::MaybeOurs, CloudBack::Unsure, vec!["read".to_string()]), "{name}");
+        }
+    }
+}
+
+/// A game Steam Cloud keeps but hadn't synced on this device yet (no record
+/// of its syncs in Steam's settings, no list of its files in the cloud),
+/// set to 「同步」 through a plugin or Steam's files: Steam Cloud is off for
+/// Ludonimbus's sake, though nothing shows that Steam ever synced it. The
+/// window is told that it has Steam Cloud, which is off, and that the game
+/// is given back to Steam Cloud before Ludonimbus lets go of it, by the rule
+/// that refuses to stop syncing it: the game page and the list of Steam's
+/// games offer 「备份」「不备份」, which give it back, and not only 「不管」,
+/// which is refused (Codex on #346, P4). A hand-back that doesn't take
+/// changes nothing, and Ludonimbus still syncs it; given back, it may stop.
+#[test]
+fn taken_over_before_steam_synced_it_here() {
+    let (_one, tmp, _runner) = bench();
+    let ufs = r#""appinfo" { "ufs" { "quota" "1000" "maxnumfiles" "10" "savefiles" { "0" { "root" "gameinstall" "path" "Saves" "pattern" "*.dat" } } } }"#;
+    let off = GAME_OFF.replace(&format!("\"{APPID}\""), &format!("\"{OTHER}\""));
+    for plugin in [false, true] {
+        let store = Logged::default();
+        let d = Device::new(tmp.path(), &store, if plugin { "Y" } else { "Z" });
+        let dir = d.steam.root.join("appcache");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("appinfo.vdf"), ludonimbus_core::appinfo::write_for_tests(&[(OTHER, ufs)])).unwrap();
+        d.steam.set_shared("");
+        let key = steamcloud::add(&d.cfg(), ACCOUNT, OTHER, FoundChoice::default(), false).unwrap().key;
+        let entry = || d.cfg().game(&key).unwrap().clone();
+        assert_eq!(entry().store.unwrap().mode, StoreMode::Backup, "{plugin}: Steam Cloud keeps it");
+        let hands = Arc::new(FakeHands::new(true));
+        if plugin {
+            steamcloud::take_over_through(&d.ctx(), &key, false, &Shared(hands.clone())).unwrap();
+            assert!(!hands.now().app_enabled);
+            // As Steam writes it once it closes.
+            d.steam.set_shared(&off);
+        } else {
+            d.steam.set_shared(&off);
+            steamcloud::take_over(&d.ctx(), &key, false).unwrap();
+        }
+        let link = entry().store.unwrap();
+        assert_eq!((link.mode, link.cloud_turned_off), (StoreMode::Managed, true), "{plugin}");
+        let given_back_first = |what: &str| {
+            let status = steamcloud::status(&d.cfg(), &entry()).unwrap();
+            let app = steamcloud::apps(&d.cfg()).into_iter().find(|a| a.appid == OTHER).unwrap();
+            assert_eq!(app.shown, status.shown, "{plugin} {what}: the list says as the game page does");
+            // It has Steam Cloud, which is off: never 「没有 Steam 云」. As
+            // Steam's files say, unless what Steam said since counts.
+            assert!(status.shown.cloud_choices && status.shown.cloud == steamcloud::Cloud::Off, "{plugin} {what}: {:?}", status.shown);
+            (status.mode, status.first.none == Some(First::GiveBack), steamcloud::may_stop_syncing(&d.cfg(), &entry()).is_ok())
+        };
+        assert_eq!(given_back_first("taken over"), (State::Managed, true, false), "{plugin}");
+        let refused = steamcloud::may_stop_syncing(&d.cfg(), &entry()).unwrap_err();
+        assert!(format!("{refused:#}").contains("Back up or Don't back up"), "{plugin}: {refused:#}");
+        if plugin {
+            // Steam doesn't take the turn: nothing changes, and stopping
+            // its syncing stays refused.
+            let taken = serde_json::to_value(entry()).unwrap();
+            let turns = Turns { hands: hands.clone(), how: Turning::NotTaken, to: true, gone: Default::default() };
+            steamcloud::hand_back_through(&d.ctx(), &key, &turns).unwrap_err();
+            assert_eq!(serde_json::to_value(entry()).unwrap(), taken);
+            assert_eq!(given_back_first("not taken"), (State::Managed, true, false));
+            steamcloud::hand_back_through(&d.ctx(), &key, &Shared(hands.clone())).unwrap();
+            assert!(hands.now().app_enabled, "turned on again");
+        } else {
+            steamcloud::hand_back(&d.ctx(), &key).unwrap();
+        }
+        let link = entry().store.unwrap();
+        assert_eq!((link.mode, link.cloud_turned_off), (StoreMode::Backup, false), "{plugin}");
+        // Backup only: 「不备份」 is the window's next step, as it may be.
+        assert_eq!(given_back_first("given back"), (State::Backup, false, true), "{plugin}");
+        let none = games::update_game(&key, |g| {
+            g.auto_sync = false;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(steamcloud::state(&none), State::Steam, "{plugin}");
+    }
+}
+
+/// A game an older version took over (no note) while none of Steam's files
+/// that would tell can: its settings (`localconfig.vdf`) only halfway
+/// written, the switches (`sharedconfig.vdf`) not readable, and Steam's
+/// list of games (`appinfo.vdf`) without room for its saves. Whether Steam
+/// Cloud is off, and for whose sake, can't be told: stopping sync is
+/// refused for that, so the window says so as well, and the game leaves
+/// the library as it is, the user asked to look. A plugin only reads.
+#[test]
+fn taken_over_by_an_older_version_while_none_of_steams_files_can_tell() {
+    let (_one, tmp, _runner) = bench();
+    for (name, plugin) in [("A", false), ("B", true)] {
+        let (d, _) = about_to_hand_over(tmp.path(), &format!("V{name}"), Before::PlayedOn, Way::File);
+        d.steam.set_shared(GAME_OFF);
+        d.take_over(false).unwrap();
+        // As an older version wrote the entry.
+        games::update_game(KEY, |g| {
+            if let Some(s) = g.store.as_mut() {
+                s.cloud_turned_off = false;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let whole = d.steam.local();
+        fs::write(steam::localconfig_path(&d.steam.root, ACCOUNT), &whole[..whole.find("\"apps\"").unwrap()]).unwrap();
+        let hands = Arc::new(FakeHands::new(true));
+        hands.now.lock().unwrap().app_enabled = false;
+        let _held = Unreadable::now(steam::sharedconfig_path(&d.steam.root, ACCOUNT));
+        let status = steamcloud::status(&d.cfg(), &d.entry()).unwrap();
+        assert_eq!(said_of(&d, KEY), (Syncs::UploadsOnly, Some(Unsure::CantRead), Leaving::Look), "{name}");
+        assert_eq!((status.shown.now, status.shown.cloud_choices, status.first.none), (Use::Sync, true, Some(First::GiveBack)), "{name}");
+        let app = steamcloud::apps(&d.cfg()).into_iter().find(|a| a.key.as_deref() == Some(KEY)).unwrap();
+        assert_eq!(app.shown, status.shown, "{name}: the list says as the game page does");
+        assert!(steamcloud::may_stop_syncing(&d.cfg(), &d.entry()).is_err(), "{name}");
+        let back = games::remove_with(KEY, &removal_hands(plugin.then_some(&hands))).unwrap();
+        let calls = hands.calls();
+        assert_eq!((back, calls.len()), (CloudBack::Unsure, usize::from(plugin)), "{name}: {calls:?}");
+        assert!(!hands.now().app_enabled, "{name}");
+    }
+}
+
+/// A game Steam Cloud doesn't keep, synced by Ludonimbus from the start,
+/// while Steam's settings can't be read just now (Steam may hold them open
+/// as it writes them, or they are written halfway). Taken to say that Steam
+/// Cloud keeps the game, that made it backup only for good, as if Steam had
+/// started syncing it, and nothing pulled its saves any more. It can't be
+/// told now: the syncs leave the entry as it is (and pull nothing
+/// meanwhile), the window says so, and once the settings can be read it is
+/// managed as before.
+#[test]
+fn a_game_steam_cloud_doesnt_keep_stays_synced_while_steams_settings_cant_be_read() {
+    let (_one, tmp, _runner) = bench();
+    let store = Logged::default();
+    let n = Device::new(tmp.path(), &store, "U");
+    let choice = FoundChoice { saves: vec!["{install}/save/**".to_string()], ..Default::default() };
+    let key = steamcloud::add(&n.cfg(), ACCOUNT, OTHER, choice, false).unwrap().key;
+    let entry = || n.cfg().game(&key).unwrap().clone();
+    assert_eq!(entry().store.unwrap().mode, StoreMode::Managed);
+    write(&n.steam.root.join("steamapps").join("common").join("Other Game").join("save").join("slot1.sav"), "u1");
+    let sync = |trigger| {
+        let ctx = n.ctx();
+        sync::sync(&ctx, &ctx.game(&key).unwrap(), Resolution::Auto, trigger).unwrap()
+    };
+    uploaded(sync(Trigger::Passive));
+    assert_eq!(steamcloud::recheck(&entry()).stands, Recheck::Off);
+    let taken = serde_json::to_value(entry()).unwrap();
+    let local = steam::localconfig_path(&n.steam.root, ACCOUNT);
+    let whole = fs::read_to_string(&local).unwrap();
+    for halfway in [false, true] {
+        let held = (!halfway).then(|| Unreadable::now(local.clone()));
+        if halfway {
+            fs::write(&local, &whole[..whole.find("\"apps\"").unwrap()]).unwrap();
+        }
+        assert_eq!(steamcloud::recheck(&entry()).stands, Recheck::CantTell(Unsure::CantRead), "{halfway}");
+        for trigger in [Trigger::Passive, Trigger::AutoExit, Trigger::SyncNow] {
+            let out = sync(trigger);
+            assert_eq!(serde_json::to_value(entry()).unwrap(), taken, "{halfway}: {trigger:?}: {out:?}");
+        }
+        assert_eq!(said_of(&n, &key), (Syncs::UploadsOnly, Some(Unsure::CantRead), Leaving::Look), "{halfway}");
+        drop(held);
+        fs::write(&local, &whole).unwrap();
+        assert_eq!(steamcloud::recheck(&entry()).stands, Recheck::Off);
+        assert_eq!(serde_json::to_value(entry()).unwrap(), taken);
+        assert_eq!(said_of(&n, &key), (Syncs::Ludonimbus, None, Leaving::AsItIs));
+    }
+    // Leaving the library while they can't be read, with a plugin: it reads
+    // the switch, on, and nothing is turned.
+    let hands = Arc::new(FakeHands::new(false));
+    let _held = Unreadable::now(steam::localconfig_path(&n.steam.root, ACCOUNT));
+    assert_eq!(games::remove_with(&key, &removal_hands(Some(&hands))).unwrap(), CloudBack::AsItWas);
+    assert_eq!(hands.calls(), ["read"]);
+}
+
+/// `localconfig.vdf` without what Steam noted of the game's cloud syncs.
+fn without_cloud_block(local: &str) -> String {
+    let start = local.find("\"cloud\"").unwrap();
+    let end = start + local[start..].find('}').unwrap() + 1;
+    format!("{}{}", &local[..start], &local[end..])
+}
+
+/// Steam Cloud turned off for Ludonimbus (noted), and Steam's files say
+/// that the switch is off, but nothing in them shows that Steam synced the
+/// game: `localconfig.vdf` written halfway, before the games, or without
+/// what Steam noted of the game's syncs, since the hand-over or from before
+/// it (the plugin said that Steam Cloud keeps it). That was taken for a
+/// game Steam Cloud doesn't keep: without a plugin the confirmation said
+/// nothing, and a removal left Steam Cloud off without a word, nothing
+/// syncing the game any more; the same when the switch couldn't be read
+/// either. The note says that Steam Cloud kept it. Only a plugin that says
+/// the game has no Steam Cloud rules that out.
+#[test]
+fn noted_off_while_steams_files_show_no_sync_of_the_game() {
+    let (_one, tmp, _runner) = bench();
+    let way = Way::Plugin { wrapper: false };
+    for name in ["cut", "dropped", "never", "unreadable", "no cloud"] {
+        let (d, hands) = about_to_hand_over(tmp.path(), &format!("O{name}"), Before::PlayedOn, way);
+        let local = steam::localconfig_path(&d.steam.root, ACCOUNT);
+        if name == "never" {
+            fs::write(&local, without_cloud_block(&d.steam.local())).unwrap();
+        }
+        hand_over(&d.ctx(), &hands, way).unwrap();
+        let link = d.entry().store.unwrap();
+        assert!(link.mode == StoreMode::Managed && link.cloud_turned_off && !hands.now().app_enabled, "{name}: {link:?}");
+        d.steam.set_shared(GAME_OFF);
+        let whole = d.steam.local();
+        match name {
+            "cut" => fs::write(&local, &whole[..whole.find("\"apps\"").unwrap()]).unwrap(),
+            _ => fs::write(&local, without_cloud_block(&whole)).unwrap(),
+        }
+        let unreadable = name == "unreadable";
+        let _held = unreadable.then(|| Unreadable::now(steam::sharedconfig_path(&d.steam.root, ACCOUNT)));
+        let status = steamcloud::status(&d.cfg(), &d.entry()).unwrap();
+        let said = match unreadable {
+            true => (Syncs::UploadsOnly, Some(Unsure::CantRead), Leaving::Look),
+            false => (Syncs::Ludonimbus, None, Leaving::TurnOn),
+        };
+        assert_eq!(said_of(&d, KEY), said, "{name}");
+        // Whatever Steam's files show of Steam Cloud's use, both the game
+        // page and the list of Steam's games are told that it is given back
+        // first, by the rule that refuses to stop syncing it.
+        let app = steamcloud::apps(&d.cfg()).into_iter().find(|a| a.key.as_deref() == Some(KEY)).unwrap();
+        assert_eq!((status.shown.now, status.shown.cloud_choices, status.first.none), (Use::Sync, true, Some(First::GiveBack)), "{name}");
+        assert_eq!(app.shown, status.shown, "{name}");
+        let refused = steamcloud::may_stop_syncing(&d.cfg(), &d.entry()).unwrap_err();
+        assert!(format!("{refused:#}").contains("Back up or Don't back up"), "{name}: {refused:#}");
+        if name == "no cloud" {
+            let hands = Arc::new(hands);
+            hands.now.lock().unwrap().available = false;
+            hands.calls();
+            assert_eq!(games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap(), CloudBack::AsItWas);
+            assert_eq!(hands.calls(), ["read"]);
+        } else {
+            assert_eq!(games::remove_with(KEY, &removal_hands(None)).unwrap(), CloudBack::Off, "{name}");
+        }
+    }
+}
+
+/// The window asks whether to stop managing a game an older version took
+/// over (no note) while Steam's settings can't be read: whether Steam Cloud
+/// is off for Ludonimbus's sake can't be told, and the confirmation says
+/// so. By the time the user says yes, they can be read again: Steam synced
+/// the game here, so it was turned off for Ludonimbus, and the plugin turns
+/// it on again. The removal goes by what can be told then, not by what the
+/// window said before; the confirmation says that it looks again (it said
+/// that Steam Cloud wouldn't be turned on). Still unreadable, nothing is
+/// turned ([`taken_over_by_an_older_version_while_steams_settings_cant_be_read`]).
+#[test]
+fn whose_sake_is_told_again_as_the_game_leaves() {
+    let (_one, tmp, _runner) = bench();
+    let (d, _) = about_to_hand_over(tmp.path(), "T", Before::PlayedOn, Way::File);
+    d.steam.set_shared(GAME_OFF);
+    d.take_over(false).unwrap();
+    games::update_game(KEY, |g| {
+        if let Some(s) = g.store.as_mut() {
+            s.cloud_turned_off = false;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let hands = Arc::new(FakeHands::new(true));
+    hands.now.lock().unwrap().app_enabled = false;
+    let held = Unreadable::now(steam::localconfig_path(&d.steam.root, ACCOUNT));
+    assert_eq!(said_of(&d, KEY).2, Leaving::MaybeOurs);
+    drop(held);
+    assert_eq!(games::remove_with(KEY, &removal_hands(Some(&hands))).unwrap(), CloudBack::On);
+    assert_eq!(hands.calls(), ["read", "cloud true"]);
+    assert!(hands.now().app_enabled);
+}
+
+/// Taken over, and then not synced by Ludonimbus (`auto_sync` off), as older
+/// versions left a game when 「同步」 was stopped without giving it back to
+/// Steam Cloud (#327): nobody syncs it, and the clients are told so
+/// ([`State::Unsynced`]). Nothing is changed by itself, Steam's settings or
+/// the entry; what the user chooses again goes as from 「同步」.
+#[test]
+fn nobody_syncs_a_game_taken_over_and_then_left() {
+    let (_one, tmp, _runner) = bench();
+    let (d, _) = about_to_hand_over(tmp.path(), "U", Before::PlayedOn, Way::File);
+    d.take_over(true).unwrap();
+    // The window gives it back first now; turned off as it is, it is refused.
+    let refused = steamcloud::may_stop_syncing(&d.cfg(), &d.entry()).unwrap_err();
+    assert!(format!("{refused:#}").contains("Steam Cloud"), "{refused:#}");
+    let left = games::update_game(KEY, |g| {
+        g.auto_sync = false;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(steamcloud::state(&left), State::Unsynced);
+    let status = steamcloud::status(&d.cfg(), &left).unwrap();
+    assert_eq!((status.mode, status.shown.now, status.shown.syncs), (State::Unsynced, Use::Unsynced, Syncs::Stopped));
+    let app = steamcloud::apps(&d.cfg()).into_iter().find(|a| a.key.as_deref() == Some(KEY)).unwrap();
+    assert_eq!(app.state, State::Unsynced);
+    assert!(steamcloud::gives_cloud_back(&d.cfg(), &left), "Steam Cloud is off for Ludonimbus's sake");
+    // Nothing by itself: Steam Cloud still reads off, so the entry stays.
+    let options = d.steam.launch_options();
+    assert!(demoted(&left).is_none());
+    let json = |g: &GameEntry| serde_json::to_value(g).unwrap();
+    assert_eq!((json(&d.entry()), d.steam.launch_options()), (json(&left), options));
+
+    // 「同步」 again: Ludonimbus syncs it, as before.
+    let synced = games::update_game(KEY, |g| {
+        g.auto_sync = true;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(steamcloud::state(&synced), State::Managed);
+    // 「备份」 or 「不备份」: given back to Steam Cloud first (then the window
+    // turns auto_sync on for 「备份」).
+    games::update_game(KEY, |g| {
+        g.auto_sync = false;
+        Ok(())
+    })
+    .unwrap();
+    let back = steamcloud::hand_back(&d.ctx(), KEY).unwrap();
+    assert_eq!(steamcloud::state(&back), State::Steam);
+    steamcloud::may_stop_syncing(&d.cfg(), &back).unwrap();
+    let link = back.store.unwrap();
+    assert_eq!((link.mode, link.wrapper, link.cloud_turned_off), (StoreMode::Backup, false, false));
 }
 
 /// Taking over and handing back with a Steam plugin: Steam turns Steam Cloud
@@ -2111,8 +3326,8 @@ fn backup_only(root: &Path) {
     let apps = steamcloud::apps(&a.cfg());
     assert_eq!(apps.iter().map(|x| x.appid).collect::<Vec<_>>(), [APPID, KNOWN, OTHER]);
     assert_eq!(
-        (apps[0].key.as_deref(), apps[0].state, apps[0].sync_state.as_deref(), apps[0].cloud_enabled),
-        (Some(KEY), State::Backup, Some("changesincloud"), true)
+        (apps[0].key.as_deref(), apps[0].state, apps[0].sync_state.as_deref(), apps[0].shown.syncs),
+        (Some(KEY), State::Backup, Some("changesincloud"), Syncs::SteamCloud)
     );
     assert_eq!((apps[1].key.as_deref(), apps[1].state), (None, State::Steam));
     // `{steamuser}` is this device's Steam folder.
@@ -2215,7 +3430,10 @@ fn taking_over(root: &Path, runner: &Path) {
     assert_eq!((w.key.as_str(), w.original.as_str()), (KEY, USER_OPTIONS));
     assert_eq!(t.steam.local(), original.replace(USER_OPTIONS_IN_FILE, &vdf::quote_text(&wrapped)));
     let status = steamcloud::status(&t.cfg(), &t.entry()).unwrap();
-    assert_eq!((status.mode, status.synchronized, status.cloud_enabled, status.global_enabled), (State::Managed, true, false, true));
+    assert_eq!((status.mode, status.shown.syncs, status.synced, status.account), (State::Managed, Syncs::Ludonimbus, Some(true), steamcloud::Cloud::On));
+    // What the command line's JSON says of Steam's settings.
+    let settings = &status.settings;
+    assert_eq!((settings.synchronized, settings.cloud_used, settings.cloud_enabled, settings.global_enabled), (true, true, false, true));
     assert_eq!(status.wrapper, Some(WrapperHealth::Ok));
 
     // Managed, the game syncs both ways like any other: the wrapper takes a
@@ -2248,12 +3466,14 @@ fn taking_over(root: &Path, runner: &Path) {
     assert_eq!(t.steam.launch_options().as_deref(), Some(wrapped.as_str()));
     let kept = t.versions().into_iter().filter(|v| v.locked).count();
     assert_eq!(kept, 2, "the saves before taking over again are kept too");
-    assert_eq!(steamcloud::recheck(&t.cfg(), &t.entry()).unwrap().map(|e| e.store.unwrap().mode), None);
+    assert_eq!(demoted(&t.entry()).map(|e| e.store.unwrap().mode), None);
+    assert!(t.entry().store.unwrap().cloud_turned_off, "taken over from Steam Cloud");
     t.steam.set_shared("");
-    let demoted = steamcloud::recheck(&t.cfg(), &t.entry()).unwrap().expect("Steam Cloud reads on");
-    assert_eq!(demoted.store.clone().unwrap().mode, StoreMode::Backup);
+    let back = demoted(&t.entry()).expect("Steam Cloud reads on");
+    let link = back.store.clone().unwrap();
+    assert_eq!((link.mode, link.cloud_turned_off), (StoreMode::Backup, false), "on again: nothing to give back");
     assert_eq!(t.mode(), StoreMode::Backup);
-    assert!(steamcloud::recheck(&t.cfg(), &t.entry()).unwrap().is_none());
+    assert!(demoted(&t.entry()).is_none());
 
     // Handed back: Steam's file exactly as it was.
     let entry = steamcloud::hand_back(&t.ctx(), KEY).unwrap();
@@ -2311,9 +3531,25 @@ fn without_steam_cloud(root: &Path, runner: &Path) {
     let key = entry.key.clone();
     assert_eq!(entry.store.as_ref().unwrap().mode, StoreMode::Managed);
     let status = steamcloud::status(&n.cfg(), &entry).unwrap();
-    assert_eq!((status.mode, status.cloud_used, status.sync_state.as_deref()), (State::Managed, false, None));
+    assert_eq!((status.mode, status.settings.cloud_used, status.settings.sync_state.as_deref()), (State::Managed, false, None));
+    assert_eq!((status.shown.cloud_choices, status.first.none, status.shown.syncs), (false, None, Syncs::Ludonimbus), "nothing to give back");
     let app = steamcloud::apps(&n.cfg()).into_iter().find(|a| a.appid == OTHER).unwrap();
-    assert_eq!((app.state, app.cloud_used), (State::Managed, false));
+    assert_eq!((app.state, app.shown), (State::Managed, status.shown));
+    // Left alone (「不管」): nobody syncs it either, and there is no Steam
+    // Cloud to give it back to.
+    steamcloud::may_stop_syncing(&n.cfg(), &entry).unwrap();
+    let left = games::update_game(&key, |g| {
+        g.auto_sync = false;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(steamcloud::state(&left), State::Unsynced);
+    assert!(!steamcloud::gives_cloud_back(&n.cfg(), &left));
+    games::update_game(&key, |g| {
+        g.auto_sync = true;
+        Ok(())
+    })
+    .unwrap();
     // It syncs both ways like a game that isn't Steam's.
     let save = n.steam.root.join("steamapps").join("common").join("Other Game").join("save").join("slot1.sav");
     write(&save, "n1");
@@ -2344,14 +3580,14 @@ fn without_steam_cloud(root: &Path, runner: &Path) {
     assert_eq!((link.mode, link.wrapper, link.original_options), (StoreMode::Managed, true, None));
     let options = steam::launch_options(&n.steam.root, ACCOUNT, OTHER).unwrap().unwrap();
     assert_eq!(steam::wrapper_health(Some(&options), &key, runner), WrapperHealth::Ok);
-    assert!(steamcloud::recheck(&n.cfg(), &entry).unwrap().is_none());
+    assert!(demoted(&entry).is_none());
     // Steam notes a cloud sync of it (the game got Steam Cloud): backup only
     // from the next look on.
     let path: Vec<&str> = ["UserLocalConfigStore", "Software", "Valve", "Steam", "apps", "2000", "cloud", "last_sync_state"].to_vec();
     let noted = vdf::set_text_value(&n.steam.local(), &path, Some("synchronized")).unwrap();
     write(&steam::localconfig_path(&n.steam.root, ACCOUNT), &noted);
-    let demoted = steamcloud::recheck(&n.cfg(), &entry).unwrap().expect("backup only again");
-    assert_eq!(demoted.store.unwrap().mode, StoreMode::Backup);
+    let back = demoted(&entry).expect("backup only again");
+    assert_eq!(back.store.unwrap().mode, StoreMode::Backup);
     // Handed back: no launch options again, as before the wrapper.
     steamcloud::hand_back(&n.ctx(), &key).unwrap();
     assert_eq!(steam::launch_options(&n.steam.root, ACCOUNT, OTHER).unwrap(), None);
@@ -2475,9 +3711,9 @@ fn by_steams_settings(root: &Path) {
     d.steam.set_shared(ALL_OFF);
     let entry = add(OTHER).unwrap();
     assert_eq!(entry.store.as_ref().unwrap().mode, StoreMode::Managed);
-    assert!(steamcloud::recheck(&d.cfg(), &entry).unwrap().is_none());
+    assert!(demoted(&entry).is_none());
     d.steam.set_shared("");
-    let back = steamcloud::recheck(&d.cfg(), &entry).unwrap().expect("backup only again");
+    let back = demoted(&entry).expect("backup only again");
     assert_eq!(back.store.unwrap().mode, StoreMode::Backup);
 
     // Ludusavi's database has the game by this app id: it goes first while

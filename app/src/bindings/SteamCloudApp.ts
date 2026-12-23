@@ -1,5 +1,5 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
-import type { SteamCloudState } from "./SteamCloudState";
+import type { SteamCloudShown } from "./SteamCloudShown";
 
 /**
  * A game Steam installed on this device.
@@ -8,23 +8,11 @@ export type SteamCloudApp = { appid: number, name: string,
 /**
  * Its library entry, once it was added.
  */
-key: string | null, state: SteamCloudState, 
+key: string | null, 
 /**
- * How Steam's last cloud sync of it went (`synchronized`, …).
+ * What is shown of it, as on its page ([`StoreStatus::shown`]).
  */
-syncState: string | null, 
-/**
- * Its own Steam Cloud switch.
- */
-cloudEnabled: boolean, 
-/**
- * Steam Cloud keeps it ([`AppCloud::used`]).
- */
-cloudUsed: boolean, 
-/**
- * Its library entry syncs or backs up by itself (not: by hand only).
- */
-autoSync: boolean, 
+shown: SteamCloudShown, 
 /**
  * Its icon as Steam keeps it ([`crate::steamlibcache`]), filled in by
  * the app.

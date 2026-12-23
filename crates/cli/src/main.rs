@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 use ludonimbus_core::cloud::{self, oauth};
 use ludonimbus_core::config::{self, CloudConfig};
 use ludonimbus_core::snapshot::{self, Trigger};
+use ludonimbus_core::standing::Standing;
 use ludonimbus_core::sync::{self, Ctx, Resolution};
 use ludonimbus_core::{discover, games, join, ludusavi, paths, steam, steamcloud};
 use std::path::PathBuf;
@@ -208,12 +209,11 @@ fn steam_cloud(cmd: SteamCloudCmd) -> Result<()> {
                     a.name,
                     format!("{:?}", a.state),
                     a.sync_state.unwrap_or_else(|| "-".into()),
-                    if !a.cloud_used {
-                        "[没有 Steam 云] "
-                    } else if a.cloud_enabled {
-                        ""
-                    } else {
-                        "[Steam 云已关] "
+                    match a.shown.cloud {
+                        steamcloud::Cloud::None => "[没有 Steam 云] ",
+                        steamcloud::Cloud::Off => "[Steam 云已关] ",
+                        steamcloud::Cloud::Unsure => "[Steam 云说不准] ",
+                        steamcloud::Cloud::On => "",
                     },
                     a.key.map(|k| format!("[已添加: {k}]")).unwrap_or_default()
                 );
@@ -229,8 +229,10 @@ fn steam_cloud(cmd: SteamCloudCmd) -> Result<()> {
             println!("已接管「{}」：存档由 Ludonimbus 同步", g.name);
         }
         SteamCloudCmd::HandBack { key } => {
-            let g = steamcloud::hand_back(&Ctx::load()?, &key)?;
-            println!("已把「{}」交还给 Steam 云：请在 Steam 里重新打开它的云存档", g.name);
+            let ctx = Ctx::load()?;
+            let g = steamcloud::hand_back(&ctx, &key)?;
+            let may_be_off = Standing::load(&ctx.cfg).shown(&g).is_some_and(|s| matches!(s.cloud, steamcloud::Cloud::Off | steamcloud::Cloud::Unsure));
+            println!("已把「{}」交还给 Steam 云{}", g.name, if may_be_off { "：请在 Steam 里重新打开它的云存档" } else { "" });
         }
         SteamCloudCmd::BackupAll => print_done(&steamcloud::backup_all(&config::load()?)),
         SteamCloudCmd::TakeOverAll { no_wrapper } => print_done(&steamcloud::take_over_all(&Ctx::load()?, !no_wrapper)?),
@@ -525,7 +527,7 @@ fn run(cli: Cli) -> Result<()> {
             }
             SteamCmd::Enable { key } => {
                 games::steam_enable(&key)?;
-                println!("已启用：从 Steam 启动时会自动同步存档");
+                println!("已启用：从 Steam 启动时先经过 Ludonimbus");
             }
             SteamCmd::Disable { key } => {
                 games::steam_disable(&key)?;

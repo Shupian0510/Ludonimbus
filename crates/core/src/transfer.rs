@@ -52,6 +52,7 @@ use crate::cloud::CloudGame;
 use crate::config::{AppConfig, GameEntry};
 use crate::slots::{self, By, Found};
 use crate::snapshot::{self, FileEntry, SnapshotMeta, SnapshotSummary, Trigger};
+use crate::standing::Standing;
 use crate::sync::{self, Ctx, Outcome};
 use crate::{catchup, crosssaves, elsewhere, games, gvas, installs, keephere, paths, savelib, switch, wgs, xboxsaves};
 use anyhow::{anyhow, bail, Context, Result};
@@ -389,8 +390,8 @@ pub struct Plan {
     /// at its next sync.
     pub cloud_target: bool,
     /// The target is a game Steam installed whose saves Steam Cloud keeps
-    /// too (not taken over): Steam notices the new saves at its next sync
-    /// and may ask which to keep.
+    /// too, or may: Steam notices the new saves at its next sync and may ask
+    /// which to keep ([`crate::steamcloud::Shown::may_ask`]).
     pub steam_cloud: bool,
     /// The rule's formats differ between the two platforms: the saves are
     /// converted on the way ([`crate::convert`]).
@@ -1487,7 +1488,7 @@ fn plan_local(ctx: &Ctx, req: &Request, src: &Loaded, probe: &dyn Probe) -> Resu
     if !tgt.bind.is_empty() {
         work = spare_unkept(&mut plan, work, &tgt);
     }
-    plan.steam_cloud = tgt.store.is_some() && crate::steamcloud::state(&tgt) != crate::steamcloud::State::Managed;
+    plan.steam_cloud = Standing::load(&ctx.cfg).shown(&tgt).is_some_and(|s| s.may_ask);
     // Outside the library its saves are kept on this PC, not in the cloud.
     if installs::is_outside(&tgt.key) && plan.keep == Keep::Cloud {
         plan.keep = Keep::Here;

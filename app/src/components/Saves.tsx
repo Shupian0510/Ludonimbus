@@ -29,6 +29,7 @@ import {
 } from "../api";
 import { bytes, dateTime, duration, outcomeText, triggerLabel } from "../format";
 import { msg, useT } from "../i18n";
+import { steamMayAsk } from "../syncRule";
 import { cmpOf, Delta, DeviceChip, PlayDelta, playedOf, SourceHead, When } from "./kit";
 import { MigrateDialog } from "./Migrate";
 import { membersOf } from "./SaveLibrary";
@@ -57,8 +58,8 @@ export function MakeCurrentText({
 }) {
   const t = useT();
   const v = t.saves;
-  // Steam Cloud keeps this game's saves too, and will notice they changed.
-  const steamToo = !!game.store && game.store.mode !== "managed";
+  // Steam Cloud may keep this game's saves too, and notice that they changed.
+  const steamToo = steamMayAsk(game);
   const warnings = [tooNew ? v.tooNew(s.gameVersion ?? "?") : null, game.xboxContainers ? v.xboxNote : null, steamToo ? t.steamCloud.restoreNote : null].filter(
     (w): w is string => !!w,
   );

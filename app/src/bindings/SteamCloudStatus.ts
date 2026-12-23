@@ -1,24 +1,31 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
-import type { SteamCloudState } from "./SteamCloudState";
+import type { SteamCloudLeaving } from "./SteamCloudLeaving";
+import type { SteamCloudNow } from "./SteamCloudNow";
+import type { SteamCloudShown } from "./SteamCloudShown";
 import type { SteamPluginCaps } from "./SteamPluginCaps";
+import type { SteamUseFirsts } from "./SteamUseFirsts";
 import type { SteamWrapperHealth } from "./SteamWrapperHealth";
 
 /**
  * How a game Steam installed stands with Steam and Ludonimbus.
  */
-export type SteamCloudStatus = { mode: SteamCloudState, syncState: string | null, 
+export type SteamCloudStatus = { shown: SteamCloudShown, first: SteamUseFirsts, 
 /**
- * Steam's last cloud sync of the game left nothing behind.
+ * Steam is done with its last sync of the game with Steam Cloud, which
+ * taking it over waits for ([`take_over`]). `None`: it isn't waited for,
+ * Steam Cloud doesn't keep the game's saves.
  */
-synchronized: boolean, cloudEnabled: boolean, 
+synced: boolean | null, 
 /**
- * Steam Cloud syncs it on this device (not: the game has none).
+ * The account's Steam Cloud switch for every game: on, off or
+ * [`Cloud::Unsure`].
  */
-cloudUsed: boolean, 
+account: SteamCloudNow, 
 /**
- * The account's Steam Cloud switch.
+ * Giving the game back to Steam Cloud has the Steam plugin turn its
+ * switch on: the user is asked first.
  */
-globalEnabled: boolean, steamRunning: boolean, 
+turnsOn: boolean, leaving: SteamCloudLeaving, steamRunning: boolean, 
 /**
  * Whether its launch options still go through the wrapper; `None` when
  * they aren't meant to.

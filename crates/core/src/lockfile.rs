@@ -95,6 +95,7 @@ impl FileLock {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        crate::moment::before(path);
         // A guard that can't be opened leaves the lock file alone, which
         // says what is wrong with the folder when it can't be created either.
         let mut guard = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(guard_path(path)).ok();

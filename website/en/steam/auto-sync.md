@@ -8,7 +8,7 @@ Games installed from the Steam store don't use this switch, see [Games Steam ins
 
 1. Open the game in the game library: the "Steam auto-sync" card is right under the action bar; switch it on. For a game with several versions, first open the one you start from Steam: click its name on its version card in the progress.
 2. If Steam is running, Ludonimbus explains that it needs to close Steam briefly: Steam overwrites shortcut changes made while it runs, so Ludonimbus closes it, makes the change and reopens it. Confirm. On a Steam Deck, DroidDeck or a Linux PC with the [Decky plugin](../platforms/linux.md#decky), Steam stays open: the plugin changes the launch options inside Steam.
-3. The section now says the game syncs automatically when started from Steam.
+3. The section now says that newer saves come down from the cloud first when the game is started from Steam, and go up when you quit.
 
 ![The game page: Steam auto-sync under the action bar](/screenshots/en/game-detail.png)
 
@@ -31,8 +31,9 @@ The "Steam auto-sync" section shows the current state:
 
 | Message | Meaning |
 |---|---|
-| Syncs automatically when started from Steam | All good |
-| Off: starting from Steam doesn't sync | The switch is off |
+| Started from Steam, newer saves come down from the cloud first and go up when you quit | All good |
+| Started from Steam, it goes through Ludonimbus | The switch is on, but newer saves don't come by themselves before a launch: "Auto-sync" is off for this game, or its saves are the Xbox app's. The top of the game page says how it syncs |
+| Off: the Steam shortcut is back as it was, and starting from Steam doesn't sync | The switch is off |
 | No Steam shortcut linked | The game isn't in Steam; use "Add to Steam…" |
 | Steam not found | Steam wasn't found on this PC |
 | The shortcut was changed, needs updating, or was recreated | Click "Repair"; see [When a game moves](../games/moved.md#shortcut-changed) |

@@ -297,8 +297,8 @@ fn turn_on(ctx: &Ctx, h: &Here, t: &CardVersion) -> Result<Outcome> {
     }
     if h.game.backup_only() {
         bail!(crate::tr!(
-            "Steam 云在同步这个版本的存档，Ludonimbus 只备份。先在 Steam 卡片上选「同步」",
-            "Steam Cloud syncs this version's saves, and Ludonimbus only backs them up. Choose \"Sync\" on its Steam card first"
+            "Ludonimbus 现在不同步这个版本。先在它的「Steam 云存档」一栏选「同步」",
+            "Ludonimbus doesn't sync this version now. Choose \"Sync\" on its Steam Cloud saves card first"
         ));
     }
     if let Some(n) = h.versions.iter().position(|v| id_of(v) == id_of(t)) {
@@ -638,8 +638,8 @@ impl Block {
                 crate::tr!("没有规则说明{}的存档这里能用，不能一起同步", "No rule says that the saves of {} work here, so the two can't sync", name)
             }
             Block::SteamCloud => crate::tr!(
-                "Steam 云在同步{}的存档，Ludonimbus 只备份它。先在它的页面把它改成「同步」",
-                "Steam Cloud syncs the saves of {}, and Ludonimbus only backs them up. Change it to \"Sync\" on its page first",
+                "Ludonimbus 现在不同步{}的存档。先在它的页面把它改成「同步」",
+                "Ludonimbus doesn't sync the saves of {} now. Change it to \"Sync\" on its page first",
                 name
             ),
         }

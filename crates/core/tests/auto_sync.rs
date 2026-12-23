@@ -8,6 +8,7 @@
 
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::snapshot::Trigger;
+use ludonimbus_core::standing::{Comes, Standing};
 use ludonimbus_core::state;
 use ludonimbus_core::sync::auto::{self, Doorbell};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
@@ -61,6 +62,11 @@ impl Device {
 
     fn entry(&self) -> GameEntry {
         self.ctx().game(&self.key).unwrap()
+    }
+
+    /// How the other devices' newer saves are said to get here.
+    fn comes(&self) -> Comes {
+        Standing::load(&self.ctx().cfg).comes(&self.entry())
     }
 
     fn write(&self, content: &str) {
@@ -136,12 +142,12 @@ fn online_auto_sync_takes_what_continues_the_saves_here() {
     let rung = bell.look(store_of(&b).cloud().unwrap().files(), "d-deck").unwrap().expect("a later look says what changed");
     assert!(rung.contains(&b.line_dir()), "the upload rang: {rung:?}");
     held(b.sync(Trigger::Passive));
-    assert_eq!(b.read(), "v1");
+    assert_eq!((b.read(), b.comes()), ("v1".into(), Comes::ByHand));
 
     // Turned on from B: the newer version continues B's saves, so it comes.
     b.set_auto(true);
     assert!(auto::on(&b.entry()));
-    assert!(sync::pulls_by_itself(&b.entry()));
+    assert_eq!(b.comes(), Comes::InBackground);
     pulled(b.sync(Trigger::Passive));
     assert_eq!(b.read(), "v2");
 

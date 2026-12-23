@@ -1,0 +1,564 @@
+{
+  "about": [
+    "Every way a game Steam installed can stand in Ludonimbus: what the window is told of it, who really syncs it, and where each choice of its control leads (不备份 | 备份 | 同步, or 不管 | 同步), with a Steam plugin connected and without one.",
+    "Gone through from both sides (docs/testing.md): crates/core/tests/steam_cloud.rs brings a game to each of the rows on a fake Steam, compares what the game's page (`status`) and the list of Steam's games (`apps`) are told, carries out every choice, and lets the background look at it; app/test_steam_cloud_back.mjs has the window work out from `status` what a choice does and what the page and the confirmations say. That the rules hold for every other combination of what Ludonimbus and Steam know is gone through there as well, without a row for each.",
+    "`games`: how Steam knows the game. `syncedHere`: it has Steam Cloud, and Steam synced it on this device. `notSyncedHere`: it has Steam Cloud, and Steam never synced it here. `noSteamCloud`: it has none.",
+    "A value that isn't the same for all of them is an object with one for each of `games`; one that depends on the plugin has `withPlugin` and `noPlugin`. `only` says that a row is there with a plugin or without one alone. `defaults` goes for the `status` of every row that doesn't say otherwise.",
+    "`syncs`: who really keeps the saves the same between devices: `ludonimbus`, `steam`, `nobody`, or `uploadsOnly` (Ludonimbus, but nothing comes here while it can't be told whether Steam Cloud is still off). What the page says is `status.shown.syncs`.",
+    "`choices`: the row each of the other choices leads to; what is done first is `status.first`. `fails`: one that can't be carried out, and changes nothing. `adds`: the row a game that isn't in the library yet is added as. `background`: the row it is in once the background looked at it, or a sync began, where that differs. `written`: the row once Steam wrote its settings files, where that differs. `found`: the row once Steam's folder is there again. `leaves`: what becomes of Steam Cloud when the game leaves the library; what the confirmation says of it is `status.leaving`.",
+    "`comes`: how another device's newer save gets here (`Comes`, standing.rs), by who syncs the game (`shown.syncs`) and how Steam starts it: `wrapped`, through the launch wrapper; `past`, past it, as its launch options were changed since; `unwrapped`, taken over to be synced in the background. With online auto-sync on, the background takes it wherever the wrapper doesn't. While syncing is paused on the device, neither does: `paused` in the place of both. The core's test starts the game and lets the background look in each of them, with online auto-sync on and off, and holds every sentence against what became of the save. `versions`: what a check may find in the cloud, and where that one gets here in another way than any does (`Comes::of`).",
+    "`panels`: who keeps the game, in the words the panels in Steam know (`store` in the local API's answers, docs/steam-plugin.md), by how it is set (`status.mode`) and, where that isn't the same for all, who syncs it (`shown.syncs`). Unless Ludonimbus or Steam Cloud syncs it, they are told a sentence on that as well (`syncNote`)."
+  ],
+  "defaults": { "shown": { "allOff": false, "unsure": null, "mayAsk": true }, "account": "on", "turnsOn": false },
+  "comes": {
+    "ludonimbus": { "wrapped": "atLaunch", "past": "byHand", "unwrapped": "inBackground" },
+    "steamCloud": "bySteam",
+    "steamCloudAgain": "bySteam",
+    "others": "byHand"
+  },
+  "panels": {
+    "steam": "steam",
+    "backup": "backup",
+    "managed": "managed",
+    "unsynced": { "steamCloud": "steam", "others": "managed" }
+  },
+  "versions": [
+    { "is": "the game's own version, as any is", "platform": "pc:steam", "tooNew": null },
+    { "is": "its own, uploaded before versions had a platform", "platform": "", "tooNew": null },
+    { "is": "another version's, which syncs with it", "platform": "switch", "tooNew": null, "then": { "bySteam": "byHand" } },
+    { "is": "saved by a newer game than the one here", "platform": "pc:steam", "tooNew": "2.0", "then": { "atLaunch": "byHand", "inBackground": "byHand", "paused": "byHand", "bySteam": "byHand" } }
+  ],
+  "rows": [
+    {
+      "at": "new",
+      "is": "Not in the library yet.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": { "mode": "steam", "shown": { "now": "none", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" } },
+      "adds": "backup"
+    },
+    {
+      "at": "newOff",
+      "is": "Not in the library yet, its Steam Cloud turned off by the user.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": { "mode": "steam", "shown": { "now": "none", "cloudChoices": { "syncedHere": true, "notSyncedHere": false }, "cloud": "off", "syncs": "off" } },
+      "adds": { "syncedHere": "backupOff", "notSyncedHere": "own" }
+    },
+    {
+      "at": "newWithout",
+      "is": "Not in the library yet, without Steam Cloud.",
+      "games": ["noSteamCloud"],
+      "status": { "mode": "steam", "shown": { "now": "none", "cloudChoices": false, "cloud": "none", "syncs": "noCloud" } },
+      "adds": "own"
+    },
+    {
+      "at": "backup",
+      "is": "Backed up beside Steam Cloud.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "backup",
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": { "syncedHere": true, "notSyncedHere": false } },
+        "leaving": "asItIs"
+      },
+      "syncs": "steam",
+      "choices": { "none": "none", "sync": "sync" },
+      "leaves": "asItWas"
+    },
+    {
+      "at": "backupOff",
+      "is": "Backed up, its Steam Cloud off: turned off by the user, or given back without a plugin and not turned on in Steam yet.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "backup",
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "off", "syncs": "off" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "turnsOn": { "withPlugin": true, "noPlugin": false },
+        "leaving": "staysOff"
+      },
+      "syncs": "nobody",
+      "choices": { "none": "noneOff", "sync": "sync" },
+      "leaves": "asItWas"
+    },
+    {
+      "at": "none",
+      "is": "Left to Steam Cloud (不备份).",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "steam",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": { "syncedHere": true, "notSyncedHere": false } },
+        "leaving": "asItIs"
+      },
+      "syncs": "steam",
+      "choices": { "backup": "backup", "sync": "sync" },
+      "leaves": "asItWas"
+    },
+    {
+      "at": "noneOff",
+      "is": "Left to Steam Cloud (不备份), which is off, as in backupOff.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "steam",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "off", "syncs": "off" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "turnsOn": { "withPlugin": true, "noPlugin": false },
+        "leaving": "staysOff"
+      },
+      "syncs": "nobody",
+      "choices": { "backup": "backupOff", "sync": "sync" },
+      "leaves": "asItWas"
+    },
+    {
+      "at": "sync",
+      "is": "Synced by Ludonimbus, taken over from Steam Cloud, which was turned off for it.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "managed",
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "off", "syncs": "ludonimbus", "mayAsk": false },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "turnsOn": { "withPlugin": true, "noPlugin": false },
+        "leaving": { "withPlugin": "turnsOn", "noPlugin": "turnOn" }
+      },
+      "syncs": "ludonimbus",
+      "choices": { "none": { "withPlugin": "none", "noPlugin": "noneOff" }, "backup": { "withPlugin": "backup", "noPlugin": "backupOff" } },
+      "leaves": { "withPlugin": "on", "noPlugin": "off" }
+    },
+    {
+      "at": "halfway",
+      "is": "A hand-over that went no further: Steam Cloud off for Ludonimbus's sake, still backed up only (#344).",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "backup",
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "off", "syncs": "halfway" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "turnsOn": { "withPlugin": true, "noPlugin": false },
+        "leaving": { "withPlugin": "turnsOn", "noPlugin": "turnOn" }
+      },
+      "syncs": "nobody",
+      "choices": { "none": { "withPlugin": "none", "noPlugin": "noneOff" }, "sync": "sync" },
+      "leaves": { "withPlugin": "on", "noPlugin": "off" }
+    },
+    {
+      "at": "halfwayOn",
+      "is": "The same, and the user turned its Steam Cloud on in Steam since: that it was off for Ludonimbus's sake is noted until the next look at it.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "backup",
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": { "syncedHere": true, "notSyncedHere": false } },
+        "leaving": "asItIs"
+      },
+      "syncs": "steam",
+      "choices": { "none": "none", "sync": "sync" },
+      "background": "backup",
+      "leaves": "asItWas"
+    },
+    {
+      "at": "halfwayNone",
+      "is": "A hand-over that went no further, as in halfway, of a game that was left to Steam Cloud (不备份).",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "steam",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "off", "syncs": "halfway" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "turnsOn": { "withPlugin": true, "noPlugin": false },
+        "leaving": { "withPlugin": "turnsOn", "noPlugin": "turnOn" }
+      },
+      "syncs": "nobody",
+      "choices": { "backup": { "withPlugin": "backup", "noPlugin": "backupOff" }, "sync": "sync" },
+      "leaves": { "withPlugin": "on", "noPlugin": "off" }
+    },
+    {
+      "at": "halfwayNoneOn",
+      "is": "The same, and the user turned its Steam Cloud on in Steam since, as in halfwayOn.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "steam",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": { "syncedHere": true, "notSyncedHere": false } },
+        "leaving": "asItIs"
+      },
+      "syncs": "steam",
+      "choices": { "backup": "backup", "sync": "sync" },
+      "background": "none",
+      "leaves": "asItWas"
+    },
+    {
+      "at": "unsynced",
+      "is": "An older version stopped syncing it without giving it back (#327).",
+      "games": ["syncedHere"],
+      "status": {
+        "mode": "unsynced",
+        "shown": { "now": "unsynced", "cloudChoices": true, "cloud": "off", "syncs": "stopped", "mayAsk": false },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": true,
+        "turnsOn": { "withPlugin": true, "noPlugin": false },
+        "leaving": { "withPlugin": "turnsOn", "noPlugin": "turnOn" }
+      },
+      "syncs": "nobody",
+      "choices": { "none": { "withPlugin": "none", "noPlugin": "noneOff" }, "backup": { "withPlugin": "backup", "noPlugin": "backupOff" }, "sync": "sync" },
+      "leaves": { "withPlugin": "on", "noPlugin": "off" }
+    },
+    {
+      "at": "unsyncedOn",
+      "is": "The same, and the user turned its Steam Cloud on since.",
+      "games": ["syncedHere"],
+      "status": {
+        "mode": "unsynced",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": true,
+        "leaving": "asItIs"
+      },
+      "syncs": "steam",
+      "choices": { "backup": "backup", "sync": "sync" },
+      "background": "none",
+      "leaves": "asItWas"
+    },
+    {
+      "at": "syncOn",
+      "is": "Synced by Ludonimbus, and the user turned its Steam Cloud on since.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "managed",
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "on", "syncs": "steamCloudAgain" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": { "syncedHere": true, "notSyncedHere": false } },
+        "leaving": "asItIs"
+      },
+      "syncs": "steam",
+      "choices": { "none": "none", "backup": "backup" },
+      "background": "backup",
+      "leaves": "asItWas"
+    },
+    {
+      "at": "own",
+      "is": "Synced by Ludonimbus from the start: it has no Steam Cloud, or the user had turned that off before Steam ever synced it here.",
+      "games": ["notSyncedHere", "noSteamCloud"],
+      "status": {
+        "mode": "managed",
+        "shown": { "now": "sync", "cloudChoices": false, "cloud": { "notSyncedHere": "off", "noSteamCloud": "none" }, "syncs": "ludonimbus", "mayAsk": false },
+        "first": { "none": null, "backup": "giveBack", "sync": null },
+        "synced": { "notSyncedHere": { "withPlugin": true, "noPlugin": null }, "noSteamCloud": null },
+        "turnsOn": { "notSyncedHere": { "withPlugin": true, "noPlugin": false }, "noSteamCloud": false },
+        "leaving": { "notSyncedHere": "staysOff", "noSteamCloud": "asItIs" }
+      },
+      "syncs": "ludonimbus",
+      "choices": { "none": "left" },
+      "leaves": "asItWas"
+    },
+    {
+      "at": "left",
+      "is": "The same, left alone (不管).",
+      "games": ["notSyncedHere", "noSteamCloud"],
+      "status": {
+        "mode": "unsynced",
+        "shown": {
+          "now": "none",
+          "cloudChoices": false,
+          "cloud": { "notSyncedHere": "off", "noSteamCloud": "none" },
+          "syncs": { "notSyncedHere": "off", "noSteamCloud": "noCloud" },
+          "mayAsk": false
+        },
+        "first": { "none": null, "backup": "giveBack", "sync": null },
+        "synced": { "notSyncedHere": { "withPlugin": true, "noPlugin": null }, "noSteamCloud": null },
+        "turnsOn": { "notSyncedHere": { "withPlugin": true, "noPlugin": false }, "noSteamCloud": false },
+        "leaving": { "notSyncedHere": "staysOff", "noSteamCloud": "asItIs" }
+      },
+      "syncs": "nobody",
+      "choices": { "sync": "own" },
+      "leaves": "asItWas"
+    },
+    {
+      "at": "ownOn",
+      "is": "As own, and the user turned its Steam Cloud on since.",
+      "games": ["notSyncedHere"],
+      "status": {
+        "mode": "managed",
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "on", "syncs": "steamCloudAgain" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": false },
+        "leaving": "asItIs"
+      },
+      "syncs": "steam",
+      "choices": { "none": "none", "backup": "backup" },
+      "background": "backup",
+      "leaves": "asItWas"
+    },
+    {
+      "at": "leftOn",
+      "is": "As left, and the user turned its Steam Cloud on since.",
+      "games": ["notSyncedHere"],
+      "status": {
+        "mode": "unsynced",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "on", "syncs": "steamCloud" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "withPlugin": true, "noPlugin": false },
+        "leaving": "asItIs"
+      },
+      "syncs": "steam",
+      "choices": { "backup": "backup", "sync": { "withPlugin": "sync", "noPlugin": "own" } },
+      "background": "none",
+      "leaves": "asItWas"
+    },
+    {
+      "at": "assumed",
+      "is": "Backed up: Steam Cloud was taken to keep it, as Steam's settings couldn't be read when it was added. It has none.",
+      "games": ["noSteamCloud"],
+      "status": {
+        "mode": "backup",
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "none", "syncs": "noCloud" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": null,
+        "leaving": "asItIs"
+      },
+      "syncs": "nobody",
+      "choices": { "none": "assumedNone", "sync": "assumedSync" },
+      "leaves": "asItWas"
+    },
+    {
+      "at": "assumedNone",
+      "is": "The same, set to 不备份.",
+      "games": ["noSteamCloud"],
+      "status": {
+        "mode": "steam",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "none", "syncs": "noCloud" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": null,
+        "leaving": "asItIs"
+      },
+      "syncs": "nobody",
+      "choices": { "backup": "assumed", "sync": "assumedSync" },
+      "leaves": "asItWas"
+    },
+    {
+      "at": "assumedSync",
+      "is": "The same, taken over.",
+      "games": ["noSteamCloud"],
+      "status": {
+        "mode": "managed",
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "none", "syncs": "ludonimbus", "mayAsk": false },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": null,
+        "leaving": "asItIs"
+      },
+      "syncs": "ludonimbus",
+      "choices": { "none": "assumedNone", "backup": "assumed" },
+      "leaves": "asItWas"
+    },
+    {
+      "at": "syncStale",
+      "is": "Synced by Ludonimbus, taken over through a plugin that is gone since; Steam's files are from before, and say that Steam Cloud is on.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "managed",
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "unsure", "unsure": "notWritten", "syncs": "uploadsOnly" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": { "syncedHere": true, "notSyncedHere": false },
+        "leaving": "look"
+      },
+      "syncs": "uploadsOnly",
+      "choices": { "none": "noneStale", "backup": "backupStale" },
+      "written": "sync",
+      "leaves": "off"
+    },
+    {
+      "at": "backupStale",
+      "is": "The same, given back and backed up: Steam Cloud is still off, until the user turns it on in Steam.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "backup",
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "unsure", "unsure": "notWritten", "syncs": "unsure" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": false },
+        "leaving": "look"
+      },
+      "syncs": "nobody",
+      "choices": { "none": "noneStale", "sync": "sync" },
+      "written": "backupOff",
+      "leaves": "asItWas"
+    },
+    {
+      "at": "noneStale",
+      "is": "The same, set to 不备份.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "steam",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "unsure", "unsure": "notWritten", "syncs": "unsure" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": false },
+        "leaving": "look"
+      },
+      "syncs": "nobody",
+      "choices": { "backup": "backupStale", "sync": "sync" },
+      "written": "noneOff",
+      "leaves": "asItWas"
+    },
+    {
+      "at": "halfwayStale",
+      "is": "A hand-over that went no further, as in halfway, through a plugin that is gone since; Steam's files are from before, as in syncStale.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "backup",
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "unsure", "unsure": "notWritten", "syncs": "halfway" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": false },
+        "leaving": "look"
+      },
+      "syncs": "nobody",
+      "choices": { "none": "noneStale", "sync": "sync" },
+      "written": "halfway",
+      "leaves": "off"
+    },
+    {
+      "at": "halfwayNoneStale",
+      "is": "The same of a game that was left to Steam Cloud (不备份), as in halfwayNone.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "steam",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "unsure", "unsure": "notWritten", "syncs": "halfway" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": false },
+        "leaving": "look"
+      },
+      "syncs": "nobody",
+      "choices": { "backup": "backupStale", "sync": "sync" },
+      "written": "halfwayNone",
+      "leaves": "off"
+    },
+    {
+      "at": "syncGone",
+      "is": "As sync, and Steam's folder isn't there now: its drive isn't connected (#350).",
+      "games": ["syncedHere", "notSyncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "managed",
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "unsure", "unsure": "noSteam", "syncs": "uploadsOnly" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": false,
+        "account": "unsure",
+        "leaving": "look"
+      },
+      "syncs": "uploadsOnly",
+      "choices": { "none": "noneGone", "backup": "backupGone" },
+      "found": "sync",
+      "leaves": "off"
+    },
+    {
+      "at": "backupGone",
+      "is": "The same, given back and backed up.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "backup",
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "unsure", "unsure": "noSteam", "syncs": "unsure" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": false,
+        "account": "unsure",
+        "leaving": "look"
+      },
+      "syncs": "nobody",
+      "choices": { "none": "noneGone", "sync": { "fails": "backupGone" } },
+      "found": "backupOff",
+      "leaves": "asItWas"
+    },
+    {
+      "at": "noneGone",
+      "is": "The same, set to 不备份.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "steam",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "unsure", "unsure": "noSteam", "syncs": "unsure" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": false,
+        "account": "unsure",
+        "leaving": "look"
+      },
+      "syncs": "nobody",
+      "choices": { "backup": "backupGone", "sync": { "fails": "noneGone" } },
+      "found": "noneOff",
+      "leaves": "asItWas"
+    },
+    {
+      "at": "unsyncedGone",
+      "is": "As unsynced, and Steam's folder isn't there now.",
+      "games": ["syncedHere"],
+      "only": "noPlugin",
+      "status": {
+        "mode": "unsynced",
+        "shown": { "now": "unsynced", "cloudChoices": true, "cloud": "unsure", "unsure": "noSteam", "syncs": "unsure" },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": false,
+        "account": "unsure",
+        "leaving": "look"
+      },
+      "syncs": "nobody",
+      "choices": { "none": "noneGone", "backup": "backupGone", "sync": "syncGone" },
+      "found": "unsynced",
+      "leaves": "unsure"
+    },
+    {
+      "at": "syncAllOff",
+      "is": "Synced by Ludonimbus, taken over with Steam Cloud off for the whole account.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "managed",
+        "shown": { "now": "sync", "cloudChoices": true, "cloud": "off", "allOff": true, "syncs": "ludonimbus", "mayAsk": false },
+        "first": { "none": "giveBack", "backup": "giveBack", "sync": null },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "account": "off",
+        "leaving": "allOff"
+      },
+      "syncs": "ludonimbus",
+      "choices": { "none": "noneAllOff", "backup": "backupAllOff" },
+      "leaves": "allOff"
+    },
+    {
+      "at": "backupAllOff",
+      "is": "Backed up, with Steam Cloud off for the whole account.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "backup",
+        "shown": { "now": "backup", "cloudChoices": true, "cloud": "off", "allOff": true, "syncs": "off" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "account": "off",
+        "leaving": "allOff"
+      },
+      "syncs": "nobody",
+      "choices": { "none": "noneAllOff", "sync": "syncAllOff" },
+      "leaves": "asItWas"
+    },
+    {
+      "at": "noneAllOff",
+      "is": "Left to Steam Cloud (不备份), which is off for the whole account.",
+      "games": ["syncedHere", "notSyncedHere"],
+      "status": {
+        "mode": "steam",
+        "shown": { "now": "none", "cloudChoices": true, "cloud": "off", "allOff": true, "syncs": "off" },
+        "first": { "none": null, "backup": null, "sync": "takeOver" },
+        "synced": { "syncedHere": true, "notSyncedHere": { "withPlugin": true, "noPlugin": null } },
+        "account": "off",
+        "leaving": "allOff"
+      },
+      "syncs": "nobody",
+      "choices": { "backup": "backupAllOff", "sync": "syncAllOff" },
+      "leaves": "asItWas"
+    }
+  ]
+}

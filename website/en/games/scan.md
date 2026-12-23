@@ -57,7 +57,7 @@ A game found through several sources is listed once. Games installed by a platfo
 
 - **Ready to add**: the save location is already known (a built-in rule or the Ludusavi database). You can "Select all".
 - **Need a save location**: Ludonimbus doesn't know where these games keep their saves yet. Click "Find the saves…" and tick them among the suggestions of the [save finder](./save-finder.md).
-- **Already synced by Steam Cloud**: usually no need to add them; tick them if you want a cross-platform backup.
+- **With Steam Cloud**: while Steam Cloud is on for them there is usually no need to add them; tick them if you want a cross-platform backup.
 - **Saves in the registry**: games that store saves in the Windows registry, which isn't supported yet.
 - **Saves only, game not installed**: the game was uninstalled and only its saves are left. You can still add it to back the saves up to the cloud; once it's installed again, choose its program on the game page.
 - **Already added**: already managed.

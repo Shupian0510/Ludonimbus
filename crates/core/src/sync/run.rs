@@ -30,6 +30,7 @@ use crate::cloud::{self, line, packs, v2};
 use crate::config::{self, GameEntry};
 use crate::snapshot::{self, LocalState, SnapshotSummary, Trigger};
 use crate::state;
+use crate::steamcloud::NotOurs;
 use anyhow::{bail, Result};
 use chrono::Utc;
 
@@ -119,22 +120,6 @@ pub fn upload(ctx: &Ctx, game: &GameEntry) -> Result<Outcome> {
     run(ctx, game, Resolution::Auto, Trigger::SyncNow, &Gate::default(), true)
 }
 
-/// Whether Ludonimbus writes a newer version of the game's own line into
-/// its saves without asking (docs/archive/plan-positioning.md, section 2): a game
-/// started through Steam, by the launch wrapper before it starts (a game
-/// added to Steam, a game Steam installed that Ludonimbus manages), or in
-/// the background while it isn't running (one Ludonimbus manages without
-/// the wrapper). Any other game only uploads by itself; it shows that the
-/// cloud has newer saves, and the user takes them, unless the user turned
-/// on online auto-sync for its line ([`super::auto`]). A game whose saves
-/// Steam Cloud keeps is Steam's to bring up to date.
-pub fn pulls_by_itself(game: &GameEntry) -> bool {
-    game.auto_sync
-        && (game.steam.as_ref().is_some_and(|s| s.enabled)
-            || game.store.as_ref().is_some_and(|s| s.mode == config::StoreMode::Managed)
-            || super::auto::on(game))
-}
-
 fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, gate: &Gate, upload: bool) -> Result<Outcome> {
     gate.set_phase(Phase::Checking);
     let result = gate.check().and_then(|_| {
@@ -205,7 +190,8 @@ fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, trigger: Trigger, gate: &
 /// another, so everything that does either starts here. The configuration
 /// on this device is what counts. So it does for whether Steam Cloud keeps
 /// the saves of a game Steam installed ([`GameEntry::store`]): Steam Cloud
-/// may have been found on again since ([`crate::steamcloud::recheck`]). And a
+/// may have been found on again since, or the user chose anew
+/// ([`crate::steamcloud::recheck`], which looks at it once more). And a
 /// save folder each install names itself is the one this install has now
 /// ([`crate::join::at_its_folder`]).
 pub(crate) fn fresh(ctx: &Ctx, game: &GameEntry) -> GameEntry {
@@ -257,8 +243,18 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         offline(ctx, game, trigger, e, &still)
     };
     still()?;
-    // A game Steam installed is managed only while Steam Cloud stays off.
-    let game = &crate::steamcloud::rechecked(&ctx.cfg, fresh(ctx, game));
+    // A game Steam installed is managed only while Steam Cloud stays off;
+    // while that can't be told, nothing is written into its saves by itself.
+    // Found once, now that it is the game's turn, and this goes by it.
+    let (game, found) = crate::steamcloud::rechecked(fresh(ctx, game));
+    let game = &game;
+    gate.note_found(&found);
+    // Before the game starts, and by itself while it isn't played, only what
+    // Ludonimbus syncs is synced: whoever asked goes by what was found.
+    if resolution == Resolution::Auto && (trigger == Trigger::PreLaunch || gate.is_only_ours()) && !found.ours() {
+        return Err(NotOurs(found).into());
+    }
+    let held = found.held();
     if crate::pause::is_paused() {
         return match ctx.cloud() {
             Err(e) if cloud::is_not_configured(&e) => Ok(Outcome::NoCloud),
@@ -389,6 +385,9 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         if game.backup_only() {
             action = hold(action, Skip::SteamCloud, &|a| backup_only(game, a, &loc, &seen));
         }
+        if let Some(why) = held.clone() {
+            action = hold(action, why, &|a| upload_only(&game.key, a));
+        }
         if upload || only_uploads(game, trigger) {
             action = hold(action, Skip::NotByItself, &|a| upload_only(&game.key, a));
         }
@@ -401,7 +400,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     let device = ctx.device();
     // Asked while this device still is at the version the files are missing
     // from.
-    let missing_stay = resolution == Resolution::Auto && (stay_missing(game, trigger, upload) || may_have_moved(game, &local));
+    let missing_stay = resolution == Resolution::Auto && (stay_missing(game, trigger, upload || held.is_some()) || may_have_moved(game, &local));
 
     // A line may need requests of its own before a version can go up: the
     // game's card in the cloud, or the whole cloud brought up to date. Here

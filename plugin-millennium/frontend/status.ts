@@ -32,7 +32,13 @@ export interface GameStatus {
 	local?: { files: number } | null;
 	pending: number;
 	conflict: boolean;
+	/** Without an error, `syncNote`: for panels that don't know that one. */
 	lastError: string | null;
+	/**
+	 * API 13: a game Steam installed that nobody syncs, or of which that can't
+	 * be told: one sentence on it.
+	 */
+	syncNote?: string | null;
 	checkedAt: string | null;
 	/** Ludonimbus's interface language. */
 	lang?: string;
@@ -100,6 +106,8 @@ export interface SnapshotList {
 	currentId?: string | null;
 	/** API 7: whose line the game follows here ("shared", "own", "follow"): what making a save current reaches. */
 	line?: string | null;
+	/** API 13: what matters for writing one of them here, a sentence each. */
+	writeNotes?: string[];
 	deviceId: string;
 	pending: number;
 	/** Why restoring is not possible right now (game running, syncing). */
@@ -290,8 +298,10 @@ const TEXTS = {
 		broken: '快捷方式已更改，自动同步失效，点击修复',
 		brokenOptions: '启动选项已更改，自动同步失效，点击修复',
 		autoOff: '已关闭自动同步',
+		notSynced: '没在同步',
 		synced: (when: string) => `已是最新${when ? ` · ${when}` : ''}`,
 		backedUp: (when: string) => `已备份${when ? ` · ${when}` : ''}`,
+		backupOnly: (when: string) => `只备份${when ? ` · ${when}` : ''}`,
 		localChanged: '本机有新存档，等待上传',
 		notUploaded: '存档尚未上传',
 		cloudNewer: (device: string | null) => (device ? `云端有更新的存档（${device}）` : '云端有更新的存档'),
@@ -325,7 +335,7 @@ const TEXTS = {
 						? '和这台设备同步的那台设备，之后拿到的也是它。'
 						: '和这台设备同步的其他设备，之后拿到的也是它。'
 			}这里现在的存档会先保留，可以撤销。`,
-		restoreSteam: 'Steam 云也在同步这个游戏：它下次同步时可能问保留哪一份，选本机的。',
+		restoreSteam: '如果这个游戏的 Steam 云开着，Steam 下次同步时可能问保留哪一份，选本机的。',
 		confirmRestore: '设为当前',
 		cancel: '取消',
 		close: '关闭',
@@ -390,8 +400,10 @@ const TEXTS = {
 		broken: 'Shortcut changed; auto-sync is off. Click to repair',
 		brokenOptions: 'Launch options changed; auto-sync is off. Click to repair',
 		autoOff: 'Auto-sync is off',
+		notSynced: 'Not syncing',
 		synced: (when: string) => `Up to date${when ? ` · ${when}` : ''}`,
 		backedUp: (when: string) => `Backed up${when ? ` · ${when}` : ''}`,
+		backupOnly: (when: string) => `Backup only${when ? ` · ${when}` : ''}`,
 		localChanged: 'New saves on this PC, waiting to upload',
 		notUploaded: 'Saves not uploaded yet',
 		cloudNewer: (device: string | null) => (device ? `Newer saves in the cloud (${device})` : 'Newer saves in the cloud'),
@@ -425,7 +437,7 @@ const TEXTS = {
 						? 'The device that syncs with this one gets them next.'
 						: 'The other devices that sync with this one get them next.'
 			} The saves here are kept first; you can undo it.`,
-		restoreSteam: "Steam Cloud syncs this game too: next time it may ask which saves to keep. Pick this PC's.",
+		restoreSteam: "If Steam Cloud is on for this game, Steam may ask which saves to keep at its next sync. Pick this PC's.",
 		confirmRestore: 'Make current',
 		cancel: 'Cancel',
 		close: 'Close',
@@ -481,6 +493,16 @@ function broken(g: GameStatus): boolean {
 	return (g.store ? BROKEN_OPTIONS : BROKEN_SHORTCUT).includes(g.health);
 }
 
+/**
+ * The cloud has a newer version that "sync now" would leave there: Steam Cloud
+ * syncs the game, or who does can't be told (`syncNote`). The list of versions
+ * takes it.
+ */
+export function leavesNewer(g: GameStatus): boolean {
+	const newer = g.status === 'cloudNewer' || g.status === 'canRestore' || g.status === 'savesMissing';
+	return newer && (g.store === 'backup' || !!g.syncNote);
+}
+
 /** `null` = show nothing (a regular Steam game, or not known yet). */
 export function describe(reply: Reply | null, appId: string): View | null {
 	if (!reply) return null;
@@ -511,7 +533,10 @@ export function describe(reply: Reply | null, appId: string): View | null {
 
 	const g = reply;
 	// Steam Cloud keeps this game's saves and Ludonimbus does nothing with them.
-	if (g.store === 'steam') return null;
+	if (g.store === 'steam' && !g.syncNote) return null;
+	// Ludonimbus doesn't sync it, and the app has something to say of who does:
+	// it is chosen again there, no sync from here (#327).
+	const notSynced = g.store === 'steam' || (g.store === 'managed' && !g.autoSync && !!g.syncNote);
 	const tips: string[] = [];
 	if (g.lastSyncAt) {
 		tips.push(m.lastSync(dateTime(g.lastSyncAt), g.lastSyncedDevice));
@@ -520,12 +545,13 @@ export function describe(reply: Reply | null, appId: string): View | null {
 	}
 	if (g.cloudHead) tips.push(m.cloudHead(dateTime(g.cloudHead.createdAt), g.cloudHead.deviceName));
 	if (g.pending > 0) tips.push(m.pending(g.pending));
-	if (g.lastError) tips.push(m.lastError(g.lastError));
+	if (g.lastError && g.lastError !== g.syncNote) tips.push(m.lastError(g.lastError));
+	if (g.syncNote) tips.push(g.syncNote);
 	// A game Steam installed is synced without the wrapper too.
 	if (!g.steamEnabled && !g.store) tips.push(m.notEnabled);
-	// Conflicts and broken shortcuts are sorted out in Ludonimbus; otherwise
-	// a click shows the saves (app 0.6 and later).
-	const needsApp = g.status === 'conflict' || broken(g);
+	// Conflicts, broken shortcuts and who syncs the game are sorted out in
+	// Ludonimbus; otherwise a click shows the saves (app 0.6 and later).
+	const needsApp = g.status === 'conflict' || broken(g) || notSynced;
 	const action: 'versions' | 'open' = !needsApp && (g.apiVersion ?? 1) >= 2 ? 'versions' : 'open';
 	tips.push(action === 'versions' ? m.clickVersions : m.clickToOpen);
 	const tip = tips.join('\n');
@@ -561,16 +587,25 @@ export function describe(reply: Reply | null, appId: string): View | null {
 	if (broken(g)) {
 		return { ...base, text: g.store ? m.brokenOptions : m.broken, tone: 'warn' };
 	}
+	if (notSynced) {
+		return { ...base, text: m.notSynced, tone: g.store === 'steam' ? 'muted' : 'warn' };
+	}
 	if (!g.autoSync) {
 		return { ...base, text: m.autoOff, tone: 'muted', canSync: true };
 	}
 
 	const when = g.lastSyncAt ? relTime(g.lastSyncAt) : '';
 	// Backup only: Steam Cloud syncs it; the item just says how the backups stand.
-	const canSync = g.store !== 'backup';
+	const canSync = g.store !== 'backup' && !leavesNewer(g);
 	switch (g.status) {
 		case 'synced':
-			return { ...base, text: g.store === 'backup' ? m.backedUp(when) : m.synced(when), tone: 'ok', canSync };
+			// With a note on who syncs it, not as if all were well.
+			return {
+				...base,
+				text: g.store !== 'backup' ? m.synced(when) : g.syncNote ? m.backupOnly(when) : m.backedUp(when),
+				tone: g.syncNote ? 'warn' : 'ok',
+				canSync,
+			};
 		case 'localChanged':
 			return { ...base, text: m.localChanged, tone: 'info', canSync };
 		case 'notUploaded':

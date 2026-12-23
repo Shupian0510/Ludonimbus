@@ -5,13 +5,14 @@
 //! One test, because the data directory is chosen through an environment
 //! variable.
 
-use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, SteamLink, StoreLink, StoreMode};
+use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, StoreLink, StoreMode};
 use ludonimbus_core::localapi::Busy;
 use ludonimbus_core::news::{self, Round, Told};
 use ludonimbus_core::notices::{self, Teller};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::sync::auto::{self, Doorbell};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status};
+use ludonimbus_core::{games, steam};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::fs;
@@ -107,13 +108,36 @@ impl Device {
                 };
                 said.borrow_mut().push(format!("{} {what}", g.key));
             }
-            Told::Checked { game, report, up } => {
-                said.borrow_mut().push(format!("{} {:?}{}", game.key, report.status, if up { " open" } else { "" }));
-                *notice.borrow_mut() = notices::newer_elsewhere(game, report);
+            Told::Checked { game, report, up, comes } => {
+                let how = match notices::waits_for_you(game, report, || comes) {
+                    _ if up => " open",
+                    Some(_) => ", for the user",
+                    None => "",
+                };
+                said.borrow_mut().push(format!("{} {:?}{how}", game.key, report.status));
+                *notice.borrow_mut() = notices::newer_elsewhere(report, comes);
             }
         });
         (ok, said.into_inner(), notice.into_inner())
     }
+}
+
+/// A Steam folder that knows the account `1`, and that Steam Cloud syncs the
+/// game `4000000001`.
+fn fake_steam(root: &Path) -> PathBuf {
+    let steam = root.join("Steam");
+    let app = r#""4000000001" { "cloud" { "last_sync_state" "synchronized" } }"#;
+    let local = steam::localconfig_path(&steam, "1");
+    fs::create_dir_all(local.parent().unwrap()).unwrap();
+    fs::write(local, format!(r#""UserLocalConfigStore" {{ "Software" {{ "Valve" {{ "Steam" {{ "apps" {{ {app} }} }} }} }} }}"#)).unwrap();
+    steam
+}
+
+/// The account's Steam Cloud switch for every game, turned off.
+fn steam_cloud_off(steam: &Path) {
+    let shared = steam::sharedconfig_path(steam, "1");
+    fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    fs::write(shared, r#""UserRoamingConfigStore" { "Software" { "Valve" { "Steam" { "CloudEnabled" "0" } } } }"#).unwrap();
 }
 
 fn open() -> HashSet<String> {
@@ -147,16 +171,26 @@ fn what_a_round_does_and_tells() {
     assert!(text.contains("PC") && !id.is_empty(), "{text}");
     assert_eq!(deck.read(), "v1", "nothing is written into a game that is open");
     assert_eq!(deck.round(regular(open())).1, Vec::<String>::new(), "said once");
-    // What to do about it depends on whether it is taken before launch.
-    let through_steam = |c: &mut AppConfig| {
-        c.game_mut("tale").unwrap().steam = Some(SteamLink { account: "1".into(), appid: 1, enabled: true, original: None, created: false });
-    };
+    // What to do about it depends on whether it is taken before launch: it
+    // is once Steam starts the game through the launch wrapper.
+    let steam_dir = fake_steam(tmp.path());
+    let [runner, exe] = ["ludonimbus-run.exe", "Tale.exe"].map(|name| tmp.path().join(name));
+    [&runner, &exe].into_iter().for_each(|f| fs::write(f, "exe").unwrap());
+    std::env::set_var("LUDONIMBUS_RUNNER", &runner);
     let asked = || Round { up: open(), asked: ["tale".to_string()].into(), ..Default::default() };
-    deck.change(through_steam);
+    deck.change(|c| {
+        c.steam.root = Some(steam_dir.clone());
+        c.game_mut("tale").unwrap().exe = Some(exe.clone());
+    });
+    games::add_to_steam("tale", "1").unwrap();
     let (_, said, notice) = deck.round(asked());
     assert_eq!(said, vec!["tale CloudNewer open"], "asked for, without the doorbell");
     let (same, other) = notice.unwrap();
     assert!(same == id && other != text, "{other}");
+    // Its shortcut goes past the wrapper again: nothing takes it.
+    games::steam_disable("tale").unwrap();
+    assert_eq!(deck.round(asked()).2, Some((id, text.clone())));
+    games::steam_enable("tale").unwrap();
     // It saved here too, meanwhile.
     deck.write("v2 on the Deck");
     let (_, said, notice) = deck.round(asked());
@@ -167,7 +201,7 @@ fn what_a_round_does_and_tells() {
     // Closed: it doesn't come by itself, so it is only checked.
     deck.write("v1");
     pc.play("v3 on the PC");
-    assert_eq!(deck.round(regular(HashSet::new())).1, vec!["tale CloudNewer"]);
+    assert_eq!(deck.round(regular(HashSet::new())).1, vec!["tale CloudNewer, for the user"]);
     assert_eq!(deck.read(), "v1");
     // Online auto-sync on: it is brought here once the game has been closed
     // for a while, and silently.
@@ -200,12 +234,23 @@ fn what_a_round_does_and_tells() {
     assert_eq!(told(&cfg, &HashSet::new()), vec!["conflict tale"]);
     assert_eq!(told(&cfg, &HashSet::new()), Vec::<String>::new());
 
-    // Steam Cloud keeps its saves: nothing is said.
+    // Steam Cloud syncs it: nothing is said.
+    let ctx = deck.ctx();
+    sync::sync(&ctx, &ctx.game("tale").unwrap(), Resolution::UseCloud(None), Trigger::SyncNow).unwrap();
     pc.play("v6 on the PC");
     deck.change(|c| {
         c.game_mut("tale").unwrap().store = Some(StoreLink { account: "1".into(), appid: 4_000_000_001, mode: StoreMode::Backup, ..Default::default() })
     });
     assert_eq!(deck.round(regular(open())).1, Vec::<String>::new());
+    // Only it doesn't know what another version of the game saved, as the
+    // PC's is: online auto-sync leaves that in the cloud, and the user is told.
+    let (_, said, _) = deck.round(Round { full: true, ..regular(HashSet::new()) });
+    assert_eq!(said, vec!["tale other", "tale CloudNewer, for the user"]);
+    // Steam Cloud is off, so nobody does, and the user takes it.
+    steam_cloud_off(&steam_dir);
+    let (_, said, notice) = deck.round(asked());
+    assert_eq!(said, vec!["tale CloudNewer open"]);
+    assert!(notice.unwrap().1.contains("Ludonimbus"));
     deck.change(|c| c.game_mut("tale").unwrap().store = None);
 
     // The cloud isn't reached: to be tried again.

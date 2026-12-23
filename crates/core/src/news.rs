@@ -7,15 +7,18 @@
 //!   version is written when it simply continues the saves here, once the
 //!   game has been closed for two minutes. A conflict is left for the user
 //!   and told.
-//! - Any other game on such a line that doesn't come by itself is checked, so
-//!   that the user can be told its cloud has newer saves.
+//! - Any other game on such a line whose newer saves only the user takes
+//!   ([`Comes::ByHand`]) is checked, so that they can be told of them. So is
+//!   one that was synced and left a newer version in the cloud: with online
+//!   auto-sync on, a game may still only upload here.
 //! - A game whose version was set on another device to sync with another
 //!   version ([`crate::versions`]) goes to that line, once it has been closed
 //!   for two minutes.
 //! - A game that is open here is checked and never written: it goes on from
 //!   what it has in memory, so the user is told to start it again
 //!   ([`crate::notices::newer_elsewhere`]). Also a while after it started,
-//!   whatever was said before its launch, and when the device wakes.
+//!   whatever was said before its launch, and when the device wakes. Not one
+//!   that Steam Cloud syncs ([`Comes::BySteam`]).
 //!
 //! Run by the app's watcher and by the headless agent, each with its own way
 //! of telling ([`Told`]). The agent is sparing: while no game is open and no
@@ -25,8 +28,9 @@ use crate::checkpoints::mid_game;
 use crate::config::{AppConfig, CloudConfig, GameEntry};
 use crate::localapi::Guard;
 use crate::snapshot::Trigger;
+use crate::standing::{Comes, Standing};
 use crate::sync::auto::{self, Doorbell};
-use crate::sync::{self, Ctx, Outcome, Resolution, StatusReport};
+use crate::sync::{self, Ctx, Outcome, Resolution, Skip, StatusReport};
 use crate::{collections, logger, pause, played, state, versions};
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -69,8 +73,8 @@ pub enum Told<'a> {
     /// the line set for the game on another device.
     Synced(&'a GameEntry, &'a Result<Outcome>),
     /// What a game on a line another device moved on is like now; `up`: it is
-    /// open here.
-    Checked { game: &'a GameEntry, report: &'a StatusReport, up: bool },
+    /// open here. `comes`: how what is newer there gets here.
+    Checked { game: &'a GameEntry, report: &'a StatusReport, up: bool, comes: Comes },
 }
 
 /// What a round goes by.
@@ -124,6 +128,19 @@ pub fn round(ctx: &Ctx, bell: &Mutex<Doorbell>, r: &Round, begin: &dyn Fn(&str) 
     };
     let mut reached = true;
     for g in &ctx.cfg.games {
+        let comes = || Standing::comes_now(&ctx.cfg, g);
+        let look = |up: bool, comes: Comes| {
+            let report = sync::check(ctx, g);
+            tell(Told::Checked { game: g, report: &report, up, comes: comes.of(g, &report) });
+            report.status != sync::Status::Offline
+        };
+        let synced = |result: Result<Outcome>| {
+            tell(Told::Synced(g, &result));
+            // A newer version it left in the cloud may wait for the user.
+            if matches!(&result, Ok(Outcome::Skipped { why, .. }) if *why != Skip::SavesMissing) {
+                look(false, comes());
+            }
+        };
         let st = state::game(&g.key);
         if r.learn && st.to_follow.is_some() && st.conflict.is_none() && g.auto_sync && r.quiet.contains(&g.key) && !r.up.contains(&g.key) {
             // Set to sync on another line, on another device: there it goes.
@@ -134,7 +151,7 @@ pub fn round(ctx: &Ctx, bell: &Mutex<Doorbell>, r: &Round, begin: &dyn Fn(&str) 
                     Ok(out) => log(format!("{}: set to sync on another line: {out:?}", g.key)),
                     Err(e) => log(format!("{}: set to sync on another line, which failed: {e:#}", g.key)),
                 }
-                tell(Told::Synced(g, &result));
+                synced(result);
                 continue;
             }
         }
@@ -143,10 +160,12 @@ pub fn round(ctx: &Ctx, bell: &Mutex<Doorbell>, r: &Round, begin: &dyn Fn(&str) 
         let first = rung.is_none();
         let news = rung.as_ref().is_some_and(|r| r.contains(line.dir()));
         if r.up.contains(&g.key) {
-            if (news || first || r.asked.contains(&g.key)) && g.auto_sync && !g.backup_only() {
-                let report = sync::check(ctx, g);
-                reached &= report.status != sync::Status::Offline;
-                tell(Told::Checked { game: g, report: &report, up: true });
+            if (news || first || r.asked.contains(&g.key)) && g.auto_sync {
+                let comes = comes();
+                // Steam Cloud's: Steam sees to it, and tells.
+                if comes != Comes::BySteam {
+                    reached &= look(true, comes);
+                }
             }
         } else if auto::on(g) {
             // The first look and the hourly one cover every such game.
@@ -164,10 +183,9 @@ pub fn round(ctx: &Ctx, bell: &Mutex<Doorbell>, r: &Round, begin: &dyn Fn(&str) 
                 Ok(out) => log(format!("{}: online auto-sync {out:?}", g.key)),
                 Err(e) => log(format!("{}: online auto-sync failed: {e:#}", g.key)),
             }
-            tell(Told::Synced(g, &result));
-        } else if news && g.auto_sync && !sync::pulls_by_itself(g) && !g.backup_only() {
-            let report = sync::check(ctx, g);
-            tell(Told::Checked { game: g, report: &report, up: false });
+            synced(result);
+        } else if news && g.auto_sync && comes() == Comes::ByHand {
+            look(false, Comes::ByHand);
         }
     }
     reached

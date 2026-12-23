@@ -8,7 +8,7 @@ Steam 商店装的游戏不用这个开关，见 [Steam 装的游戏](./steam-cl
 
 1. 在游戏库里点开游戏，操作栏下面就是「Steam 自动同步」卡片，打开右边的开关。一个游戏有几个版本时，先在进度的版本卡片里点要从 Steam 启动的那个版本的名字，打开它的页面。
 2. Steam 正在运行时，会提示「需要暂时关闭 Steam」：Steam 运行时会覆盖对快捷方式的修改，所以 Ludonimbus 会先关闭 Steam，改好后再自动重新打开。点「关闭 Steam 并继续」。装了 [Decky 插件](../platforms/linux.md#decky)的 Steam Deck、DroidDeck 和 Linux 电脑上不用关 Steam：插件在 Steam 里直接改好启动选项。
-3. 显示「从 Steam 启动时会自动同步」就好了。
+3. 显示「从 Steam 启动时，先取回云端的新存档；退出后上传」就好了。
 
 ![游戏页：操作栏下面的「Steam 自动同步」](/screenshots/zh-CN/game-detail.png)
 
@@ -31,8 +31,9 @@ Steam 商店装的游戏不用这个开关，见 [Steam 装的游戏](./steam-cl
 
 | 提示 | 意思 |
 |---|---|
-| 从 Steam 启动时会自动同步 | 正常 |
-| 未启用：从 Steam 启动时不会自动同步 | 开关是关着的 |
+| 从 Steam 启动时，先取回云端的新存档；退出后上传 | 正常 |
+| 从 Steam 启动时经过 Ludonimbus | 开关开着，但启动前不会自己取回新存档：这个游戏的「自动同步」关着，或者是 Xbox 应用的存档。怎么同步写在游戏页最上面 |
+| 已关闭：Steam 快捷方式恢复了原样，从 Steam 启动不再同步 | 开关是关着的 |
 | 没有关联 Steam 快捷方式 | 这个游戏不在 Steam 里，可以「加入 Steam…」 |
 | 没有找到 Steam | 这台电脑上没找到 Steam |
 | 快捷方式被修改了、需要更新、被重新创建过 | 点「一键修复」，见[游戏位置变了](../games/moved.md#shortcut-changed) |

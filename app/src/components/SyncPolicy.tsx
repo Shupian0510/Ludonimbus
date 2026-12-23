@@ -8,7 +8,7 @@ import { withActivity } from "../activity";
 import { api, errorText, seenOf, type GameView, type Outcome, type StatusReport } from "../api";
 import { outcomeText, statusInfo } from "../format";
 import { msg, useT } from "../i18n";
-import { notBackedUp } from "../syncRule";
+import { comesOf, notBackedUp } from "../syncRule";
 import { DeviceChip, Pill, When } from "./kit";
 import { plainlyOlder, writeNotes } from "./saveActions";
 import { Button, Hint, Icon, Menu, Modal, useUi } from "./ui";
@@ -28,13 +28,13 @@ export function GameIcon({ game, size = 28 }: { game: GameView; size?: number })
 
 /**
  * Whether a game needs the user to choose: both sides changed, or the cloud
- * has newer saves of its own line that won't come by themselves (it doesn't
- * start through Steam, `GameView.autoPull`). Never a Steam game set to
- * 「不备份」: Ludonimbus keeps nothing of it now, whatever its last check said.
+ * has newer saves of its own line that won't come by themselves (`comesOf`).
+ * Never a Steam game set to 「不备份」: Ludonimbus keeps nothing of it now,
+ * whatever its last check said.
  */
 export function needsChoice(game: GameView, check?: StatusReport): boolean {
   if (!check || game.running || notBackedUp(game)) return false;
-  return check.status === "conflict" || check.status === "savesMissing" || (check.status === "cloudNewer" && !game.autoPull);
+  return check.status === "conflict" || check.status === "savesMissing" || (check.status === "cloudNewer" && comesOf(game, check) === "byHand");
 }
 
 /** What identifies the set of differences, so that "Not now" holds until it changes. */

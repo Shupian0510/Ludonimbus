@@ -30,6 +30,8 @@ const HEADER: &str =
 /// Every type a command takes or returns (by the area of main.rs's list),
 /// and every event payload that is a Rust type.
 fn roots(v: &mut impl TypeVisitor) {
+    // What a command that failed sends
+    v.visit::<commands::CmdError>();
     // The library page
     v.visit::<commands::overview::Overview>();
     v.visit::<commands::overview::CollectionStats>();
@@ -68,6 +70,7 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<steamcloud::Done>();
     v.visit::<rulepack::Status>();
     v.visit::<steamcloud::StoreStatus>();
+    v.visit::<steamcloud::CloudBack>();
     v.visit::<playtime::SteamGap>();
     v.visit::<playtime::Detail>();
     v.visit::<ludonimbus_core::playfix::Candidate>();

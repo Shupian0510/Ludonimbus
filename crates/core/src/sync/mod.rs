@@ -81,7 +81,7 @@ pub use publish::{drop_pending, flush_pending, upload_pending};
 pub(crate) use queue::anything_waits;
 pub use queue::{pending_keys, pending_metas, pending_zips, queue_files, queue_files_carrying, queued_bases, Foreign};
 pub(crate) use run::fresh;
-pub use run::{check, pulls_by_itself, sync, sync_with, upload};
+pub use run::{check, sync, sync_with, upload};
 pub(crate) use savelines::{flush_queue, resume, start_over_at, tell_devices, StartOver};
 pub use savelines::{line_kind, lines, other_saves, take_from, use_line, LineChoice, LineInfo, LineKind, LineMember, OtherSave};
 pub use versions::{
@@ -319,6 +319,10 @@ pub enum Skip {
     /// Steam Cloud keeps this game's saves ([`GameEntry::backup_only`]):
     /// Steam brings the progress, Ludonimbus keeps the history.
     SteamCloud,
+    /// Ludonimbus syncs this game instead of Steam Cloud, and whether that is
+    /// still off can't be told just now: until it can, saves are only
+    /// uploaded ([`crate::steamcloud::Recheck::CantTell`]).
+    SteamCloudUnsure,
     /// It would go into the Xbox app's containers, which is experimental
     /// and done only when the user says so.
     XboxContainers,

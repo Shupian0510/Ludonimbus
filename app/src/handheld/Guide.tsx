@@ -19,6 +19,7 @@ import { bytes, outcomeText } from "../format";
 import { startImport, useImportRows } from "../importRun";
 import { isEnd } from "../importShare";
 import { LANGS, msg, useI18n } from "../i18n";
+import { syncRuleOf } from "../syncRule";
 import { Accounts } from "./Accounts";
 import { CloudSetup } from "./CloudSetup";
 import { Dialog } from "./Dialog";
@@ -276,6 +277,9 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
   const stillComing = coming.some((r) => !isEnd(r.step));
   const conflicts = coming.filter((r) => r.step.kind === "compare");
   const takenCount = coming.filter((r) => r.step.kind === "taken").length;
+  // How the game backed up first syncs from now on.
+  const first = backedUp ? overview.games.find((x) => x.key === added?.key) : undefined;
+  const rule = first && syncRuleOf(first, overview.paused);
   const d = info?.decky;
   const sv = info?.service;
   const deckyCurrent = !!d?.current;
@@ -581,6 +585,11 @@ export function Guide({ overview, onChanged, onFinish }: { overview: Overview; o
           <p className="hh-lead">
             {!connected ? g.doneNoCloud : path === "second" ? o.done.joined(takenCount) : backedUp ? g.doneFirst : g.doneReady}
           </p>
+          {connected && path !== "second" && backedUp && rule && (
+            <p className="hh-lead">
+              <span className="muted">{o.done.from}</span> {rule.text}
+            </p>
+          )}
           {conflicts.length > 0 && <p className="hh-warn">{o.done.conflicts(conflicts.length)}</p>}
           <div className="hh-row">
             <button data-nav data-autofocus className="primary" onClick={() => void finish()}>
