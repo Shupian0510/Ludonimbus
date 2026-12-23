@@ -1,4 +1,5 @@
 import type { Health, Outcome, PlaytimeSummary, Skip, Status, Trigger } from "./api";
+import type { SteamCloudUnsure } from "./bindings";
 import { msg } from "./i18n";
 
 export function bytes(n: number): string {
@@ -121,11 +122,14 @@ export function outcomeText(o: Outcome, name?: string): string {
       return f.offline(o.message);
     case "skipped":
       // Not about a newer version: what is missing here stays missing.
-      return o.why.kind === "savesMissing" ? f.missing(name) : f.skipped(name, skipText(o.why));
+      return o.why.kind === "savesMissing" ? f.missing(name, o.why.unsure ? unsureText(o.why.unsure) : undefined) : f.skipped(name, skipText(o.why));
     case "changed":
       return f.changed(name);
   }
 }
+
+/** `why`: it can't be told whether Steam Cloud is still off, so nothing is written into the saves. */
+const unsureText = (why: SteamCloudUnsure) => msg().format.skip.steamCloudUnsure(msg().steamUse.unsureWhy[why]);
 
 /** Why a sync left a newer version in the cloud (`Outcome` "skipped"). */
 function skipText(why: Exclude<Skip, { kind: "savesMissing" }>): string {
@@ -133,6 +137,8 @@ function skipText(why: Exclude<Skip, { kind: "savesMissing" }>): string {
   switch (why.kind) {
     case "steamCloud":
       return s.steamCloud;
+    case "steamCloudUnsure":
+      return unsureText(why.why);
     case "xboxContainers":
       return s.xboxContainers;
     case "tooNew":

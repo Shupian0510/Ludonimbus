@@ -136,12 +136,13 @@ pub async fn launch_mode() -> CmdResult<LaunchInfo> {
 }
 
 /// The wrapper's question is a window of its own on the desktop (centred,
-/// not full screen) rather than full screen.
-pub fn prompt_dialog() -> bool {
-    match mode() {
-        Mode::Prompt(f) => prompt::read_request(f).is_ok_and(|r| r.dialog),
-        _ => false,
-    }
+/// not full screen) rather than full screen: its size then. What else to
+/// know about two saves takes up to two lines each.
+pub fn prompt_window() -> Option<tauri::LogicalSize<f64>> {
+    let Mode::Prompt(f) = mode() else { return None };
+    let asked = prompt::read_request(f).ok().filter(|r| r.dialog)?;
+    let notes = asked.compare.map_or(0, |c| c.notes.len());
+    Some(tauri::LogicalSize::new(940.0, 480.0 + 56.0 * notes as f64))
 }
 
 /// The question is on screen: the wrapper stops waiting to fall back to a

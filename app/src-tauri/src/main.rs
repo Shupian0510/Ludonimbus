@@ -209,10 +209,10 @@ fn main() {
             }
             if !desktop {
                 if let Some(w) = app.get_webview_window("main") {
-                    if handheld::prompt_dialog() {
+                    if let Some(size) = handheld::prompt_window() {
                         // A question on the desktop: a window of its own, centred and in front.
                         let _ = w.set_min_size(None::<tauri::Size>);
-                        let _ = w.set_size(tauri::LogicalSize::new(940.0, 480.0));
+                        let _ = w.set_size(size);
                         let _ = w.center();
                         let _ = w.set_always_on_top(true);
                     } else {

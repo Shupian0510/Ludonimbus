@@ -14,4 +14,4 @@ localAt: string | null,
 /**
  * The cloud's side of the choice ([`Seen::cloud`]).
  */
-cloud: SnapshotSummary, } | { "kind": "skipped", why: Skip, cloud: SnapshotSummary, } | { "kind": "changed", cloud: SnapshotSummary | null, local: boolean, } | { "kind": "nothingToSave" } | { "kind": "noCloud" } | { "kind": "offline", message: string, };
+cloud: SnapshotSummary, } | { "kind": "skipped", why: Skip, localFiles: number, localSize: number, localHash: string, localAt: string | null, cloud: SnapshotSummary, } | { "kind": "changed", cloud: SnapshotSummary | null, local: boolean, } | { "kind": "nothingToSave" } | { "kind": "noCloud" } | { "kind": "offline", message: string, };

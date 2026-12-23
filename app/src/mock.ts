@@ -22,6 +22,7 @@ import type {
   SyncVersion,
   SteamCloudApp,
   SteamCloudDone,
+  SteamCloudNow,
   SteamCloudStatus,
   TrashedSnapshot,
   UnsentSave,
@@ -898,7 +899,16 @@ if (!mockScene || mockScene === "library-sources" || mockScene === "library-list
 
 // Games Steam itself installed (see `steamCloudApps`): one backed up beside
 // Steam Cloud, one Ludonimbus syncs. In the docs screenshots only on the Steam game page.
-if (!mockScene || mockScene === "game-steam-settings") {
+// `?scene=game-steam-unsure`: the latter while it can't be told whether Steam Cloud is still off for it, with
+// newer saves from another device in the cloud; the former while Steam's files aren't up to date.
+// `?scene=game-steam-no-cloud`: the former without Steam Cloud, so that nothing syncs it.
+const steamUnsure = mockScene === "game-steam-unsure";
+const steamNoCloud = mockScene === "game-steam-no-cloud";
+if (steamUnsure) {
+  snapshots.hades = [snap("01HAD2", 60 * 3, "LAPTOP", "auto-exit", 1482000, 5, { parent: "01HAD1" }), snap("01HAD1", 60 * 28, "DESKTOP-MAIN", "auto-exit", 1475000, 5)];
+  checks.hades = report("hades", "cloudNewer", 5, 1475000);
+}
+if (!mockScene || mockScene === "game-steam-settings" || steamUnsure || steamNoCloud) {
   const steamGame = (key: string, name: string, exe: string) =>
     game(key, name, 0, "", exe, ["{ludusavi}"], {
       adapter: null,
@@ -1441,10 +1451,13 @@ const mockArtChoices: Record<string, Record<string, ArtChoice>> = {
 
 const delay = <T,>(v: T, ms = 250) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
+/** A game Steam installed, with its own Steam Cloud switch in Steam (`cloudEnabled`). */
+type MockSteamApp = Omit<SteamCloudApp, "cloud"> & { cloudEnabled: boolean };
+
 /** Games Steam installed: one backed up, one taken over, one left to Steam (Steam Cloud not done syncing), one without Steam Cloud. */
-const steamCloudApps: SteamCloudApp[] = [
-  { appid: 646570, name: "Slay the Spire", key: "slay-the-spire", state: "backup", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: true },
-  { appid: 1145360, name: "Hades", key: "hades", state: "managed", syncState: "synchronized", cloudEnabled: false, cloudUsed: true, autoSync: true },
+const steamCloudApps: MockSteamApp[] = [
+  { appid: 646570, name: "Slay the Spire", key: "slay-the-spire", state: "backup", syncState: "synchronized", cloudEnabled: true, cloudUsed: !steamNoCloud, autoSync: true, ...(steamUnsure ? { unsure: "notWritten" as const } : {}) },
+  { appid: 1145360, name: "Hades", key: "hades", state: "managed", syncState: "synchronized", cloudEnabled: steamUnsure, cloudUsed: true, autoSync: true, ...(steamUnsure ? { unsure: "noSteam" as const } : {}) },
   // In the library and set to 「不备份」 (the library's own samples).
   { appid: 1245620, name: "ELDEN RING", key: libraryExtras ? "elden-ring" : null, state: "steam", syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: false },
   ...(libraryExtras ? [{ appid: 2896330, name: "Denshattack!", key: "denshattack-2", state: "backup" as const, syncState: "synchronized", cloudEnabled: true, cloudUsed: true, autoSync: true }] : []),
@@ -1626,15 +1639,21 @@ function mockEmuProbe(path: string): Probe {
   };
 }
 
+/** How Steam Cloud stands with it, as the backend works it out. */
+const mockCloudNow = (a: MockSteamApp): SteamCloudNow => (a.unsure ? "unsure" : !a.cloudUsed ? "none" : a.cloudEnabled ? "on" : "off");
+
 function mockSteamStatus(key: string): SteamCloudStatus {
   const a = steamCloudApps.find((x) => x.key === key);
   return {
     mode: a?.state ?? "backup",
     syncState: a ? a.syncState : "synchronized",
     synchronized: (a ? a.syncState : "synchronized") === "synchronized",
+    cloud: a ? mockCloudNow(a) : "on",
     cloudEnabled: a?.cloudEnabled ?? true,
     cloudUsed: a?.cloudUsed ?? true,
     globalEnabled: true,
+    globalUnsure: a?.unsure,
+    unsure: a?.unsure,
     steamRunning: true,
     wrapper: a?.state === "managed" && !mockNoWrapper.has(key) ? "ok" : null,
     // A Steam plugin is connected (not in the docs screenshots, which show the manual steps).
@@ -1656,7 +1675,7 @@ function mockStore(g: GameView): GameView["store"] {
   const a = steamCloudApps.find((x) => x.key === g.key);
   if (!a) return null;
   const managed = a.state === "managed";
-  return { appid: a.appid, mode: managed ? "managed" : g.autoSync ? "backup" : "steam", wrapper: managed && !mockNoWrapper.has(g.key) };
+  return { appid: a.appid, mode: managed ? "managed" : g.autoSync ? "backup" : "steam", wrapper: managed && !mockNoWrapper.has(g.key), cloud: mockCloudNow(a), unsure: a.unsure };
 }
 
 /**
@@ -2332,11 +2351,13 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "launch_mode": {
       // Browser preview: `?handheld` opens the handheld view, `?prompt` a launch question
-      // (`?prompt=newer`: another version has newer progress, as the wrapper asks it).
+      // (`?prompt=newer`: another version has newer progress, as the wrapper asks it;
+      // `?prompt=unsure`: newer saves in the cloud while Steam Cloud can't be told to be off).
       const q = new URLSearchParams(location.search);
       // Scenes for the docs screenshots: the questions as windows on the desktop, the handheld game screen.
       if (mockScene === "prompt-newer") q.set("prompt", "newer");
       if (mockScene === "prompt-conflict") q.set("prompt", "conflict");
+      if (mockScene === "prompt-unsure") q.set("prompt", "unsure");
       if (mockScene.startsWith("prompt-")) q.set("window", "");
       if (mockScene === "handheld-game" || mockScene === "handheld-unplaced" || updateScene) q.set("handheld", "");
       const dialog = q.has("window");
@@ -2361,6 +2382,39 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
               // The same files in other folders.
               convert: "",
               notes: [],
+              byPlace: false,
+              conflict: false,
+            },
+            dialog,
+          },
+          platforms: platformMarks,
+          installed: false,
+          updated: null,
+        });
+      if (q.get("prompt") === "unsure")
+        return delay<LaunchInfo>({
+          mode: "prompt",
+          prompt: {
+            title: L("Ludonimbus · 云端有更新的存档", "Ludonimbus · Newer saves in the cloud"),
+            text: L("云端有「Hades」更新的存档。\n\n请选择这次要使用哪一份。", "The cloud has newer saves of \"Hades\".\n\nChoose which one to use this time."),
+            level: "info",
+            buttons: [
+              { id: "cloud", label: L("使用云端存档", "Use cloud saves"), key: "a", detail: L("本机现在的存档会先保留，可以撤销", "This PC's saves are kept first; you can undo it") },
+              { id: "local", label: L("先玩本机的", "Play with this PC's saves"), key: "x", detail: L("两份都会留着，之后会问你用哪一份", "Both are kept, and you'll be asked which one to use") },
+              { id: "cancel", label: L("暂不启动", "Don't start"), key: "b" },
+            ],
+            // As the launch wrapper asks it: the cloud's offered, and why they weren't just taken.
+            compare: {
+              there: { name: L("云端", "Cloud"), platform: "pc:steam", device: "steamdeck", at: ago(40), playtime: 31 * 3600, size: 1048576, files: 4, newer: true },
+              here: { name: L("本机", "This PC"), platform: "pc:steam", device: "DESKTOP-MAIN", at: ago(1500), playtime: 29.5 * 3600, size: 1021000, files: 4, newer: false },
+              convert: "",
+              notes: [
+                L(
+                  "没能确认这个游戏的 Steam 云存档是否还关着（这会儿读不出 Steam 的设置），所以没有自动换成云端这份。",
+                  "It can't be told whether Steam Cloud is still off for this game (Steam's settings can't be read just now), so the cloud's saves weren't taken without asking.",
+                ),
+              ],
+              byPlace: true,
               conflict: false,
             },
             dialog,
@@ -2390,6 +2444,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
               here: { name: L("本机", "This PC"), platform: "emu:shadps4", device: "DESKTOP-MAIN", at: ago(40), playtime: 40.5 * 3600, size: 15309618, files: 16, newer: true },
               convert: "",
               notes: [],
+              byPlace: true,
               conflict: true,
             },
             dialog,
@@ -2573,7 +2628,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const plan = mockMigration(req);
       const target = overview.games.find((g) => g.key === req.target);
       const store = target ? mockStore(target) : null;
-      plan.steamCloud = !!store && store.mode !== "managed";
+      plan.steamCloud = !!store && (store.mode !== "managed" || !!store.unsure);
       return delay<TransferPlan>(plan, 500);
     }
     case "migration_blockers": {
@@ -3015,7 +3070,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         steamCloudApps.map((a) => {
           const g = overview.games.find((x) => x.key === a.key);
           // As the backend says it: from the entry's mode and whether it syncs by itself.
-          return { ...a, autoSync: a.key ? (g?.autoSync ?? true) : false, state: g ? (mockStore(g)?.mode ?? a.state) : a.state };
+          return { ...a, cloud: mockCloudNow(a), autoSync: a.key ? (g?.autoSync ?? true) : false, state: g ? (mockStore(g)?.mode ?? a.state) : a.state };
         }),
         300,
       );

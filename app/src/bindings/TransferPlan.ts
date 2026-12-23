@@ -83,8 +83,8 @@ tooNew: boolean,
 cloudTarget: boolean, 
 /**
  * The target is a game Steam installed whose saves Steam Cloud keeps
- * too (not taken over): Steam notices the new saves at its next sync
- * and may ask which to keep.
+ * too, or may ([`crate::steamcloud::may_ask`]): Steam notices the new
+ * saves at its next sync and may ask which to keep.
  */
 steamCloud: boolean, 
 /**

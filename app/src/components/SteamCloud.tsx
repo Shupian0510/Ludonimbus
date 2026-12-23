@@ -31,13 +31,13 @@ export async function handBack(ui: Ui, game: { key: string; name: string; autoSy
   try {
     const before = await api.steamCloudStatus(game.key).catch(() => null);
     const viaPlugin = !!before?.plugin?.cloud;
-    const turnsOn = viaPlugin && !!before?.cloudUsed && !before.cloudEnabled;
+    const turnsOn = viaPlugin && !!before && before.cloud !== "none" && !before.cloudEnabled;
     if (turnsOn && !(await ui.confirm({ title: m.handBackTitle(game.name), text: m.handBackText, confirm: m.handBack, anchor }))) return;
     const s = await withSteamClosed(ui, (close) => api.steamCloudHandBack(game.key, close, viaPlugin));
     if (!s) return;
     // "Backup only" means versions are stored again by themselves.
     if (!game.autoSync) await api.updateGame(game.key, { autoSync: true });
-    if (viaPlugin && s.cloudEnabled && s.globalEnabled) ui.toast(m.handedBackOn);
+    if (viaPlugin && s.cloudEnabled && s.globalEnabled && !s.unsure) ui.toast(m.handedBackOn);
     else ui.toast(m.handedBack, "ok", { label: m.openProperties, run: () => openSteamProperties(ui, game.key) });
     await onChanged();
   } catch (e) {
@@ -78,6 +78,7 @@ export function TakeOverDialog({ game, onClose, onDone }: { game: { key: string;
   }, [game.key, visible]);
 
   const off = !!status && (!status.cloudEnabled || !status.globalEnabled);
+  const unsure = status?.unsure;
   // A Steam plugin reads and changes Steam's settings live; when the switch
   // is on, this dialog asks to let it turn it off.
   const viaPlugin = !!status?.plugin?.cloud;
@@ -129,18 +130,20 @@ export function TakeOverDialog({ game, onClose, onDone }: { game: { key: string;
           </p>
           {!status?.synchronized && <ul className="steps-list">{step(false, c.stepSyncedTodo, c.stepSyncedHint)}</ul>}
         </>
+      ) : status?.cloudUsed === false ? (
+        // Steam Cloud doesn't keep the saves here: nothing is asked for in Steam.
+        <p>{status.cloud === "off" ? c.stepOff : t.steamUse.syncNoCloudTitle}</p>
       ) : (
         <ul className="steps-list">
-          {status?.cloudUsed !== false && step(!!status?.synchronized, status?.synchronized ? c.stepSynced : c.stepSyncedTodo, c.stepSyncedHint)}
-          {status?.cloudUsed !== false &&
-            step(
-              off,
-              off ? c.stepOff : c.stepOffTodo,
-              c.stepOffHint,
-              <Button small kind="ghost" onClick={() => openSteamProperties(ui, game.key)}>
-                {c.openProperties}
-              </Button>,
-            )}
+          {step(!!status?.synchronized, status?.synchronized ? c.stepSynced : c.stepSyncedTodo, c.stepSyncedHint)}
+          {step(
+            off,
+            off ? c.stepOff : unsure ? c.stepOffUnsure(t.steamUse.unsureWhy[unsure]) : c.stepOffTodo,
+            unsure ? `${t.steamUse.unsureHow[unsure]}\n${c.stepOffHint}` : c.stepOffHint,
+            <Button small kind="ghost" onClick={() => openSteamProperties(ui, game.key)}>
+              {c.openProperties}
+            </Button>,
+          )}
         </ul>
       )}
       <div className="check-line">
@@ -185,6 +188,7 @@ export function TakeOverAllDialog({ games, onClose, onDone }: { games: SteamClou
     };
   }, [probe, visible]);
   const off = status ? !status.globalEnabled : null;
+  const unsure = status?.globalUnsure;
   // The launch options of all of them go through Steam too (or aren't changed).
   const viaPlugin = !!status?.plugin?.cloud && (noWrapper || status.plugin.launchOptions);
 
@@ -223,7 +227,8 @@ export function TakeOverAllDialog({ games, onClose, onDone }: { games: SteamClou
           <li className={off ? "done" : ""}>
             <Icon name={off ? "check" : "clock"} size={16} />
             <span>
-              {off ? c.stepAllOff : c.stepAllOffTodo} <Hint text={c.stepAllOffHint} />
+              {off ? c.stepAllOff : unsure ? c.stepAllOffUnsure(t.steamUse.unsureWhy[unsure]) : c.stepAllOffTodo}{" "}
+              <Hint text={unsure ? `${t.steamUse.unsureHow[unsure]}\n${c.stepAllOffHint}` : c.stepAllOffHint} />
             </span>
           </li>
         </ul>

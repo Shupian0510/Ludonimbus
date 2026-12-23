@@ -16,8 +16,9 @@
 //! Steam installed that are in the library ([`report`]), whenever that
 //! changes. Those reports are kept in `steam-plugin.json` in the data
 //! folder, so that other programs (the launch wrapper) read them too
-//! ([`fresh`]). One counts only while the plugin that sent it still polls:
-//! with Steam closed (or the plugin gone), Steam's files count again.
+//! ([`fresh`]). While the plugin that sent one still polls, that is how it
+//! is; with Steam closed (or the plugin gone), Steam's files count again,
+//! once they are newer than what was said last ([`Heard`]).
 //!
 //! With every poll it also says which games Steam runs now (API 12,
 //! [`Running`]): a game that starts without the launch wrapper is noticed by
@@ -220,53 +221,75 @@ fn seen_file() -> PathBuf {
     paths::data_dir().join("steam-plugin.json")
 }
 
-fn read_seen() -> Seen {
-    std::fs::read(seen_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+/// What the file holds; nothing when there is none, or nobody can make sense
+/// of it (each write replaces it whole). Fails when it is there and can't be
+/// read just now: what it holds isn't known then, and nothing is written over
+/// it.
+fn read_seen() -> std::io::Result<Seen> {
+    match std::fs::read(seen_file()) {
+        Ok(b) => Ok(serde_json::from_slice(&b).unwrap_or_default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Seen::default()),
+        Err(e) => Err(e),
+    }
 }
 
-fn write_seen(seen: &mut Seen) {
+/// `false` when it couldn't be written.
+fn write_seen(seen: &mut Seen) -> bool {
     let now = Utc::now();
     seen.plugins.retain(|_, p| (now - p.seen_at).num_seconds() < FORGET_SECS);
     let sessions: Vec<String> = seen.plugins.keys().cloned().collect();
     seen.apps.retain(|_, r| sessions.contains(&r.session));
-    match serde_json::to_vec_pretty(&seen) {
-        Ok(bytes) => {
-            if let Err(e) = util::atomic_write(&seen_file(), &bytes) {
-                log(format!("couldn't write steam-plugin.json: {e:#}"));
-            }
-        }
-        Err(e) => log(format!("couldn't write steam-plugin.json: {e}")),
+    let written = serde_json::to_vec_pretty(&seen).map_err(anyhow::Error::from).and_then(|bytes| util::atomic_write(&seen_file(), &bytes));
+    if let Err(e) = &written {
+        log(format!("couldn't write steam-plugin.json: {e:#}"));
     }
+    written.is_ok()
 }
 
 fn app_key(account: &str, appid: u32) -> String {
     format!("{account}/{appid}")
 }
 
+/// What Steam itself said last about a game, through a plugin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Heard {
+    pub report: AppReport,
+    /// The plugin that said it still polls: that is how it is now. Without
+    /// it (Steam closed, or the plugin gone) that is how it was when it was
+    /// first said ([`AppReport::at`]).
+    pub live: bool,
+}
+
+/// What the plugins said about games, read once for any number of them;
+/// `None`: it can't be read just now ([`Reports::unread`]).
+pub struct Reports(Option<Seen>);
+
+impl Reports {
+    pub fn load() -> Reports {
+        Reports(read_seen().ok())
+    }
+
+    /// What plugins said is there, but can't be read just now. It isn't known
+    /// then whether any said something about a game.
+    pub fn unread(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// What was said last about the game `appid` of `account`; `None` when
+    /// no plugin of the last days did ([`FORGET_SECS`]).
+    pub fn heard(&self, account: &str, appid: u32) -> Option<Heard> {
+        let seen = self.0.as_ref()?;
+        let report = seen.apps.get(&app_key(account, appid))?.clone();
+        let live = seen.plugins.get(&report.session).is_some_and(|p| (Utc::now() - p.seen_at).num_seconds() < SEEN_ALIVE_SECS);
+        Some(Heard { report, live })
+    }
+}
+
 /// What a plugin that still polls last said about the game `appid` of
 /// `account`; `None` without one (no plugin, Steam closed, an older
 /// plugin): then Steam's files count.
 pub fn fresh(account: &str, appid: u32) -> Option<AppReport> {
-    fresh_in(&read_seen(), account, appid)
-}
-
-fn fresh_in(seen: &Seen, account: &str, appid: u32) -> Option<AppReport> {
-    let r = seen.apps.get(&app_key(account, appid))?;
-    let p = seen.plugins.get(&r.session)?;
-    ((Utc::now() - p.seen_at).num_seconds() < SEEN_ALIVE_SECS).then(|| r.clone())
-}
-
-/// [`fresh`] for many games with one read of the file.
-pub struct Fresh(Seen);
-
-impl Fresh {
-    pub fn load() -> Fresh {
-        Fresh(read_seen())
-    }
-
-    pub fn get(&self, account: &str, appid: u32) -> Option<AppReport> {
-        fresh_in(&self.0, account, appid)
-    }
+    Reports::load().heard(account, appid).filter(|h| h.live).map(|h| h.report)
 }
 
 // ---------------------------------------------------------------------------
@@ -291,7 +314,7 @@ impl Running {
             return Running::of(hub.live.values().filter(|l| now.duration_since(l.last) < CONNECTED).map(|l| (l.account.clone(), l.running.clone())));
         }
         drop(hub);
-        Running::in_file(&read_seen(), Utc::now())
+        Running::in_file(&read_seen().unwrap_or_default(), Utc::now())
     }
 
     fn in_file(seen: &Seen, now: DateTime<Utc>) -> Running {
@@ -401,6 +424,44 @@ struct Hub {
     live: HashMap<String, Live>,
     /// When each session's last poll was written down.
     written: HashMap<String, Instant>,
+    /// What plugins reported that isn't written down yet, by game
+    /// ([`app_key`]): steam-plugin.json couldn't be read or written just then.
+    /// The next poll does.
+    unwritten: BTreeMap<String, AppReport>,
+}
+
+impl Hub {
+    /// Put what isn't written down yet into `seen`; `false` when it says so
+    /// already.
+    fn reports_into(&self, seen: &mut Seen) -> bool {
+        let mut new = false;
+        for (key, report) in &self.unwritten {
+            if seen.apps.get(key).is_some_and(|r| r.session == report.session && r.same(report)) {
+                continue;
+            }
+            // The plugin that sent it was there then (also before its first
+            // poll was written down).
+            let plugin = seen.plugins.entry(report.session.clone()).or_default();
+            plugin.seen_at = plugin.seen_at.max(report.at);
+            seen.apps.insert(key.clone(), report.clone());
+            new = true;
+        }
+        new
+    }
+
+    /// Write down what isn't yet, once `read` gives what the file holds. While
+    /// it can't be read, or `write` fails, it waits: written over, what is
+    /// known of every other game would be gone.
+    fn write_reports(&mut self, read: impl FnOnce() -> std::io::Result<Seen>, write: impl FnOnce(&mut Seen) -> bool) {
+        match read() {
+            Ok(mut seen) => {
+                if !self.reports_into(&mut seen) || write(&mut seen) {
+                    self.unwritten.clear();
+                }
+            }
+            Err(e) => log(format!("steam-plugin.json can't be read just now, so what Steam says is written down later: {e}")),
+        }
+    }
 }
 
 struct Shared {
@@ -489,10 +550,16 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
     // Written down for other programs now and then: when it is new, and while
     // they have reports of it to go by.
     let due = hub.written.get(&hello.session).is_none_or(|t| now.duration_since(*t).as_secs() as i64 >= SEEN_WRITE_SECS);
-    if due || told {
+    let seen = (due || told || !hub.unwritten.is_empty()).then(read_seen);
+    if let Some(Err(_)) = &seen {
+        // It can't be read just now: the next poll writes it down.
+        hub.written.remove(&hello.session);
+    }
+    if let Some(Ok(mut seen)) = seen {
         hub.written.insert(hello.session.clone(), now);
-        let mut seen = read_seen();
-        if told || runs || !seen.plugins.contains_key(&hello.session) || seen.apps.values().any(|r| r.session == hello.session) {
+        let reported = hub.reports_into(&mut seen);
+        let mut written = true;
+        if told || runs || reported || !seen.plugins.contains_key(&hello.session) || seen.apps.values().any(|r| r.session == hello.session) {
             let plugin = SeenPlugin {
                 kind: hello.kind.clone(),
                 version: hello.version.clone(),
@@ -502,7 +569,10 @@ pub(crate) fn poll(hello: Hello, cfg: Option<&AppConfig>) -> Value {
                 running: hello.running.clone(),
             };
             seen.plugins.insert(hello.session.clone(), plugin);
-            write_seen(&mut seen);
+            written = write_seen(&mut seen);
+        }
+        if written {
+            hub.unwritten.clear();
         }
     }
     if told && !resend {
@@ -629,20 +699,11 @@ pub(crate) fn image(id: u64, session: &str) -> Option<PathBuf> {
 }
 
 /// A plugin says what Steam says about a game now (on its own, or with an
-/// answer). Written down when it changed.
+/// answer). Written down when it changed ([`Hub::write_reports`]).
 pub(crate) fn report(account: &str, appid: u32, report: AppReport) {
-    let s = shared();
-    let _hub = lock(&s.hub);
-    let mut seen = read_seen();
-    let key = app_key(account, appid);
-    if seen.apps.get(&key).is_some_and(|r| r.session == report.session && r.same(&report)) {
-        return;
-    }
-    // The plugin that sends it is there now (also before its first poll was
-    // written down).
-    seen.plugins.entry(report.session.clone()).or_default().seen_at = Utc::now();
-    seen.apps.insert(key, report);
-    write_seen(&mut seen);
+    let mut hub = lock(&shared().hub);
+    hub.unwritten.insert(app_key(account, appid), report);
+    hub.write_reports(read_seen, write_seen);
 }
 
 /// A plugin answers request `id`, with what Steam says about the game
@@ -1051,6 +1112,73 @@ mod tests {
                 .unwrap();
         assert_eq!((got.on(), got.status, got.launch_options.as_deref(), got.session.as_str()), (false, Some(3), Some("-x"), "abc"));
         assert!(AppReport::from_query(q(&[("available", "1")]), "abc").is_none());
+    }
+
+    /// Another program may keep the file from being replaced, as one that has
+    /// it open does on Windows, or from being read: what Steam says waits, and
+    /// nothing known of another game is lost.
+    #[test]
+    fn what_couldnt_be_written_down_waits() {
+        let mut hub = Hub::default();
+        let says = |hub: &mut Hub, appid: u32, on: bool| hub.unwritten.insert(app_key("777", appid), r(true, true, on, None));
+        // What is written, when `file` can be read.
+        let write = |hub: &mut Hub, file: std::io::Result<Seen>, works: bool| {
+            let mut written = None;
+            hub.write_reports(
+                || file,
+                |s| {
+                    written = Some(s.clone());
+                    works
+                },
+            );
+            written
+        };
+        let on = |seen: &Seen, appid: u32| seen.apps.get(&app_key("777", appid)).map(AppReport::on);
+        says(&mut hub, 10, true);
+        let file = write(&mut hub, Ok(Seen::default()), true).unwrap();
+        assert!(hub.unwritten.is_empty() && on(&file, 10) == Some(true));
+
+        // Read, but not written; not even read; then both.
+        says(&mut hub, 10, false);
+        assert!(write(&mut hub, Ok(file.clone()), false).is_some());
+        says(&mut hub, 20, true);
+        assert!(write(&mut hub, Err(std::io::ErrorKind::PermissionDenied.into()), true).is_none(), "written over what couldn't be read");
+        assert_eq!(hub.unwritten.len(), 2);
+        let file = write(&mut hub, Ok(file), true).unwrap();
+        assert!(hub.unwritten.is_empty() && (on(&file, 10), on(&file, 20)) == (Some(false), Some(true)));
+        // The same again isn't written.
+        says(&mut hub, 20, true);
+        assert!(write(&mut hub, Ok(file), true).is_none() && hub.unwritten.is_empty());
+    }
+
+    /// What Steam runs, said while the file can't be read: the next poll says
+    /// nothing new, and writes it down all the same, with what plugins said
+    /// before.
+    #[test]
+    fn what_steam_runs_is_written_down_at_the_next_poll() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path());
+        let session = || "runs-something".to_string();
+        report("777", 10, AppReport { session: session(), ..r(true, true, false, None) });
+        let runs = |apps: &[u32]| {
+            poll(Hello { session: session(), account: Some("777".into()), running: Some(apps.to_vec()), ..Hello::default() }, None);
+        };
+        let written = || read_seen().unwrap().plugins[&session()].running.clone();
+        runs(&[]);
+        assert_eq!(written(), Some(vec![]));
+
+        // A folder in its place: it can't be read, nor replaced.
+        let (file, before) = (seen_file(), std::fs::read(seen_file()).unwrap());
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        runs(&[10]);
+        report("777", 10, AppReport { session: session(), ..r(true, true, true, None) });
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, before).unwrap();
+        assert_eq!((written(), fresh("777", 10).map(|r| r.on())), (Some(vec![]), Some(false)));
+        runs(&[10]);
+        assert_eq!((written(), fresh("777", 10).map(|r| r.on())), (Some(vec![10]), Some(true)));
     }
 
     #[test]

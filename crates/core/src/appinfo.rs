@@ -10,7 +10,8 @@
 //!
 //! The file is binary: a header, one block per app (its length in front, so
 //! the others are skipped over), and since 2024 the names of all keys once
-//! at the end. Read only, and any doubt about it reads as "nothing known".
+//! at the end. Read only. Any doubt about it reads as "nothing known", never
+//! as "none": that the file can't be read says nothing of a game ([`Silent`]).
 
 use crate::vdf::{self, Value};
 use std::collections::HashMap;
@@ -77,11 +78,59 @@ pub struct Override {
     pub replace: Vec<(String, String)>,
 }
 
+/// Why the file says nothing about an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Silent {
+    /// There is no such file, it doesn't know the app, or it is of a format
+    /// not known here.
+    Unsaid,
+    /// It is there, but can't be read just now: another program has it open,
+    /// or Steam is writing it.
+    Unread,
+}
+
+/// Why the file, or an app's block in it, couldn't be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fail {
+    /// Of a format not known here.
+    Format,
+    /// Not as Steam leaves it: cut off, or not what its header says.
+    Broken,
+    /// It couldn't be opened or read.
+    Io,
+}
+
+impl From<std::io::Error> for Fail {
+    fn from(e: std::io::Error) -> Fail {
+        match e.kind() {
+            std::io::ErrorKind::UnexpectedEof => Fail::Broken,
+            _ => Fail::Io,
+        }
+    }
+}
+
+impl From<Fail> for Silent {
+    fn from(f: Fail) -> Silent {
+        match f {
+            Fail::Format => Silent::Unsaid,
+            Fail::Broken | Fail::Io => Silent::Unread,
+        }
+    }
+}
+
 /// The Steam Cloud settings of the app `appid`, as the Steam in `root`
-/// knows them. `None` when it doesn't know the app, or it has none.
+/// knows them. `None` when it has none, or that isn't known ([`said`]).
 pub fn cloud(root: &Path, appid: u32) -> Option<Cloud> {
+    said(root, appid).ok().flatten()
+}
+
+/// [`cloud`]: `Ok(None)` only when Steam knows the app, and that it has none.
+pub fn said(root: &Path, appid: u32) -> Result<Option<Cloud>, Silent> {
     let index = index(&root.join("appcache").join("appinfo.vdf"))?;
-    index.app(appid).as_ref().and_then(cloud_of)
+    match index.app(appid)? {
+        Some(app) => Ok(cloud_of(&app)),
+        None => Err(Silent::Unsaid),
+    }
 }
 
 fn cloud_of(app: &Value) -> Option<Cloud> {
@@ -139,35 +188,36 @@ struct Index {
 }
 
 impl Index {
-    fn app(&self, appid: u32) -> Option<Value> {
-        let &(at, len) = self.apps.get(&appid)?;
-        let mut f = File::open(&self.file).ok()?;
-        f.seek(SeekFrom::Start(at)).ok()?;
+    /// What the file says of an app; `None`: it doesn't know the app.
+    fn app(&self, appid: u32) -> Result<Option<Value>, Fail> {
+        let Some(&(at, len)) = self.apps.get(&appid) else { return Ok(None) };
+        let mut f = File::open(&self.file)?;
+        f.seek(SeekFrom::Start(at))?;
         // Steam may have written the file anew since: the block has to be
         // the same app's.
         if read_u32(&mut f)? != appid || read_u32(&mut f)? != len {
-            return None;
+            return Err(Fail::Broken);
         }
         let mut data = vec![0; len as usize];
-        f.read_exact(&mut data).ok()?;
-        let data = data.get(self.head..)?;
-        match &self.keys {
+        f.read_exact(&mut data)?;
+        let data = data.get(self.head..).ok_or(Fail::Broken)?;
+        let app = match &self.keys {
             Some(keys) => vdf::parse_keyed(data, keys),
             None => vdf::parse(data),
-        }
-        .ok()
+        };
+        app.map(Some).map_err(|_| Fail::Broken)
     }
 
-    fn read(file: &Path) -> Option<Index> {
-        let mut f = BufReader::new(File::open(file).ok()?);
+    fn read(file: &Path) -> Result<Index, Fail> {
+        let mut f = BufReader::new(File::open(file)?);
         let magic = read_u32(&mut f)?;
-        let head = FORMATS.iter().find(|(m, _)| *m == magic)?.1;
+        let head = FORMATS.iter().find(|(m, _)| *m == magic).ok_or(Fail::Format)?.1;
         read_u32(&mut f)?;
         let mut pos: u64 = 8;
         let keys = match magic >= KEYS_APART {
             true => {
                 let mut at = [0; 8];
-                f.read_exact(&mut at).ok()?;
+                f.read_exact(&mut at)?;
                 pos += 8;
                 Some(read_keys(file, u64::from_le_bytes(at))?)
             }
@@ -181,48 +231,62 @@ impl Index {
             }
             let len = read_u32(&mut f)?;
             if (len as usize) < head || len > LARGEST {
-                return None;
+                return Err(Fail::Broken);
             }
             apps.insert(appid, (pos, len));
-            f.seek_relative(len.into()).ok()?;
+            f.seek_relative(len.into())?;
             pos += 8 + u64::from(len);
         }
-        Some(Index { file: file.to_path_buf(), head, keys, apps })
+        Ok(Index { file: file.to_path_buf(), head, keys, apps })
     }
 }
 
 /// The names of the keys, at `at` in the file.
-fn read_keys(file: &Path, at: u64) -> Option<Vec<Vec<u8>>> {
-    let mut f = File::open(file).ok()?;
-    f.seek(SeekFrom::Start(at)).ok()?;
+fn read_keys(file: &Path, at: u64) -> Result<Vec<Vec<u8>>, Fail> {
+    let mut f = File::open(file)?;
+    f.seek(SeekFrom::Start(at))?;
     let n = read_u32(&mut f)? as usize;
     let mut data = Vec::new();
-    f.take(LARGEST.into()).read_to_end(&mut data).ok()?;
+    f.take(LARGEST.into()).read_to_end(&mut data)?;
     let keys: Vec<Vec<u8>> = data.split(|b| *b == 0).take(n).map(<[u8]>::to_vec).collect();
-    (keys.len() == n).then_some(keys)
+    match keys.len() == n {
+        true => Ok(keys),
+        false => Err(Fail::Broken),
+    }
 }
 
-fn read_u32(f: &mut impl Read) -> Option<u32> {
+fn read_u32(f: &mut impl Read) -> Result<u32, Fail> {
     let mut b = [0; 4];
-    f.read_exact(&mut b).ok()?;
-    Some(u32::from_le_bytes(b))
+    f.read_exact(&mut b)?;
+    Ok(u32::from_le_bytes(b))
 }
 
-/// The index of `file`, made again when the file changed.
-fn index(file: &Path) -> Option<Arc<Index>> {
-    type Seen = (PathBuf, (SystemTime, u64), Option<Arc<Index>>);
+/// The index of `file`, made again when the file changed, or when it
+/// couldn't be read the last time.
+fn index(file: &Path) -> Result<Arc<Index>, Silent> {
+    kept(file, Index::read)
+}
+
+/// [`index`], as `read` makes it.
+fn kept(file: &Path, read: impl FnOnce(&Path) -> Result<Index, Fail>) -> Result<Arc<Index>, Silent> {
+    type Seen = (PathBuf, (SystemTime, u64), Result<Arc<Index>, Fail>);
     static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
-    let meta = std::fs::metadata(file).ok()?;
-    let stamp = (meta.modified().ok()?, meta.len());
+    let stamp = std::fs::metadata(file).and_then(|m| Ok((m.modified()?, m.len()))).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => Silent::Unsaid,
+        _ => Silent::Unread,
+    })?;
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((f, s, index)) = seen.as_ref() {
         if f == file && *s == stamp {
-            return index.clone();
+            return Ok(index.clone()?);
         }
     }
-    let made = Index::read(file).map(Arc::new);
-    *seen = Some((file.to_path_buf(), stamp, made.clone()));
-    made
+    let made = read(file).map(Arc::new);
+    // That another program has it open says nothing of the file itself.
+    if !matches!(made, Err(Fail::Io)) {
+        *seen = Some((file.to_path_buf(), stamp, made.clone()));
+    }
+    Ok(made?)
 }
 
 /// An `appinfo.vdf` with the apps `apps` (id, its data as text KeyValues),
@@ -363,6 +427,17 @@ mod tests {
         let tmp = steam(&write_for_tests(&[(2, NONE)]));
         assert_eq!(cloud(tmp.path(), 1450080), None);
         fs::write(tmp.path().join("appcache").join("appinfo.vdf"), &good).unwrap();
+        assert!(cloud(tmp.path(), 1450080).is_some());
+    }
+
+    /// That another program had it open says nothing of the file: the same one
+    /// is read again.
+    #[test]
+    fn a_file_that_couldnt_be_opened_is_read_again() {
+        let tmp = steam(&write_for_tests(&[(1450080, SEN3)]));
+        let file = tmp.path().join("appcache").join("appinfo.vdf");
+        let held = kept(&file, |_| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into()));
+        assert_eq!(held.err(), Some(Silent::Unread));
         assert!(cloud(tmp.path(), 1450080).is_some());
     }
 }

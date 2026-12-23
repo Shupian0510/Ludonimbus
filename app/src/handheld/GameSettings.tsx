@@ -153,7 +153,7 @@ export function GameSettings({
       <main className="hh-main hh-settings">
         {sync.shown && (
           <section>
-            <h2>{sync.bySteam ? t.savelib.syncRowSteam : t.savelib.syncRow}</h2>
+            <h2>{sync.label}</h2>
             <div className={`hh-list hh-syncs${sync.bySteam ? " by-steam" : ""}`}>
               {sync.nodes.map((n, i) => (
                 <button

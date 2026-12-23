@@ -1,6 +1,6 @@
 //! A system notification while the app sits in the tray
 //! (docs/archive/plan-positioning.md, section 6): a game that isn't brought up to
-//! date by itself (it doesn't start through Steam, `overview::auto_pull`)
+//! date by itself (say it doesn't start through Steam, `overview::auto_pull`)
 //! got newer saves on its own line in the cloud. One per game and cloud
 //! version; clicking it opens the app on the game's page, where 「取回」
 //! takes them. Turned off in Settings (`cloud_newer_notifications`).
@@ -19,6 +19,7 @@
 use crate::commands::overview::auto_pull;
 use chrono::{DateTime, Utc};
 use ludonimbus_core::config::GameEntry;
+use ludonimbus_core::steamcloud::Look;
 use ludonimbus_core::sync::{Status, StatusReport};
 use ludonimbus_core::{logger, notices, tr};
 use std::sync::Mutex;
@@ -57,7 +58,7 @@ fn looking(app: &AppHandle) -> bool {
 /// After a check of game `g`: tell the user when its own line has a newer
 /// version that won't come by itself, once per version.
 pub fn after_check(app: &AppHandle, enabled: bool, g: &GameEntry, report: &StatusReport) {
-    if report.status != Status::CloudNewer || auto_pull(g) {
+    if report.status != Status::CloudNewer || auto_pull(g, &mut Look::here()) {
         return;
     }
     let Some(head) = &report.head else { return };

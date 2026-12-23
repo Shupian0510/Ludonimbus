@@ -319,6 +319,10 @@ pub enum Skip {
     /// Steam Cloud keeps this game's saves ([`GameEntry::backup_only`]):
     /// Steam brings the progress, Ludonimbus keeps the history.
     SteamCloud,
+    /// Ludonimbus syncs this game instead of Steam Cloud, and whether that is
+    /// still off can't be told just now (`why`): until it can, saves are only
+    /// uploaded ([`crate::steamcloud::Recheck::CantTell`]).
+    SteamCloudUnsure { why: crate::steamcloud::Unsure },
     /// It would go into the Xbox app's containers, which is experimental
     /// and done only when the user says so.
     XboxContainers,
@@ -332,8 +336,10 @@ pub enum Skip {
     /// Saves here are gone, all of them or some
     /// ([`Status::SavesMissing`]): they are written back only when the user
     /// takes them, or before the game starts through Steam. When only those
-    /// are missing, `cloud` is the version this device is at.
-    SavesMissing,
+    /// are missing, `cloud` is the version this device is at; `unsure`: some
+    /// would have been written back now but for that
+    /// ([`Skip::SteamCloudUnsure`]).
+    SavesMissing { unsure: Option<crate::steamcloud::Unsure> },
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -367,9 +373,14 @@ pub enum Outcome {
     },
     /// A newer version, or what is missing here of the one this device is at
     /// ([`Skip::SavesMissing`]), stayed in the cloud and nothing was written
-    /// here, because of `why`; `cloud` is that version.
+    /// here, because of `why`; `cloud` is that version. The saves here are
+    /// said as in a conflict, for who asks the user whether to take it.
     Skipped {
         why: Skip,
+        local_files: usize,
+        local_size: u64,
+        local_hash: String,
+        local_at: Option<DateTime<Utc>>,
         cloud: SnapshotSummary,
     },
     /// What the user chose from is no longer so ([`Seen`]): the cloud's
@@ -389,6 +400,18 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// `cloud` stayed in the cloud because of `why`, next to the saves here.
+    pub(crate) fn skipped(why: Skip, local: &LocalState, cloud: SnapshotSummary) -> Outcome {
+        Outcome::Skipped {
+            why,
+            local_files: local.files.len(),
+            local_size: local.total_size,
+            local_hash: local.hash.clone(),
+            local_at: local.modified(),
+            cloud,
+        }
+    }
+
     /// Nothing is left for a later sync to do: the cloud has the saves, or
     /// the user is asked (a conflict). Not so for a version that waits in
     /// the queue, a cloud that wasn't reached, or a choice that was turned
