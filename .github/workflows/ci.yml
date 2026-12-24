@@ -11,8 +11,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
-        webview: [as it comes, newest]
+        include:
+          - { os: windows-2025, webview: as it comes }
+          - { os: windows-2022, webview: newest }
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -44,6 +45,10 @@ jobs:
           }
           "now: $((Get-ItemProperty $k -ErrorAction SilentlyContinue).pv)"
           Get-ChildItem 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application' -ErrorAction SilentlyContinue | Select-Object Name
+          # Newer ones don't take the arguments from the environment here.
+          $p = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $p -Force | Out-Null
+          New-ItemProperty $p -Name 'ludonimbus-app.exe' -Value '--remote-debugging-port=9333 --remote-allow-origins=* --ignore-certificate-errors --lang=zh-CN' -Force | Out-Null
       - name: Sign in (Chinese)
         run: node probe351/probe.mjs zh-CN
       - uses: actions/upload-artifact@v4
