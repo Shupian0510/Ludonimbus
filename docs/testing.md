@@ -60,6 +60,8 @@ $env:SYNC_MOMENTS = "all"; cargo test -p ludonimbus-core --test sync_checks at_a
 $env:SYNC_MOMENTS = "write"; cargo test -p ludonimbus-core --test sync_checks at_any_moment -- --nocapture
 # 每个入口在每种情形下做什么，约 10 秒。有意改了哪一格，就重新写一遍 table.md，用 git diff 看变了哪几格
 $env:SYNC_TABLE = "write"; cargo test -p ludonimbus-core --test sync_checks the_table
+# 让一部分设备装着真的 1.1.1，800 种，约 1 分钟。第一次先从 GitHub 取 1.1.1 的源码编译，约 2 分半
+cargo test -p ludonimbus-core --test sync_checks an_old_version -- --ignored --nocapture
 # 走自己写在文件里的过程，看每一步发生了什么。再设 $env:SYNC_MOMENTS = "1"，就列出每一步经过的时刻
 $env:SYNC_STORY = "D:\story.txt"; cargo test -p ludonimbus-core --test sync_checks tell -- --ignored --nocapture
 ```
@@ -99,7 +101,7 @@ Ann launches: uploads a1
 - `Ann`、`Bob` 是设备，后面写着游戏装在哪里（Switch、Eden、Ryujinx、Pc、Snes9x、Steam）和它在这台设备上的编号。`a1` 是 Ann 玩出来的存档，数字越大越新。
 - 缩进的那行是云端：`sky/main` 是一条存档线，`*` 是程序当成最新的一份，括号里的是放在旁边的副本。`waits on Ann: a1` 是还在 Ann 本机等上传的。
 - 步骤后面的 `; at put index: offline` 说的是做到哪个时刻出了什么事，这里是上传索引之前断了网。同名的时刻不止一个时写成 `put index #2`。`fails` 是这一次失败，`held` 是这个文件被别的程序占着，这一步做完之前都读写不了。
-- 一共十五条规则，逐条写在 [rules.rs](../crates/core/tests/sync_checks/rules.rs) 开头。哪一份接着哪一份，由检查自己按玩过和选过的来记，不采信程序的记录。
+- 一共十六条规则，逐条写在 [rules.rs](../crates/core/tests/sync_checks/rules.rs) 开头。哪一份接着哪一份，由检查自己按玩过和选过的来记，不采信程序的记录。
 
 ### 查出清单以外的错
 
@@ -150,6 +152,17 @@ Bob: Pc sky
 - **多了几处**　多半是新的错。它像某个已知问题也一样，先查清楚。
 - **少了几处**　说得出为什么对了，才算修好。故意弄坏程序的时候，已知问题也会不见。修好一个问题，它的编号应该从清单里全部消失。还剩几行，就是还有几处没修到。
 
+### 新旧版本混着用
+
+几台设备不会同时更新，所以这组检查里有真的 1.1.1：核心就是发布时的那一份，和它那时的窗口、启动程序一样调用，写成一个[单独的小程序](../crates/core/tests/sync_checks/old/src/main.rs)。装着它的设备每做一件事就启动它一次，云盘和别的设备是同一个。设备那一行末尾写着 `1.1.1` 的就是，`updates Ludonimbus` 是它在这时更新。随机生成的过程里，它们用 1.1.1 玩过一阵才更新。最后还没更新的也更新，大家再轮流玩三圈，第三圈里不该再有人被问选哪一份。
+
+平时的检查不跑这一组。改了存档线、版本之间怎么认先后，或者云端和本机记录的格式，就跑一遍。
+
+- 只有新旧混着用才错的，和已知问题一样处理，过程写在 [old/known.txt](../crates/core/tests/sync_checks/old/known.txt)，修好以后移到 [old/right.txt](../crates/core/tests/sync_checks/old/right.txt)。
+- 全都用 1.1.1 时，同一步也会错的，只在结果里列出编号，不算失败：那个版本已经发布，改不了了。
+- 1.1.1 读写文件的时刻停不下来，只有它问云盘的时刻可以。
+- 1.1.1 换存档位置的方法不一样，随机生成的过程里没有「更换…」，right.txt 里有一段。
+
 ### 没有覆盖的
 
 - 真实的 Steam、云盘、Switch、掌机和游戏，断电时没写完的文件，以及 Windows 上别的程序占着文件时，能读却不能改名这一类。只能让读写失败，不能证明真机没问题。
@@ -160,7 +173,8 @@ Bob: Pc sky
 - 只在调试版里起作用，不能加 `--release`。正式版里没有这些时刻。
 - 自动清理只走到旧版本这一步，它们的内容包要再过几天才删，走不到。
 - 存档格式转换、新建文件夹、问一个文件在不在，以及各家云盘自己收发文件，没有时刻，在那里断开的情形走不到。
-- 真的 1.1.1 当其中一台、故意弄坏规则来考检查自己，还没有加进来，进度见 [#356](https://github.com/Shupian0510/Ludonimbus/issues/356)。
+- 比 1.1.1 更早的版本。
+- 故意弄坏规则来考检查自己，还没有加进来，进度见 [#356](https://github.com/Shupian0510/Ludonimbus/issues/356)。
 
 ## 全部同步的验收目标
 

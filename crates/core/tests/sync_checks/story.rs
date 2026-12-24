@@ -13,9 +13,9 @@
 //!
 //! A device's line says what it has the game in and the game's id there; of a
 //! game installed through Steam it says `synced` when Ludonimbus syncs it, not
-//! Steam's own cloud. A save is called by who made it and a number that grows
-//! (`a1`, `b2`). What goes wrong in a step stands behind it, with the moment
-//! it happens at.
+//! Steam's own cloud, and of a device that still has that version `1.1.1`. A
+//! save is called by who made it and a number that grows (`a1`, `b2`). What
+//! goes wrong in a step stands behind it, with the moment it happens at.
 
 use anyhow::{anyhow, bail, Context, Result};
 use std::fmt::{self, Display, Formatter};
@@ -63,6 +63,8 @@ pub struct Who {
     pub key: String,
     /// A game installed through Steam: Ludonimbus syncs it from the start.
     pub synced: bool,
+    /// It has Ludonimbus 1.1.1 ([`super::old`]).
+    pub old: bool,
 }
 
 /// Which saves the user takes when asked.
@@ -133,6 +135,8 @@ pub enum Act {
     /// The user doesn't wait for the sync before playing any longer: the game
     /// starts while it is still under way.
     StopWaiting,
+    /// A device that had the old version of Ludonimbus gets this one.
+    Update,
 }
 
 /// What happens at a moment of a step.
@@ -218,6 +222,8 @@ pub struct Story {
     /// Old versions are let go soon: only the newest stays, if nothing else
     /// needs an older one.
     pub tidy: bool,
+    /// When all is done everybody plays on for some rounds, as on any day.
+    pub plays_on: bool,
     pub steps: Vec<Step>,
 }
 
@@ -250,7 +256,7 @@ impl FromStr for Kind {
 }
 
 /// The acts that are always said in the same words.
-const WORDS: [(&str, Act); 35] = [
+const WORDS: [(&str, Act); 36] = [
     ("launches", Act::Launch(None)),
     ("launches, takes the cloud's", Act::Launch(Some(Side::Cloud))),
     ("launches, keeps its own", Act::Launch(Some(Side::Own))),
@@ -286,6 +292,7 @@ const WORDS: [(&str, Act); 35] = [
     ("pauses auto-sync", Act::Pause(true)),
     ("resumes auto-sync", Act::Pause(false)),
     ("stops waiting", Act::StopWaiting),
+    ("updates Ludonimbus", Act::Update),
 ];
 
 impl Display for Act {
@@ -392,7 +399,7 @@ pub fn step(s: &str, devices: &[Who]) -> Result<Step> {
 
 impl Display for Who {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {} {}{}", self.name, self.kind, self.key, if self.synced { SYNCED } else { "" })
+        write!(f, "{}: {} {}{}{}", self.name, self.kind, self.key, if self.synced { SYNCED } else { "" }, if self.old { OLD } else { "" })
     }
 }
 
@@ -401,8 +408,9 @@ impl FromStr for Who {
     fn from_str(s: &str) -> Result<Who> {
         let (name, what) = s.split_once(": ").with_context(|| format!("not a device: {s:?}"))?;
         let (kind, key) = what.split_once(' ').with_context(|| format!("a kind and an id: {s:?}"))?;
+        let (key, old) = key.strip_suffix(OLD).map_or((key, false), |key| (key, true));
         let (key, synced) = key.strip_suffix(SYNCED).map_or((key, false), |key| (key, true));
-        Ok(Who { name: name.to_string(), kind: kind.parse()?, key: key.to_string(), synced })
+        Ok(Who { name: name.to_string(), kind: kind.parse()?, key: key.to_string(), synced, old })
     }
 }
 
@@ -419,6 +427,9 @@ impl Display for Story {
         if self.tidy {
             writeln!(f, "{TIDY}")?;
         }
+        if self.plays_on {
+            writeln!(f, "{PLAYS_ON}")?;
+        }
         self.devices.iter().try_for_each(|who| writeln!(f, "{who}"))?;
         self.steps.iter().try_for_each(|step| writeln!(f, "  {}", told(step, &self.devices)))
     }
@@ -428,7 +439,9 @@ const LOOKS: &str = "Looking changes nothing.";
 const IDS: &str = "The ids change nothing.";
 const NEW: &str = "A new cloud.";
 const TIDY: &str = "Old versions are let go soon.";
+const PLAYS_ON: &str = "Everybody plays on afterwards.";
 const SYNCED: &str = ", synced";
+const OLD: &str = ", 1.1.1";
 
 /// The parts of a file with an empty line between two, without its comments.
 pub fn parts(text: &str) -> Vec<Vec<&str>> {
@@ -452,6 +465,7 @@ pub fn read<'a>(lines: impl IntoIterator<Item = &'a str>) -> Result<Story> {
             IDS => story.same = Some(Same::Ids),
             NEW => story.new_cloud = true,
             TIDY => story.tidy = true,
+            PLAYS_ON => story.plays_on = true,
             line if is_device(line) => story.devices.push(line.parse()?),
             line => story.steps.push(step(line, &story.devices)?),
         }
@@ -466,7 +480,7 @@ fn is_device(line: &str) -> bool {
 
 /// Whether it is a step.
 pub fn is_step(line: &str) -> bool {
-    !is_device(line) && ![LOOKS, IDS, NEW, TIDY].contains(&line.trim())
+    !is_device(line) && ![LOOKS, IDS, NEW, TIDY, PLAYS_ON].contains(&line.trim())
 }
 
 #[test]
@@ -477,7 +491,7 @@ A new cloud.
 Old versions are let go soon.
 Ann: Switch sky
 Bob: Eden sky-9
-Cat: Steam sky
+Cat: Steam sky, 1.1.1
 Dan: Steam sky, synced
   Ann plays a1
   Ann exits; at put version: Bob launches

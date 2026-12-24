@@ -1,0 +1,26 @@
+# The device in the sync checks that still has Ludonimbus 1.1.1
+# (docs/testing.md): the core of that version as it was released, and what its
+# programs do with it around a sync. A workspace of its own, so that nothing
+# else is built with an old core.
+[package]
+name = "ludonimbus-1-1-1"
+version = "1.1.1"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+ludonimbus-core = { git = "https://github.com/Shupian0510/Ludonimbus", tag = "v1.1.1" }
+anyhow = "1"
+chrono = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# It is started anew for everything the device does.
+[profile.dev]
+opt-level = 1
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 2

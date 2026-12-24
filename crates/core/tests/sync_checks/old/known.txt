@@ -1,0 +1,17 @@
+// What is known and not solved yet, and goes wrong only while some of the
+// devices still have 1.1.1. How to read it: known.txt.
+
+#369 两台同样的模拟器，更新了的那台自己接上 Switch，还是 1.1.1 的那台没接，两台不再共用存档
+breaks: Apart
+*Ann: Switch sky
++Ann: Eden sky
+Bob: Eden sky
+Cat: Eden sky, 1.1.1
+  Ann plays a1
+
+#369 1.1.1 上，存档格式不同的两个版本编号相同时共用一条存档线，后来的那台每次同步都报错，存档传不上去
+breaks: Stuck
+Ann: Pc sky, 1.1.1
+*Bob: Snes9x sky, 1.1.1
++Bob: Snes9x sky-2, 1.1.1
+  Ann plays a1

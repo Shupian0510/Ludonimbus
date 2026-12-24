@@ -166,7 +166,8 @@ fn tell(story: &Story, settled: bool) -> Ran {
             }
             // What is wrong only when all is done isn't a step's fault.
             Ok(()) => {
-                wrong = run.model.at_the_end(&run.world).err().map(|wrong| (wrong, told));
+                let went = run.model.at_the_end(&run.world).and_then(|()| if story.plays_on { run.play_on() } else { Ok(()) });
+                wrong = went.err().map(|wrong| (wrong, told));
                 run.done.truncate(told);
             }
         }
@@ -195,8 +196,12 @@ fn saves_in(story: &Story) -> Vec<String> {
         Act::Play(save) | Act::Pick(save) => Some(save.clone()),
         _ => None,
     });
-    saves.chain(["o1".to_string()]).collect()
+    let after = if story.plays_on { ROUNDS * story.devices.len() } else { 0 };
+    saves.chain(["o1".to_string()]).chain((1..=after).map(|n| format!("r{n}"))).collect()
 }
+
+/// How often everybody plays once more when all is done.
+const ROUNDS: usize = 3;
 
 impl Run {
     fn steps(&mut self, steps: &[Step]) -> Result<(), Wrong> {
@@ -333,6 +338,29 @@ impl Run {
             was = now;
         }
         self.ending.push(self.model.ending(&self.world));
+        Ok(())
+    }
+
+    /// Everybody has answered until nothing was asked any more. From here on,
+    /// with this version on every device, they play in turn as on any day, and
+    /// after two rounds nobody is asked.
+    fn play_on(&mut self) -> Result<(), Wrong> {
+        let devices = self.world.devices.len();
+        for who in 0..devices {
+            if self.world.devices[who].is_old() {
+                self.step(&Step::plain(who, Act::Update))?;
+            }
+        }
+        for n in 0..ROUNDS * devices {
+            let who = n % devices;
+            for act in [Act::Launch(Some(Side::Cloud)), Act::Play(format!("r{}", n + 1)), Act::Exit] {
+                self.step(&Step::plain(who, act))?;
+                if n >= (ROUNDS - 1) * devices && self.did.last().is_some_and(|did| did.asked) {
+                    let name = &self.world.devices[who].who.name;
+                    return rules::wrong(Rule::Endless, format!("{name} is asked again, after two rounds in which everybody played and answered"));
+                }
+            }
+        }
         Ok(())
     }
 }

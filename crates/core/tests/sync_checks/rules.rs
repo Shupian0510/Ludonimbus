@@ -60,6 +60,9 @@ pub enum Rule {
     /// It doesn't come to an end, whatever the user does: devices still have
     /// different saves, or what one has never got to the cloud.
     Stuck,
+    /// The questions don't come to an end: everybody answered until nothing
+    /// was asked any more, two rounds were played, and somebody is asked again.
+    Endless,
     /// What makes no difference did ([`super::story::Same`]).
     Differs,
     Panicked,
@@ -75,7 +78,7 @@ impl FromStr for Rule {
     type Err = anyhow::Error;
     fn from_str(s: &str) -> anyhow::Result<Rule> {
         use Rule::*;
-        let all = [Replaced, Lost, GoneOver, Older, Question, Mixed, Torn, Foreign, Apart, Choice, Page, Waits, Stuck, Differs, Panicked];
+        let all = [Replaced, Lost, GoneOver, Older, Question, Mixed, Torn, Foreign, Apart, Choice, Page, Waits, Stuck, Endless, Differs, Panicked];
         all.into_iter().find(|r| r.to_string() == s).ok_or_else(|| anyhow::anyhow!("no such rule: {s:?}"))
     }
 }
@@ -86,7 +89,7 @@ pub struct Wrong {
     pub what: String,
 }
 
-fn wrong<T>(rule: Rule, what: impl Into<String>) -> Result<T, Wrong> {
+pub fn wrong<T>(rule: Rule, what: impl Into<String>) -> Result<T, Wrong> {
     Err(Wrong { rule, what: what.into() })
 }
 
@@ -154,6 +157,11 @@ struct On {
     /// It keeps the saves of the game to itself: the game was new to it when
     /// it kept games apart.
     own: bool,
+    /// The versions its user had it share the saves with.
+    with: BTreeSet<Kind>,
+    /// With 1.1.1, which does that for the one device alone: others with the
+    /// same version stay where they are.
+    alone: bool,
 }
 
 /// An act that was done, and by whom.
@@ -236,7 +244,8 @@ impl Model {
             went_back: BTreeSet::new(),
             own: BTreeSet::new(),
             keep_apart: false,
-            versions_apart: false,
+            // With 1.1.1 that is for the user to say.
+            versions_apart: world.devices.iter().any(Device::is_old),
             waits: None,
         }
     }
@@ -347,7 +356,7 @@ impl Model {
                 return wrong(Rule::Panicked, format!("{} {}: {what}", self.name(d.who), d.act));
             }
         }
-        all.iter().for_each(|d| self.excuse(d));
+        all.iter().for_each(|d| self.excuse(world, d));
         for d in all.iter().filter(|d| matches!(d.act, Act::AddAgain | Act::Import)) {
             self.on[d.who].own = world.devices[d.who].now().config.independent_saves;
         }
@@ -459,7 +468,7 @@ impl Model {
 
     /// Whether what was done is a reason for devices not to go on from each
     /// other's saves.
-    fn excuse(&mut self, done: &Done) {
+    fn excuse(&mut self, world: &World, done: &Done) {
         // Games with other ids are the same when their saves are in the same
         // place. Once a device has synced, it knows, until the game is added
         // again.
@@ -478,6 +487,14 @@ impl Model {
         let has_some = on.here != Here::Nothing || !on.waiting.is_empty();
         let first = with_console && settles && has_some && self.devices[done.who].kind != Kind::Switch && !self.cloud.values().any(|v| is_console(&v.line));
         self.versions_apart |= first || matches!(done.act, Act::Turn(_, false));
+        if matches!(done.act, Act::Turn(_, false) | Act::AddAgain | Act::Import | Act::KeepApart(true)) {
+            self.on.iter_mut().for_each(|on| on.with.clear());
+        }
+        if let (Act::Turn(kind, with), Some(_)) = (done.act, &done.said.outcome) {
+            let on = &mut self.on[done.who];
+            on.with.extend(with.then_some(*kind));
+            on.alone |= world.devices[done.who].is_old();
+        }
     }
 
     /// The game wrote its saves, the user took them away or brought them back,
@@ -1139,11 +1156,20 @@ impl Model {
         }
         for n in (0..self.on.len()).filter(|_| !self.keep_apart) {
             let share = |m: usize| match self.versions_apart {
-                true => self.devices[m].kind == self.devices[n].kind && [m, n].iter().any(|&n| self.on[n].here != Here::Nothing),
+                true => {
+                    let two = [m, n].map(|n| &self.on[n]);
+                    self.devices[m].kind == self.devices[n].kind && two.iter().any(|on| on.here != Here::Nothing) && !two.iter().any(|on| on.alone)
+                }
                 false => self.devices[m].kind.saves() == self.devices[n].kind.saves(),
             };
             if let Some(other) = (0..n).find(|&m| share(m) && lines[m] != lines[n]) {
                 return wrong(Rule::Apart, format!("{} and {} don't share their saves", self.name(other), self.name(n)));
+            }
+        }
+        for (n, on) in self.on.iter().enumerate() {
+            let shares = |kind: &Kind| (0..self.on.len()).any(|m| self.devices[m].kind == *kind && lines[m] == lines[n]);
+            if let Some(kind) = on.with.iter().find(|kind| !shares(kind)) {
+                return wrong(Rule::Apart, format!("{} turned {kind} on, and doesn't share its saves", self.name(n)));
             }
         }
         // What a line has that nobody is on any more: somebody went on from it,

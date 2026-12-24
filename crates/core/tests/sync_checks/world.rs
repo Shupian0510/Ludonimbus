@@ -8,7 +8,9 @@
 //! ([`Device::act`]).
 
 use super::moments::{Happens, Link, Moments, ENDED};
+use super::old;
 use super::story::{Act, Group, Kind, Side, Story, When, Who};
+use super::talk::{Do, Settings, SAVES};
 use anyhow::Result;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use ludonimbus_core::cloud::memory::Memory;
@@ -34,9 +36,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 /// The game on the Switch, and on Steam.
 const TITLE: u64 = 0x0100_0000_00CD_E000;
-const APPID: u32 = 1000;
-const ACCOUNT: &str = "111111111";
-const GAME: &str = "Sky Islands";
+pub const APPID: u32 = 1000;
+pub const ACCOUNT: &str = "111111111";
+pub const GAME: &str = "Sky Islands";
 /// The Eden profile's UUID.
 const EDEN_USER: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 
@@ -104,7 +106,7 @@ impl std::fmt::Display for Here {
     }
 }
 
-fn write(path: &Path, bytes: impl AsRef<[u8]>) {
+pub fn write(path: &Path, bytes: impl AsRef<[u8]>) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, bytes).unwrap();
 }
@@ -189,7 +191,7 @@ fn steam_folder(root: &Path) {
 }
 
 /// The game's own Steam Cloud switch, as Steam writes it down.
-fn steam_switch(root: &Path, on: bool) {
+pub fn steam_switch(root: &Path, on: bool) {
     let id = APPID.to_string();
     let apps = ["UserRoamingConfigStore", "Software", "Valve", "Steam", "apps", &id];
     write(&steam::sharedconfig_path(root, ACCOUNT), vdf(&apps, &format!("\"CloudEnabled\"\t\"{}\"\n", on as u8)));
@@ -261,39 +263,44 @@ pub enum Stop {
 
 /// Where a device has the saves: the folder, and how the settings say it.
 #[derive(Debug, Clone)]
-struct Place {
+pub struct Place {
     folder: PathBuf,
-    patterns: Vec<String>,
+    pub patterns: Vec<String>,
 }
 
 /// What Steam's own cloud has of the game.
 #[derive(Default)]
-struct SteamCloud(Mutex<Option<String>>);
+pub struct SteamCloud(Mutex<Option<String>>);
 
 #[derive(Clone)]
 pub struct Device {
     pub who: Who,
     /// Ludonimbus's data folder, and the one with the games, emulators and
     /// Steam.
-    home: PathBuf,
-    dir: PathBuf,
+    pub home: PathBuf,
+    pub dir: PathBuf,
+    /// It has the old version of Ludonimbus still.
+    old: Arc<AtomicBool>,
+    /// Ludusavi finds the saves of a game on a PC, as it does with 1.1.1:
+    /// nobody says where they are.
+    looked_up: bool,
     /// What the game is here: its program, and where that keeps its saves.
-    game: GameEntry,
+    pub game: GameEntry,
     /// Where they are now.
-    place: Arc<Mutex<Place>>,
-    cloud: Arc<Memory>,
-    scope: String,
+    pub place: Arc<Mutex<Place>>,
+    pub cloud: Arc<Memory>,
+    pub scope: String,
     steam: Arc<SteamCloud>,
     /// What this device's Steam and Steam's cloud agreed on last.
     steam_base: Arc<Mutex<Option<String>>>,
     offline: Arc<AtomicBool>,
     /// The program ended during the sync after playing: the background sees
     /// that and does it.
-    cut_short: Arc<AtomicBool>,
+    pub cut_short: Arc<AtomicBool>,
     /// Adding the game was cut short.
     half_added: Arc<AtomicBool>,
     /// The page that is open, and the saves here when it was made.
-    page: Arc<Mutex<Option<(Here, StatusReport)>>>,
+    pub page: Arc<Mutex<Option<(Here, StatusReport)>>>,
     /// To stop waiting for the sync that is under way.
     gate: Arc<Mutex<Option<Gate>>>,
     now: Arc<Mutex<Option<Arc<Now>>>>,
@@ -314,7 +321,8 @@ pub struct Now {
 }
 
 impl Device {
-    fn new(root: &Path, who: &Who, cloud: &Arc<Memory>, scope: &str, steam: &Arc<SteamCloud>, tidy: bool) -> Device {
+    fn new(root: &Path, who: &Who, cloud: &Arc<Memory>, scope: &str, steam: &Arc<SteamCloud>, story: &Story) -> Device {
+        let tidy = story.tidy;
         let (home, dir) = (root.join(format!("{}-home", who.name)), root.join(format!("{}-games", who.name)));
         fs::create_dir_all(&home).unwrap();
         let at = |dir: PathBuf| dir.to_string_lossy().into_owned();
@@ -367,10 +375,13 @@ impl Device {
             cfg.steam.root = Some(dir.join("Steam"));
             cfg.steam.account = Some(ACCOUNT.into());
         }
+        let settings = Settings { id: cfg.device.id.clone(), name: who.name.clone(), tidy, steam: cfg.steam.root.clone() };
         let device = Device {
             who: who.clone(),
             home,
             dir,
+            old: Arc::new(AtomicBool::new(who.old)),
+            looked_up: matches!(who.kind, Kind::Pc | Kind::Steam) && story.devices.iter().any(|who| who.old),
             place: Arc::new(Mutex::new(Place { folder: saves, patterns: game.saves.clone() })),
             game,
             cloud: cloud.clone(),
@@ -384,6 +395,13 @@ impl Device {
             gate: Arc::default(),
             now: Arc::default(),
         };
+        if device.looked_up {
+            write(&device.home.join("ludusavi").join(SAVES), device.saves().to_string_lossy().as_bytes());
+        }
+        if who.old {
+            device.set_up_old(settings);
+            return device;
+        }
         device.here(|| {
             let settings = config::update(|c| {
                 *c = cfg;
@@ -433,6 +451,9 @@ impl Device {
             if matches!(self.who.kind, Kind::Pc | Kind::Steam) {
                 game.ludusavi_title = Some(GAME.into());
             }
+            if self.looked_up {
+                game.ludusavi_saves = std::mem::take(&mut game.saves);
+            }
             Ok(())
         })?;
         Ok(())
@@ -452,6 +473,11 @@ impl Device {
         paths::with_data_dir(&self.home, f)
     }
 
+    /// It has Ludonimbus 1.1.1.
+    pub fn is_old(&self) -> bool {
+        self.old.load(Ordering::SeqCst)
+    }
+
     pub fn is_offline(&self) -> bool {
         self.offline.load(Ordering::SeqCst)
     }
@@ -461,7 +487,7 @@ impl Device {
     }
 
     /// Its save folder.
-    fn saves(&self) -> PathBuf {
+    pub fn saves(&self) -> PathBuf {
         self.place.lock().unwrap().folder.clone()
     }
 
@@ -494,7 +520,7 @@ impl Device {
     }
 
     /// The files in the cloud now.
-    fn in_cloud(&self) -> BTreeSet<String> {
+    pub fn in_cloud(&self) -> BTreeSet<String> {
         self.cloud.paths().into_iter().collect()
     }
 
@@ -509,11 +535,16 @@ impl Device {
         // Adding the game was cut short: the user sees that it is gone and
         // does it over, or says the rest of it.
         if self.half_added.swap(false, Ordering::SeqCst) {
-            let is_there = self.now().entry.is_some();
-            self.here(|| if is_there { self.tells_of(&self.who.key) } else { self.add_again(None) }).unwrap();
+            match (self.is_old(), self.now().entry.is_some()) {
+                (false, true) => self.here(|| self.tells_of(&self.who.key)).unwrap(),
+                (false, false) => self.here(|| self.add_again(None)).unwrap(),
+                // 1.1.1 can only end where it asks the cloud: the rest is said.
+                (true, true) => {}
+                (true, false) => self.tell(Do::AddAgain, Here::Nothing, &self.moments(None), &RefCell::default()).unwrap(),
+            }
         }
         self.now.lock().unwrap().take();
-        let moments = Moments::new([&self.home, &self.dir, &self.saves()], &self.who.key, self.is_offline(), plan);
+        let moments = self.moments(plan);
         let said = RefCell::new(Said::default());
         let watch = moments.clone();
         let done = panic::catch_unwind(AssertUnwindSafe(|| {
@@ -537,7 +568,14 @@ impl Device {
         said
     }
 
+    pub fn moments(&self, plan: Option<(When, Happens)>) -> Arc<Moments> {
+        Moments::new([&self.home, &self.dir, &self.saves()], &self.who.key, self.is_offline(), plan)
+    }
+
     fn does(&self, act: &Act, moments: &Arc<Moments>, said: &RefCell<Said>) -> Result<()> {
+        if let Some(done) = self.is_old().then(|| self.old_does(act, moments, said)).flatten() {
+            return done;
+        }
         let key = &self.who.key;
         let open = || {
             let cfg = config::load()?;
@@ -725,6 +763,8 @@ impl Device {
             }
             Act::Offline => self.offline.store(true, Ordering::SeqCst),
             Act::Online => self.offline.store(false, Ordering::SeqCst),
+            Act::Update if !self.is_old() => return idle(),
+            Act::Update => self.old.store(false, Ordering::SeqCst),
             Act::AddAgain => {
                 self.page.lock().unwrap().take();
                 self.add_again(None)?;
@@ -846,7 +886,7 @@ impl Device {
     /// Steam syncs before the game starts. What another device played comes;
     /// what was played here since goes up. When there is both, Steam asks, and
     /// here the user stays with their own.
-    fn steam_at_launch(&self) -> Option<Steam> {
+    pub fn steam_at_launch(&self) -> Option<Steam> {
         if self.is_offline() {
             return None;
         }
@@ -874,7 +914,7 @@ impl Device {
 
     /// Steam uploads what the game wrote, unless its cloud has something else
     /// by now: it asks before the next start.
-    fn steam_at_exit(&self) {
+    pub fn steam_at_exit(&self) {
         if self.is_offline() {
             return;
         }
@@ -897,6 +937,12 @@ fn runner() {
         write(&exe, b"exe");
         std::env::set_var("LUDONIMBUS_RUNNER", exe);
     });
+}
+
+/// Ludusavi, for the worlds where games are looked up ([`Device::looked_up`]).
+fn ludusavi() {
+    static THERE: OnceLock<()> = OnceLock::new();
+    THERE.get_or_init(|| std::env::set_var("LUDONIMBUS_LUDUSAVI", old::program()));
 }
 
 /// The newest version on the game's line with this save.
@@ -945,7 +991,7 @@ fn folder() -> tempfile::TempDir {
 fn used_cloud() -> &'static Vec<(String, Vec<u8>)> {
     static FILES: OnceLock<Vec<(String, Vec<u8>)>> = OnceLock::new();
     FILES.get_or_init(|| {
-        let who = Who { name: "Other".into(), kind: Kind::Pc, key: "other".into(), synced: false };
+        let who = Who { name: "Other".into(), kind: Kind::Pc, key: "other".into(), synced: false, old: false };
         let world = World::new(&Story { devices: vec![who], new_cloud: true, ..Story::default() });
         let other = &world.devices[0];
         let another = other.here(|| {
@@ -968,13 +1014,16 @@ impl World {
             panic!("only a debug build has moments and a data folder for each device");
         }
         runner();
+        if story.devices.iter().any(|who| who.old) {
+            ludusavi();
+        }
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let scope = format!("small-world-{}", COUNT.fetch_add(1, Ordering::SeqCst));
         let (dir, cloud, steam) = (folder(), Arc::new(Memory::new()), Arc::default());
         if !story.new_cloud {
             used_cloud().iter().for_each(|(path, data)| cloud.put(path, data));
         }
-        let devices: Vec<Device> = story.devices.iter().map(|who| Device::new(dir.path(), who, &cloud, &scope, &steam, story.tidy)).collect();
+        let devices: Vec<Device> = story.devices.iter().map(|who| Device::new(dir.path(), who, &cloud, &scope, &steam, story)).collect();
         for device in devices.iter().filter(|d| d.who.synced) {
             let said = device.act(&Act::ToSync, None);
             assert!(said.error.is_none() && !said.idle, "{said:?}");

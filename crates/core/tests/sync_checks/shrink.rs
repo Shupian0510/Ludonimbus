@@ -93,7 +93,7 @@ fn weight(story: &Story) -> (usize, usize, usize) {
         }
     });
     let devices = story.devices.iter().map(|w| 2 * (w.kind == Kind::Ryujinx) as usize + (w.key != "sky") as usize + w.synced as usize);
-    let marks = [story.new_cloud, story.tidy, story.same.is_some()].iter().filter(|m| **m).count();
+    let marks = [story.new_cloud, story.tidy, story.plays_on, story.same.is_some()].iter().filter(|m| **m).count();
     (story.devices.len(), story.steps.len(), steps.sum::<usize>() + devices.sum::<usize>() + marks)
 }
 
@@ -110,6 +110,7 @@ fn plainer(story: &Story) -> Vec<Story> {
     with(&|s| s.same = None);
     with(&|s| s.tidy = false);
     with(&|s| s.new_cloud = false);
+    with(&|s| s.plays_on = false);
     for n in (0..story.devices.len()).rev() {
         with(&|s| without_device(s, n));
         with(&|s| s.devices[n].key = "sky".into());

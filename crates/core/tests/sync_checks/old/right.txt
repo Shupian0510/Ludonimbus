@@ -1,0 +1,98 @@
+// What must go right while some of the devices still have 1.1.1, and after
+// they got this version. How to add to it: docs/testing.md.
+
+1.1.1 的一台和更新了的一台轮流玩，互相接着玩
+Ann: Pc sky, 1.1.1
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann launches
+  Ann plays a3
+  Ann exits
+  Bob launches
+
+在 1.1.1 上断网玩的，更新以后传上去，还是 1.1.1 的那台接着玩
+Ann: Pc sky, 1.1.1
+Bob: Pc sky, 1.1.1
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob updates Ludonimbus
+  Bob comes online
+  Bob works in the background
+  Ann launches
+
+更新以前两台各有各的新进度，更新以后照样问，选了谁的都接着谁的
+Ann: Pc sky, 1.1.1
+Bob: Pc sky, 1.1.1
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Ann plays a3
+  Ann exits
+  Bob comes online
+  Bob updates Ludonimbus
+  Bob launches, keeps its own
+  Ann updates Ludonimbus
+  Ann launches
+
+在 1.1.1 上跟随 Switch 的模拟器，一台一台更新，一直和 Switch 接着玩
+Ann: Switch sky, 1.1.1
+Bob: Eden sky, 1.1.1
+  Ann plays a1
+  Ann exits
+  Bob turns Switch on
+  Bob plays b2
+  Bob exits
+  Bob updates Ludonimbus
+  Ann launches
+  Ann plays a3
+  Ann exits
+  Bob launches
+  Ann updates Ludonimbus
+  Bob plays b4
+  Bob exits
+  Ann launches
+
+在 1.1.1 上「共用进度」的两种模拟器，一台一台更新，一直接着玩
+Ann: Ryujinx sky, 1.1.1
+Bob: Eden sky-1, 1.1.1
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+  Bob turns Ryujinx on
+  Bob launches, takes the cloud's
+  Bob updates Ludonimbus
+  Ann plays a3
+  Ann exits
+  Bob launches
+  Bob plays b4
+  Bob exits
+  Ann updates Ludonimbus
+  Ann launches
+
+更新了的那台换过存档文件夹，1.1.1 的那台照样接着玩
+Ann: Pc sky, 1.1.1
+Bob: Pc sky, 1.1.1
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann updates Ludonimbus
+  Ann picks the folder with a1
+  Ann launches
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob plays b3
+  Bob exits
+  Ann launches

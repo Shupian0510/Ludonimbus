@@ -78,10 +78,18 @@ pub struct Row {
 /// The rows of known.txt.
 pub fn rows() -> &'static [Row] {
     static ROWS: OnceLock<Vec<Row>> = OnceLock::new();
-    ROWS.get_or_init(|| {
-        let rows = story::parts(include_str!("known.txt"));
-        rows.iter().map(|row| read(row).with_context(|| format!("in known.txt, at {}", row[0])).unwrap()).collect()
-    })
+    ROWS.get_or_init(|| read_all("known.txt", include_str!("known.txt")))
+}
+
+/// Those there are only while some of the devices still have 1.1.1
+/// (old/known.txt).
+pub fn of_old() -> &'static [Row] {
+    static ROWS: OnceLock<Vec<Row>> = OnceLock::new();
+    ROWS.get_or_init(|| read_all("old/known.txt", include_str!("old/known.txt")))
+}
+
+fn read_all(file: &str, text: &str) -> Vec<Row> {
+    story::parts(text).iter().map(|row| read(row).with_context(|| format!("in {file}, at {}", row[0])).unwrap()).collect()
 }
 
 fn read(lines: &[&str]) -> Result<Row> {

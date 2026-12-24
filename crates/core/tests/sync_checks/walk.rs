@@ -4,6 +4,8 @@
 use super::rules::CHANGED;
 use super::run::Ran;
 use super::story::{Act, Group, Kind, Same, Side, Step, Story, Trouble, When, Who, NAMES};
+use super::world::Here;
+use ludonimbus_core::sync::Outcome;
 
 /// Draws (splitmix64).
 pub struct Chance(u64);
@@ -54,7 +56,7 @@ struct Teller {
 /// The story with this number.
 pub fn story(number: u64) -> Story {
     let mut chance = Chance(number.wrapping_mul(0x1000_0000_01B3).wrapping_add(77));
-    let who = |n: usize, kind: Kind, key: String| Who { name: NAMES[n].into(), kind, key, synced: false };
+    let who = |n: usize, kind: Kind, key: String| Who { name: NAMES[n].into(), kind, key, synced: false, old: false };
     let mut devices = Vec::new();
     let more = chance.one(&[(55, 1), (35, 2), (10, 3)]);
     match chance.below(100) {
@@ -90,7 +92,7 @@ pub fn story(number: u64) -> Story {
         }
     }
     let same = chance.one(&[(84, None), (8, Some(Same::Looks)), (8, Some(Same::Ids))]);
-    let story = Story { same, devices, new_cloud: chance.in_100(30), tidy: chance.in_100(25), steps: vec![] };
+    let story = Story { same, devices, new_cloud: chance.in_100(30), tidy: chance.in_100(25), plays_on: false, steps: vec![] };
     // Old versions are let go about once a day.
     let days = chance.in_100(if story.tidy { 80 } else { 15 }).then_some(40);
     let cards = chance.in_100(30);
@@ -104,7 +106,48 @@ pub fn story(number: u64) -> Story {
     while teller.story.steps.len() < length {
         teller.goes_on();
     }
+    teller.story.plays_on = teller.chance.in_100(50);
     teller.story
+}
+
+/// The story with this number, and some of the devices have 1.1.1 at first:
+/// they get this version after a while, or when all is done.
+pub fn with_old(number: u64) -> Story {
+    let mut story = Story { plays_on: true, ..story(number) };
+    // Where these games keep their saves is known by the title there. Another
+    // folder is one the other devices don't know then, and say so.
+    story.steps.retain(|step| !matches!(step, Step::Do { act: Act::Pick(_), .. }));
+    let mut chance = Chance(number.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(111));
+    let first = chance.below(story.devices.len());
+    for n in 0..story.devices.len() {
+        story.devices[n].old = n == first || chance.in_100(40);
+        if !story.devices[n].old {
+            continue;
+        }
+        let steps = story.steps.len();
+        if chance.in_100(60) {
+            let at = steps / 3 + chance.below(steps - steps / 3 + 1);
+            story.steps.insert(at, Step::plain(n, Act::Update));
+        }
+        // With that version nothing goes to another one of the game before the
+        // user says so.
+        let emulates = |kind: Kind| matches!(kind, Kind::Eden | Kind::Ryujinx);
+        let own = story.devices[n].kind;
+        let others: Vec<Kind> = story.devices.iter().map(|who| who.kind).filter(|&kind| kind != own && (emulates(kind) || kind == Kind::Switch)).collect();
+        if emulates(own) && !others.is_empty() && chance.in_100(50) {
+            let (at, other) = (chance.below(steps + 1), others[chance.below(others.len())]);
+            story.steps.insert(at, Step::plain(n, Act::Turn(other, true)));
+        }
+    }
+    story
+}
+
+/// The story as it was before there was this version.
+pub fn all_old(story: &Story) -> Story {
+    let mut story = Story { plays_on: false, ..story.clone() };
+    story.devices.iter_mut().for_each(|who| who.old = true);
+    story.steps.retain(|step| !matches!(step, Step::Do { act: Act::Update, .. }));
+    story
 }
 
 impl Teller {
@@ -313,6 +356,44 @@ pub const COMES_BY: [(&str, fn(&Ran) -> bool); 8] = [
         all.len() > 2 && all[..2].iter().all(steams)
     }),
 ];
+
+/// The same where some of the devices have 1.1.1 at first.
+pub const COMES_BY_WITH_OLD: [(&str, fn(&Ran) -> bool); 4] = [
+    ("1.1.1 gets a save that was played with this version", |ran| gets(ran, true)),
+    ("this version gets a save that was played with 1.1.1", |ran| gets(ran, false)),
+    ("a save still waited when the device got this version", |ran| {
+        let waits = |who: usize, at: usize| {
+            let own = ran.story.steps.iter().zip(&ran.did).take(at).filter(|(step, _)| step.who() == Some(who));
+            own.fold(0, |waiting: usize, (_, did)| (waiting + did.queued).saturating_sub(did.sent)) > 0
+        };
+        updates(ran).any(|(who, at)| waits(who, at))
+    }),
+    ("with 1.1.1 a device shared the saves of another version, and got this one then", |ran| {
+        let shares = |who: usize, at: usize| {
+            let own = ran.story.steps.iter().zip(&ran.did).take(at);
+            own.filter(|(step, did)| matches!(step, Step::Do { who: w, act: Act::Turn(_, true), .. } if *w == who) && did.outcome.is_some()).count() > 0
+        };
+        updates(ran).any(|(who, at)| shares(who, at))
+    }),
+];
+
+/// Who gets this version, and in which step.
+fn updates(ran: &Ran) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let steps = ran.story.steps.iter().enumerate();
+    steps.filter_map(|(at, step)| matches!(step, Step::Do { act: Act::Update, .. }).then(|| step.who().zip(Some(at))).flatten())
+}
+
+/// Whether a device with the old version, or one with this, gets a save from
+/// the cloud that was played with the other one.
+fn gets(ran: &Ran, old: bool) -> bool {
+    let is_old = |who: usize, at: usize| ran.story.devices[who].old && !updates(ran).any(|(w, then)| w == who && then < at);
+    let steps = &ran.story.steps;
+    steps.iter().zip(&ran.did).enumerate().any(|(at, (step, did))| {
+        let (Some(who), Here::One(save), Some(Outcome::Pulled { .. })) = (step.who(), &did.is, &did.outcome) else { return false };
+        let played = steps.iter().take(at).position(|step| matches!(step, Step::Do { act: Act::Play(name), .. } if name == save));
+        is_old(who, at) == old && played.is_some_and(|then| steps[then].who().is_some_and(|by| is_old(by, then) != old))
+    })
+}
 
 /// Who syncs from this step on, in the order they first do.
 fn syncing(ran: &Ran, from: usize) -> Vec<usize> {

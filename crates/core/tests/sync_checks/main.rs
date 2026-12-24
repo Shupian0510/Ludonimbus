@@ -6,7 +6,7 @@
 //! A [`story`] says who is there and what they do. It is told in a small
 //! [`world`] of its own ([`run`]), where something can happen at any of the
 //! [`moments`] of a step, and the [`rules`] are looked at after each. The
-//! stories come from four places:
+//! stories come from five places:
 //!
 //! - known.txt has the problems that are known and not solved yet, each with
 //!   the shortest way to it ([`known`]).
@@ -17,19 +17,28 @@
 //! - scenes.txt has an operation each, to be tried at every moment it has with
 //!   everything that can happen there ([`scenes`]). ways.txt says which of
 //!   that goes wrong, by which known problem ([`ways`]).
+//! - table.md has every way into a sync, for every way a device can stand
+//!   with the cloud ([`table`]).
+//!
+//! Some of the devices can still have the released 1.1.1 ([`old`]). That takes
+//! a program of its own, so it is only tried when asked for. What is known of
+//! it, and what must go right with it, has lists of its own in old/.
 
 mod known;
 mod moments;
+mod old;
 mod rules;
 mod run;
 mod scenes;
 mod shrink;
 mod story;
 mod table;
+mod talk;
 mod walk;
 mod ways;
 mod world;
 
+use known::Row;
 use run::{run, Ran};
 use scenes::Way;
 use std::collections::BTreeMap;
@@ -37,7 +46,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
-use story::Story;
+use story::{Act, Step, Story};
 
 /// How many stories are drawn by chance, unless `SYNC_STORIES` says so: in so
 /// many, all that has to come by does ([`walk::COMES_BY`]). On Windows, where
@@ -60,8 +69,14 @@ fn never_came(story: &Story, ran: &Ran) -> Option<String> {
 
 #[test]
 fn the_known_problems_are_still_there() {
+    let all = not_so(known::rows());
+    assert!(all.is_empty(), "known.txt isn't right any more (docs/testing.md):\n\n{}", all.join("\n\n"));
+}
+
+/// What isn't as these rows say.
+fn not_so(rows: &[Row]) -> Vec<String> {
     let mut all = Vec::new();
-    for row in known::rows() {
+    for row in rows {
         let mut says = |what: &str, ran: &Ran| all.push(format!("{} {}\n{what}\n{}", row.ticket, row.title, report(ran)));
         let ran = run(&row.story);
         if let Some(what) = never_came(&row.story, &ran) {
@@ -83,14 +98,20 @@ fn the_known_problems_are_still_there() {
             }
         }
     }
-    assert!(all.is_empty(), "known.txt isn't right any more (docs/testing.md):\n\n{}", all.join("\n\n"));
+    all
 }
 
 #[test]
 fn what_has_to_go_right_does() {
+    let all = not_right(include_str!("right.txt"));
+    assert!(all.is_empty(), "{}", all.join("\n\n"));
+}
+
+/// The stories of this list that don't go right.
+fn not_right(list: &str) -> Vec<String> {
     let mut all = Vec::new();
-    for part in story::parts(include_str!("right.txt")) {
-        let story = story::read(part[1..].iter().copied()).unwrap_or_else(|e| panic!("in right.txt, at {}: {e:#}", part[0]));
+    for part in story::parts(list) {
+        let story = story::read(part[1..].iter().copied()).unwrap_or_else(|e| panic!("at {}: {e:#}", part[0]));
         let ran = run(&story);
         if ran.wrong.is_some() {
             all.push(format!("{}\n{}", part[0], report(&ran)));
@@ -98,7 +119,7 @@ fn what_has_to_go_right_does() {
             all.push(format!("{}\n{what}", part[0]));
         }
     }
-    assert!(all.is_empty(), "{}", all.join("\n\n"));
+    all
 }
 
 /// The numbers of the stories to draw: `SYNC_STORIES=20000` for so many, or
@@ -136,12 +157,19 @@ impl Tally {
     }
 
     /// The problems a story had that are known, each once.
-    fn known(&self, past: &known::Past) {
-        past.rows().into_iter().for_each(|n| self.count(format!("{} {}", known::rows()[n].ticket, known::rows()[n].title)));
+    fn known(&self, rows: &[Row], past: &known::Past) {
+        past.rows().into_iter().for_each(|n| self.count(format!("{} {}", rows[n].ticket, rows[n].title)));
     }
 
     fn print(&self) {
         self.0.lock().unwrap().iter().for_each(|(what, times)| println!("{times:6} {what}"));
+    }
+
+    /// In so many stories, one at least comes by each of these.
+    fn came_by(&self, all: &[(&str, fn(&Ran) -> bool)], numbers: &Range<u64>) {
+        let tally = self.0.lock().unwrap();
+        let missed = all.iter().map(|(what, _)| *what).find(|what| !tally.contains_key(*what));
+        assert!(missed.is_none() || numbers.end - numbers.start < STORIES, "no story came by this, so they aren't drawn well (walk.rs): {missed:?}");
     }
 }
 
@@ -153,7 +181,7 @@ fn stories_drawn_by_chance() {
         let ran = std::panic::catch_unwind(|| run(&walk::story(n))).unwrap_or_else(|_| panic!("story {n} can't be told"));
         walk::COMES_BY.iter().filter(|(_, comes_by)| comes_by(&ran)).for_each(|(what, _)| tally.count(what));
         let past = known::past(rows, ran);
-        tally.known(&past);
+        tally.known(rows, &past);
         if past.ran.wrong.is_some() {
             found.lock().unwrap().insert(n, past.ran);
         }
@@ -170,11 +198,56 @@ fn stories_drawn_by_chance() {
     }
     let all: Vec<String> = short.into_iter().map(|(what, of)| format!("Story {of:?}:\n{what}")).collect();
     assert!(all.is_empty(), "{} stories go wrong in a way that known.txt doesn't have (docs/testing.md):\n\n{}", found.len(), all.join("\n\n"));
-    if numbers.end - numbers.start >= STORIES {
-        let tally = tally.0.into_inner().unwrap();
-        let missed = walk::COMES_BY.iter().map(|(what, _)| *what).find(|what| !tally.contains_key(*what));
-        assert_eq!(missed, None, "no story came by this: what they do isn't drawn well (walk.rs)");
-    }
+    tally.came_by(&walk::COMES_BY, &numbers);
+}
+
+/// The same with the real 1.1.1 on some of the devices ([`old`]). What goes
+/// wrong at the same step when all of them have it can't be helped any more.
+#[test]
+#[ignore = "builds 1.1.1 first (docs/testing.md)"]
+fn stories_with_an_old_version() {
+    let rows = &[known::rows(), known::of_old()].concat();
+    let (numbers, start) = (numbers(), Instant::now());
+    let (found, tally) = (Mutex::new(BTreeMap::new()), Tally::default());
+    let wrong = |ran: Ran| {
+        let ran = known::past(rows, ran).ran;
+        let (wrong, at) = ran.wrong?;
+        let updates = |step: &&Step| matches!(step, Step::Do { act: Act::Update, .. });
+        Some((wrong.rule, at - ran.story.steps.iter().take(at).filter(updates).count()))
+    };
+    let alone = |ran: &Ran| wrong(run(&walk::all_old(&ran.story)));
+    each_of(numbers.clone(), |n| {
+        let ran = std::panic::catch_unwind(|| run(&walk::with_old(n))).unwrap_or_else(|_| panic!("story {n} can't be told"));
+        walk::COMES_BY_WITH_OLD.iter().filter(|(_, comes_by)| comes_by(&ran)).for_each(|(what, _)| tally.count(what));
+        let past = known::past(rows, ran.clone());
+        tally.known(rows, &past);
+        let Some((said, _)) = &past.ran.wrong else { return };
+        match alone(&ran) == wrong(ran) {
+            true => println!("Story {n}, and with 1.1.1 alone as well: {}: {}", said.rule, said.what),
+            false => drop(found.lock().unwrap().insert(n, past.ran)),
+        }
+    });
+    let found = found.into_inner().unwrap();
+    println!("{} stories in {:.0?}. Of them came by", numbers.end - numbers.start, start.elapsed());
+    tally.print();
+    let all: Vec<String> = found
+        .iter()
+        .take(5)
+        .map(|(n, ran)| {
+            let ran = shrink::shrink(ran, &|ran| wrong(ran.clone()).is_some_and(|this| alone(ran) != Some(this)));
+            format!("Story {n}:\n{}", report(&ran))
+        })
+        .collect();
+    assert!(all.is_empty(), "{} stories go wrong only with both versions (docs/testing.md):\n\n{}", found.len(), all.join("\n\n"));
+    tally.came_by(&walk::COMES_BY_WITH_OLD, &numbers);
+}
+
+#[test]
+#[ignore = "builds 1.1.1 first (docs/testing.md)"]
+fn what_is_said_of_an_old_version_is_so() {
+    let (known, right) = (not_so(known::of_old()), not_right(include_str!("old/right.txt")));
+    assert!(known.is_empty(), "old/known.txt isn't right any more (docs/testing.md):\n\n{}", known.join("\n\n"));
+    assert!(right.is_empty(), "{}", right.join("\n\n"));
 }
 
 /// Every moment of what is marked in scenes.txt, each with one thing that can
@@ -209,7 +282,7 @@ fn nothing_goes_wrong_at_any_moment() {
         let way = &ways[n as usize];
         let ran = run(&way.story);
         let past = known::past(rows, ran.clone());
-        tally.known(&past);
+        tally.known(rows, &past);
         let by = ways::by(&past);
         if past.ran.wrong.is_some() {
             new.lock().unwrap().insert(n as usize, past.ran);
