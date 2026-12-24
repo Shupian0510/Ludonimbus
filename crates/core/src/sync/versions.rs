@@ -83,7 +83,13 @@ fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, may: Option<May>) -> Resu
                 Some(l) => Place { game: l.game.clone(), line: l.line.clone(), folders: l.folders.clone(), dirs: l.dirs.clone() },
                 None => Place::of_key(&game.key),
             };
-            let shot = Shot { trigger: Some(Trigger::Manual), comment: comment.to_string(), ..Shot::unread(game, &st, &local) };
+            // What was synced last is a version already, and stays the one this
+            // device is at: with the cloud at hand it would only be kept.
+            let shot = match st.last_synced_hash.as_deref() == Some(local.hash.as_str()) {
+                true => Shot { parent: st.last_synced_id.clone(), side: true, ..Shot::default() },
+                false => Shot::unread(game, &st, &local),
+            };
+            let shot = Shot { trigger: Some(Trigger::Manual), comment: comment.to_string(), ..shot };
             let manifest = stage_local(ctx, game, &place, &LineView::default(), &local, &shot)?;
             return Ok(Outcome::Queued { id: manifest.id, reason: format!("{e:#}") });
         }
@@ -163,10 +169,10 @@ pub fn apply_external(ctx: &Ctx, game: &GameEntry, comment: &str, copy_of: Optio
     let cloud = ctx.cloud()?;
     let mut s = Session::open(ctx, cloud, game)?;
     flush(cloud, &mut s.line, Some(game), None)?;
-    let back = match s.local() {
-        Ok(local) => s.protect(&local, Trigger::PreRestore)?,
+    let (back, had) = match s.local() {
+        Ok(local) => s.put_away(&local)?,
         Err(e) if crate::bind::converts(&game.bind) => return Err(e),
-        Err(_) => None,
+        Err(_) => Default::default(),
     };
     change()?;
     let after = s.local()?;
@@ -174,7 +180,8 @@ pub fn apply_external(ctx: &Ctx, game: &GameEntry, comment: &str, copy_of: Optio
         bail!(crate::tr!("应用后没有找到「{}」的存档文件", "No save files of \"{}\" found after applying", game.name));
     }
     let loc = local_of(&after, &state::game(&game.key));
-    let Action::Push { bases, parent, knows } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
+    let Action::Push { bases, parent, mut knows } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
+    knows.join(&had);
     let (origin, played, device) = match copy_of {
         Some(c) => (c.origin, Played::Was(c.playtime), c.device),
         None => (None, Played::Now, String::new()),

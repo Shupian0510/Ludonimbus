@@ -61,7 +61,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
 | POST | `/v1/steam/apps/{appid}/report?session=&account=&<报告>` | （API 5）插件主动报告 `watch` 里的游戏在 Steam 里的设置（变了才报） |
 | POST | `/v1/steam/plugin/collections?session=&account=&d=&left=&error=` | （API 8）插件同步收藏夹：`d` 是 Steam 里上次同步以来的变化（JSON `{ add: [[tag, appid]…], remove, rename: [["col:旧", "col:新"]…], name?, deleted? }`，`tag` 是 `favorite` 或 `col:<名字>`；不带就只问），`error` 是插件上次在 Steam 里出的错（只写进日志）。不带 `account`（插件读不到 Steam 登录的账号）时用这次插件运行 `poll` 时定下的账号，都不知道时 400。返回 `{ applied, more, account, want: { enabled, name, apps, cards, favorite, collections: { 名字: [appid…] } } }`，`account` 是按哪个账号回答的；`d` 不是 JSON 时 400。API 13 多出来的几样（`d` 的 `gone`、`stray`，`left`，`want` 的 `own`、`favoriteOff`、`off`、`gone`、`renamed`）见下面「收藏夹」的「单个收藏夹的选择」 |
 | POST | `/v1/games/{key}/steam-cloud/take-over` | （API 5）Steam 游戏页上的「改成同步」：只给「只备份」的游戏，插件连着时在后台接管，立即返回 `{ started: true }`；不是只备份、插件没连上、游戏在运行或在同步时 409 |
-| GET | `/v1/games?refresh=1` | （API 6）游戏库里的每个游戏，只用本机有的（不问云端）：`{ games: [{ key, name, appid, autoSync, store, backlog, phase, status, lastSyncAt, lastSyncedDevice, cloudHead, local, writeNotes, pending, conflict, olderApp, lastError, checkedAt, cover, wide }], paused, cloud, lang, apiVersion }`（`cloudHead`、`local`、`writeNotes` 是 API 7，`olderApp` 是 API 13，和状态里的一样；`cloud` 是 API 13，这台设备连没连云盘）。`status` 是上次检查的结果；`cover` / `wide` 是封面 / 横幅图片文件的时间（秒），没有时 `null`。`refresh=1` 时，缓存超过 10 分钟的游戏在后台一个接一个重新检查（同时只有一轮） |
+| GET | `/v1/games?refresh=1` | （API 6）游戏库里的每个游戏，只用本机有的（不问云端）：`{ games: [{ key, name, appid, autoSync, store, backlog, phase, status, lastSyncAt, lastSyncedDevice, cloudHead, local, writeNotes, pending, conflict, whoChanged, olderApp, lastError, checkedAt, cover, wide }], paused, cloud, lang, apiVersion }`（`cloudHead`、`local`、`writeNotes` 是 API 7，`whoChanged`、`olderApp` 是 API 13，和状态里的一样；`cloud` 是 API 13，这台设备连没连云盘）。`status` 是上次检查的结果；`cover` / `wide` 是封面 / 横幅图片文件的时间（秒），没有时 `null`。`refresh=1` 时，缓存超过 10 分钟的游戏在后台一个接一个重新检查（同时只有一轮） |
 | GET | `/v1/games/{key}/status?refresh=1` | （API 6）按 key 取一个游戏的状态，返回值和 `/v1/steam/apps/{appid}` 一样 |
 | POST | `/v1/games/{key}/keep?comment=` | （API 6）「保留这一份」：在后台把现在的存档永久保留（`sync::backup_now`，备注默认「在 Steam 里保留」），立即返回 `{ started: true }`；游戏运行中或正在同步时 409。暂停同步时或连不上云端时这一份先排在本机的上传队列里 |
 | POST | `/v1/sync-all` | API 6 起。异步只上传，不覆盖本机。返回 `{ started: true, games }`，games 为启动时列出的本机条目数（排除应用自身和选了“不备份”的 Steam 游戏），并非成功数。执行时跳过运行或忙碌项，遇暂停停止后续项。轮到每款游戏时按最新设置再核对，中途改成“不备份”或已移除的跳过，换了云盘或读不出设置就停止后续项。已暂停或批次重入返回 409。云端更新和冲突留给用户决定 |
@@ -102,7 +102,8 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
   "writeNotes": [],                // API 7：写进本机前要先说的（写入 Xbox 版是实验性的、存档来自更新的游戏版本、Steam 云也在同步）
   "pending": 0,
   "conflict": false,
-  "olderApp": null,                // API 13：要选一份，只因为这台设备（名字）的 Ludonimbus 太旧、没写明它的存档接着哪一份；不知道是不是两边都改过
+  "whoChanged": null,              // API 13：要选一份时，是怎么不一样的：both 两边都改过，cloud 只有云端的几份不同、这台没有新的进度，unknown 看不出来。本机没有存档（local.files 是 0）时只能选云端的
+  "olderApp": null,                // API 13：看不出来只因为这台设备（名字）的 Ludonimbus 太旧、没写明它的存档接着哪一份
   "lastError": null,
   "checkedAt": "…",
   "lang": "zh-CN",
@@ -237,7 +238,7 @@ Steam 里快捷方式的名字只是给人看的，跟着 Ludonimbus 里的游�
 
 源码在 `plugin-decky/`：前端 `src/index.tsx`，后端 `main.py`（读 `agent.json` 转发请求，启动后台服务，没装 Ludonimbus 时装上它）。快捷菜单面板里：
 
-- 正在玩（或最近启动）的游戏：封面（`art/wide`，没有时 `art/cover`）、状态、立即同步 / 取回 / 冲突二选一（两份各一行：云端的设备和时间、本机的时间和大小；按钮下面一行说选了会怎样；有 `olderApp` 时开头改写成更新哪台设备就不会再因为这个问）、「保留这一份」、另一个版本的更新存档、版本列表和「设为当前」（先用 Steam 的对话框确认，说法和应用里一样：换掉这里的存档、会影响哪些设备、现在的先保留）、「改成同步」（只备份的 Steam 游戏）。玩的时候不显示「等待上传」（欠着的是玩完后的那一次）。
+- 正在玩（或最近启动）的游戏：封面（`art/wide`，没有时 `art/cover`）、状态、立即同步 / 取回 / 冲突二选一（两份各一行：云端的设备和时间、本机的时间和大小；按钮下面一行说选了会怎样；开头一句按 `whoChanged` 说是怎么不一样的，有 `olderApp` 时写更新哪台设备就不会再因为这个问；本机没有存档时只有「使用云端存档」）、「保留这一份」、另一个版本的更新存档、版本列表和「设为当前」（先用 Steam 的对话框确认，说法和应用里一样：换掉这里的存档、会影响哪些设备、现在的先保留）、「改成同步」（只备份的 Steam 游戏）。玩的时候不显示「等待上传」（欠着的是玩完后的那一次）。
 - 正在玩的游戏（没有时是 Steam 里打开着页面的那个）不在游戏库里：「加入 Ludonimbus」（API 11），不知道存档在哪里时写原因，去 Ludonimbus 的「添加游戏」里指定。连的是 API 11 以前的应用时照旧只写一句话。
 - 启动前也同步（API 12，插件连着时）：没走包装器的快捷方式和没有 Steam 云的 Steam 游戏有「启动前也同步」，备份中的 Steam 游戏有「改成同步」（玩的时候也能按，退出后才改，可以「不改了」）；加入游戏时在 Steam 的对话框里一起选「同步」还是「只备份」。
 - 玩的时候（API 12）：那个按钮是「立即备份」（`checkpoint`），完了说结果；睡眠前自己来一次，见上面「玩的时候上传」。

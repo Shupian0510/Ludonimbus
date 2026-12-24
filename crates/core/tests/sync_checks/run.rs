@@ -8,7 +8,7 @@
 //! without that, and must leave everybody where they were.
 
 use super::moments::Happens;
-use super::rules::{self, Done, Model, Rule, Wrong};
+use super::rules::{self, Done, Met, Model, Rule, Wrong};
 use super::story::{told, Act, Group, Kind, Same, Side, Step, Story, Trouble, When, Who};
 use super::world::{Said, World};
 use chrono::Duration;
@@ -41,6 +41,8 @@ pub struct Ran {
     pub steams: Vec<BTreeSet<usize>>,
     /// Whether the user was asked something in a step.
     pub asked: Vec<bool>,
+    /// What of this it came by.
+    pub met: BTreeSet<Met>,
 }
 
 impl Ran {
@@ -159,7 +161,7 @@ fn tell(story: &Story, settled: bool) -> Ran {
     }
     let rest = story.steps.iter().skip(run.done.len()).cloned();
     let story = Story { steps: run.done.iter().cloned().chain(rest).collect(), ..story.clone() };
-    Ran { story, end, wrong, log: run.log, ending: run.ending, seen: run.seen, new: run.new, steams: run.steams, asked: run.asked }
+    Ran { story, end, wrong, log: run.log, ending: run.ending, seen: run.seen, new: run.new, steams: run.steams, asked: run.asked, met: run.model.met }
 }
 
 /// Every save made in a story.

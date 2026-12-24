@@ -21,7 +21,7 @@
 use crate::commands::overview::auto_pull;
 use chrono::{DateTime, Utc};
 use ludonimbus_core::config::GameEntry;
-use ludonimbus_core::sync::{Outcome, Status, StatusReport};
+use ludonimbus_core::sync::{Outcome, Status, StatusReport, WhoChanged};
 use ludonimbus_core::{logger, notices, tr};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -63,7 +63,7 @@ pub fn after_check(app: &AppHandle, enabled: bool, g: &GameEntry, report: &Statu
     let Some(head) = report.head.as_ref().filter(|_| !auto_pull(g)) else { return };
     match report.status {
         Status::CloudNewer => {}
-        Status::Conflict => return conflict(app, enabled, g, &head.id),
+        Status::Conflict => return conflict(app, enabled, g, &head.id, report.who_changed.unwrap_or_default()),
         _ => return,
     }
     let newer = Newer { key: g.key.clone(), name: g.name.clone(), id: head.id.clone(), device: head.device_name.clone(), at: head.created_at };
@@ -126,20 +126,23 @@ fn tell(app: &AppHandle, items: Vec<Newer>) {
 /// After a sync of game `g` in the background: tell the user when they have
 /// to choose.
 pub fn after_sync(app: &AppHandle, enabled: bool, g: &GameEntry, out: &Outcome) {
-    if let Outcome::Conflict { cloud, .. } = out {
-        conflict(app, enabled, g, &cloud.id);
+    if let Outcome::Conflict { cloud, who_changed, .. } = out {
+        conflict(app, enabled, g, &cloud.id, *who_changed);
     }
 }
 
-/// The saves here and the cloud's version `cloud_id` differ: nothing was
-/// written, and the game waits for the user's choice. Told while the app sits
-/// in the tray, once per cloud version.
-fn conflict(app: &AppHandle, enabled: bool, g: &GameEntry, cloud_id: &str) {
+/// The saves here and the cloud's version `cloud_id` differ, or only the
+/// cloud's versions do: nothing was written, and the game waits for the user's
+/// choice. Told while the app sits in the tray, once per cloud version.
+fn conflict(app: &AppHandle, enabled: bool, g: &GameEntry, cloud_id: &str, who_changed: WhoChanged) {
     // Shown in the app (or not wanted): not told again later.
     if !notices::once(format!("conflict:{}", g.key), cloud_id) || !enabled || looking(app) {
         return;
     }
-    let title = tr!("《{}》本机和云端的存档不一样", "{}: the saves here and in the cloud differ", g.name);
+    let title = match who_changed {
+        WhoChanged::Cloud => tr!("《{}》云端有几份不同的进度", "{}: the cloud has several saves that differ", g.name),
+        WhoChanged::Both | WhoChanged::Unknown => tr!("《{}》本机和云端的存档不一样", "{}: the saves here and in the cloud differ", g.name),
+    };
     let body = tr!("没有自动写入。在 Ludonimbus 里选用哪一份", "Nothing was written by itself. Choose which to use in Ludonimbus");
     if let Err(e) = show(app, &title, &body, Some(g.key.clone())) {
         logger::log("notify", format!("the notification wasn't shown: {e:#}"));

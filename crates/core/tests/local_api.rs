@@ -247,8 +247,9 @@ fn endpoints() {
     let v = api.get(&format!("/v1/games/{KEY}/snapshots")).1;
     assert_eq!((v["currentId"].as_str(), v["line"].as_str(), v["localHash"].as_str()), (Some(id.as_str()), Some("shared"), Some(hash.as_str())));
     assert_eq!(api.get("/v1/games").1["games"][0]["cloudHead"]["id"].as_str(), Some(id.as_str()));
-    // The device to update where that is why a side has to be picked (API
-    // 13): 1.1.1 doesn't say what its version of a Steam game went on from.
+    // Who changed the saves, and the device to update where that is why a
+    // side has to be picked (API 13): 1.1.1 doesn't say what its version of a
+    // Steam game went on from.
     let line = root().join("cloud").join("games").join(KEY).join("saves").join("main");
     let mut theirs: Value = serde_json::from_slice(&std::fs::read(line.join(format!("{id}.json"))).unwrap()).unwrap();
     assert!(theirs["info"]["knows"].is_object(), "{theirs}");
@@ -268,13 +269,15 @@ fn endpoints() {
     let checked = || {
         state::update_game(KEY, |g| g.last_check = None).unwrap();
         let one = api.get(&format!("/v1/steam/apps/{APPID}?refresh=1")).1;
-        let listed = api.get("/v1/games").1["games"][0]["olderApp"].clone();
-        (one["status"].clone(), one["olderApp"].clone(), listed)
+        let listed = api.get("/v1/games").1["games"][0].clone();
+        let why = |v: &Value| [v["olderApp"].clone(), v["whoChanged"].clone()];
+        assert_eq!(why(&one), why(&listed));
+        (one["status"].clone(), why(&one))
     };
     std::fs::write(&from_it, theirs.to_string()).unwrap();
-    assert_eq!(checked(), (json!("conflict"), json!("Old PC"), json!("Old PC")));
+    assert_eq!(checked(), (json!("conflict"), [json!("Old PC"), json!("unknown")]));
     std::fs::remove_file(&from_it).unwrap();
-    assert_eq!(checked(), (json!("synced"), Value::Null, Value::Null));
+    assert_eq!(checked(), (json!("synced"), [Value::Null, Value::Null]));
     // A side picked sends both, or neither.
     assert_eq!(api.post(&format!("/v1/games/{KEY}/sync?resolution=cloud&cloud={id}")).0, 400);
     assert_eq!(api.post(&format!("/v1/games/{KEY}/sync?resolution=cloud&cloud={id}&local=not-a-hash")).0, 400);

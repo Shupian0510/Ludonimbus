@@ -424,7 +424,7 @@ impl Device {
 
     fn local(&self) -> Local {
         let files = self.files();
-        Local { content_hash: (!files.is_empty()).then(|| saves::content_hash(&files)), base: self.base.clone(), may_be_others: false }
+        Local { content_hash: (!files.is_empty()).then(|| saves::content_hash(&files)), base: self.base.clone(), ..Local::default() }
     }
 
     fn open(&mut self, store: &dyn Store, place: &Place) -> LineView {

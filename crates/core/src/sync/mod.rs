@@ -55,8 +55,8 @@
 //! `incomplete` (versions that miss a pack), `housekeeping` (what a sync
 //! does besides the saves), `playing` (uploading while the game is played),
 //! `gate` and `lock` (not waiting, one sync at a time), `withheld` (what
-//! 「全部同步」 leaves alone), `watched` (what the saves of a game Steam Cloud
-//! keeps went on from), `versions` (what the user does with versions) and
+//! 「全部同步」 leaves alone), `watched` (what was seen of a session: what its
+//! saves went on from), `versions` (what the user does with versions) and
 //! `savelines`.
 
 pub mod auto;
@@ -84,7 +84,7 @@ pub use publish::{drop_pending, flush_pending, upload_pending};
 pub(crate) use queue::anything_waits;
 pub use queue::{pending_keys, pending_metas, pending_zips, queue_files, queue_files_carrying, queued_bases, Foreign};
 pub(crate) use run::fresh;
-pub use run::{check, pulls_by_itself, sync, sync_with, upload};
+pub use run::{check, pulls_by_itself, sync, sync_again, sync_with, upload};
 pub(crate) use savelines::{flush_queue, resume, start_over_at, tell_devices, StartOver};
 pub use savelines::{line_kind, lines, other_saves, take_from, use_line, LineChoice, LineInfo, LineKind, LineMember, OtherSave};
 pub use versions::{
@@ -92,9 +92,10 @@ pub use versions::{
     restore_deleted, set_snapshot_flags, undo, undoable, CopyOf, Refused,
 };
 pub(crate) use watched::taken_over;
-pub use watched::{note_end, note_end_soon, note_looked, note_start};
+pub use watched::{note_end, note_end_soon, note_looked, note_start, note_start_as};
 pub use withheld::{next_of, Withheld};
 
+pub use crate::cloud::decide::WhoChanged;
 use crate::cloud::decide::{self, Action, Base, Local};
 use crate::cloud::known::Known;
 use crate::cloud::line::LineView;
@@ -249,6 +250,10 @@ pub struct StatusReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub older_app: Option<String>,
+    /// At [`Status::Conflict`]: see [`Outcome::Conflict`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub who_changed: Option<WhoChanged>,
     /// The game version that saved `head` on another platform, when that is
     /// newer than the one that wrote the saves here and the game's rule says
     /// an older game can't load it ([`too_new`]): a sync nobody chose
@@ -378,6 +383,9 @@ pub enum Outcome {
         /// say whether its version went on from the saves here: that
         /// device's name. Once it is updated this isn't asked any more.
         older_app: Option<String>,
+        /// What the user is told of how the two came to differ. Without saves
+        /// here (`local_files`) only the cloud's can be used.
+        who_changed: WhoChanged,
     },
     /// A newer version, or what is missing here of the one this device is at
     /// ([`Skip::SavesMissing`]), stayed in the cloud and nothing was written
@@ -410,6 +418,17 @@ impl Outcome {
     /// that a sync still has to upload).
     pub fn is_final(&self) -> bool {
         !matches!(self, Outcome::Queued { .. } | Outcome::Offline { .. } | Outcome::Changed { .. })
+    }
+
+    /// The content of the saves of game `key` right after a sync that ended
+    /// so, where that says it: the version this device is at now, or the saves
+    /// the user is asked about.
+    pub fn saves_here(&self, key: &str) -> Option<String> {
+        match self {
+            Outcome::UpToDate | Outcome::Uploaded { .. } | Outcome::Pulled { .. } => state::game(key).last_synced_hash,
+            Outcome::Conflict { local_files, local_hash, .. } => (*local_files > 0).then(|| local_hash.clone()),
+            _ => None,
+        }
     }
 }
 
@@ -495,8 +514,8 @@ fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str
     g.last_synced_vv = at.vv.clone();
     g.last_synced_by = at.by.clone();
     g.last_synced_knows = at.knows.clone();
+    g.last_synced_line.join(&at.vv);
     g.was_steams = false;
-    g.replacing = false;
     // What a session that goes on makes next went on from that ([`watched`]);
     // of one that is over nothing more has to be known.
     g.watched = g.watched.take().filter(|w| w.after.is_none()).map(|w| Watched { before: Some(at.content_hash.clone()), ..w });
@@ -519,18 +538,21 @@ fn forget_base(g: &mut GameState) {
     g.last_synced_vv = Vv::new();
     g.last_synced_by = String::new();
     g.last_synced_knows = Known::default();
+    g.last_synced_line = Vv::new();
     g.watched = None;
     g.was_steams = false;
-    g.replacing = false;
     g.last_synced_device = None;
     g.last_sync_at = None;
 }
 
-/// A newer version with the content `new` is about to be put in the place of
-/// the saves here ([`GameState::replacing`]). Not when that is what was synced
-/// last: whatever comes of it, they go on from that.
-fn note_replacing(key: &str, new: &str) -> Result<()> {
-    state::update_game(key, |g| g.replacing |= g.last_synced_hash.as_deref() != Some(new))
+/// The user starts the game `key` with none of its saves here, and leaves the
+/// cloud's where they are. What it saves then begins anew: it doesn't go on
+/// from the version this device was at, on top of which it would replace that
+/// on every device. Compared with the line as on a first sync, both are there
+/// for the user to choose from.
+pub fn play_without(key: &str) -> Result<()> {
+    log(format!("{key}: started without its saves, as the user chose; what it saves begins anew"));
+    state::update_game(key, forget_base)
 }
 
 /// Remember what the saves here were (`back`) before the version `now`
@@ -592,6 +614,8 @@ fn base_vv(st: &GameState, view: &LineView) -> Vv {
     st.last_synced_id.as_deref().and_then(|id| view.get(id)).map(|s| s.vv.clone()).filter(|vv| !vv.is_empty()).unwrap_or_else(|| st.last_synced_vv.clone())
 }
 
+/// The saves here and what this device synced last. For a decision
+/// [`watched::local_in`] has what was seen of the session as well.
 fn local_of(local: &LocalState, st: &GameState) -> Local {
     // Come to this line from another with saves it already goes on from: an
     // older version of it, unchanged ([`crate::versions`]).
@@ -599,11 +623,17 @@ fn local_of(local: &LocalState, st: &GameState) -> Local {
         let same = st.behind.as_deref() == Some(snapshot::content_hash(&local.entries).as_str());
         (st.behind.is_some() && same).then(|| decide::Base { content_hash: local.hash.clone(), ..Default::default() })
     };
-    let written_since = |at| snapshot::any_written_since(local.files.iter().map(|f| f.mtime), at);
-    Local {
-        content_hash: (!local.is_empty()).then(|| local.hash.clone()),
-        base: st.base().or_else(behind),
-        may_be_others: st.replacing || st.last_sync_at.is_some_and(|at| !written_since(at)),
+    Local { content_hash: (!local.is_empty()).then(|| local.hash.clone()), base: st.base().or_else(behind), before: there_before(st), ..Local::default() }
+}
+
+/// [`Local::before`] of the saves here, or of a version made of them now. A
+/// state of 1.1.1 or older tells only what the version it was at took the
+/// place of. Not of a version that waited since: that is completed by what the
+/// line has when it goes up ([`queue::settle_queued`]).
+fn there_before(st: &GameState) -> Vv {
+    match st.last_synced_line.is_empty() {
+        true => st.last_synced_vv.clone(),
+        false => st.last_synced_line.clone(),
     }
 }
 

@@ -143,7 +143,7 @@ impl<'a> Device<'a> {
     }
 
     fn local(&self) -> Local {
-        Local { content_hash: self.saves.clone(), base: self.base.clone(), may_be_others: false }
+        Local { content_hash: self.saves.clone(), base: self.base.clone(), ..Local::default() }
     }
 
     fn saves(&self) -> &str {

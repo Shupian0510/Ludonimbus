@@ -1,6 +1,7 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
 import type { SnapshotSummary } from "./SnapshotSummary";
 import type { Status } from "./Status";
+import type { WhoChanged } from "./WhoChanged";
 
 export type StatusReport = { status: Status, message: string | null, localFiles: number, localSize: number, 
 /**
@@ -23,6 +24,10 @@ head: SnapshotSummary | null, snapshotCount: number, lastSyncedId: string | null
  * At [`Status::Conflict`]: see [`Outcome::Conflict`].
  */
 olderApp?: string, 
+/**
+ * At [`Status::Conflict`]: see [`Outcome::Conflict`].
+ */
+whoChanged?: WhoChanged, 
 /**
  * The game version that saved `head` on another platform, when that is
  * newer than the one that wrote the saves here and the game's rule says

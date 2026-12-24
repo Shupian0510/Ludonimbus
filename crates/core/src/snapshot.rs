@@ -876,13 +876,6 @@ fn mtime_of(meta: &std::fs::Metadata) -> i64 {
     meta.modified().ok().map(|t| DateTime::<Utc>::from(t).timestamp()).unwrap_or(0)
 }
 
-/// Whether one of the files with these times ([`FileEntry::mtime`]) was
-/// written after `at`, as far as they say. A memory card keeps them to two
-/// seconds.
-pub(crate) fn any_written_since(mtimes: impl Iterator<Item = i64>, at: DateTime<Utc>) -> bool {
-    mtimes.max().is_some_and(|t| t + 2 >= at.timestamp())
-}
-
 fn rel_slash(base: &Path, p: &Path) -> Option<String> {
     let rel = p.strip_prefix(base).ok()?;
     Some(rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/"))

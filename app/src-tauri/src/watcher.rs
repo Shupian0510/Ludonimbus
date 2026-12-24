@@ -603,7 +603,7 @@ pub fn spawn(app: AppHandle) {
                         changed = true;
                         if !*wrapped {
                             logger::log("watcher", format!("{}: started outside the Steam wrapper", g.key));
-                            // What Steam Cloud brought, before the game writes.
+                            // What the saves are, before the game writes.
                             let g = g.clone();
                             std::thread::spawn(move || sync::note_start(&g, since));
                         }
@@ -629,7 +629,7 @@ pub fn spawn(app: AppHandle) {
                     }
                     if let Some(s) = sitting {
                         if just_ended {
-                            sync::note_end_soon(g, s.since);
+                            sync::note_end_soon(g, &s);
                         }
                         record_playtime(&cfg, g, &s, until, Via::Steam);
                     }
@@ -642,7 +642,7 @@ pub fn spawn(app: AppHandle) {
                     changed = true;
                     if let (false, Some(s)) = (wrapped, first_seen) {
                         if just_ended {
-                            sync::note_end_soon(g, s.since);
+                            sync::note_end_soon(g, &s);
                         }
                         record_playtime(&cfg, g, &s, Utc::now(), via);
                     }
@@ -655,7 +655,7 @@ pub fn spawn(app: AppHandle) {
             }
 
             let outside = |k: &String| running.get(k) == Some(&false);
-            sync::note_looked(seen_at.iter().filter(|(k, _)| outside(k)).map(|(k, s)| (k.as_str(), s.since)));
+            sync::note_looked(seen_at.iter().filter(|(k, _)| outside(k)).map(|(k, s)| (k.as_str(), *s)));
 
             // Uploads while a game is played, where that is done (Linux).
             let up = cfg.games.iter().filter_map(|g| Some((g.clone(), catchup::runner_sitting(&g.key).or_else(|| seen_at.get(&g.key).copied())?)));

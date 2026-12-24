@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { withActivity } from "../activity";
 import { api, errorText, seenOf, type GameView, type Outcome, type StatusReport } from "../api";
-import { outcomeText, statusInfo } from "../format";
+import { conflictWords, outcomeText, statusInfo } from "../format";
 import { msg, useT } from "../i18n";
 import { notBackedUp } from "../syncRule";
 import { DeviceChip, Pill, When } from "./kit";
@@ -27,7 +27,7 @@ export function GameIcon({ game, size = 28 }: { game: GameView; size?: number })
 }
 
 /**
- * Whether a game needs the user to choose: both sides changed, or the cloud
+ * Whether a game needs the user to choose: the saves differ, or the cloud
  * has newer saves of its own line that won't come by themselves (it doesn't
  * start through Steam, `GameView.autoPull`). Never a Steam game set to
  * 「不备份」: Ludonimbus keeps nothing of it now, whatever its last check said.
@@ -171,8 +171,8 @@ export function DifferDialog({
           <b title={g.name}>{g.name}</b>
         </span>
         {isConflict ? (
-          <Pill tone="warn" icon="warn" title={check.olderApp ? t.game.unsure.why(check.olderApp) : undefined}>
-            {check.olderApp ? t.game.unsure.title : t.game.conflictTitle}
+          <Pill tone="warn" icon="warn" title={check.olderApp ? t.game.unsure.older(check.olderApp) : conflictWords(check).why || undefined}>
+            {conflictWords(check).title}
           </Pill>
         ) : missing ? (
           <Pill tone="warn" icon="warn" title={check.missing?.join("\n")}>

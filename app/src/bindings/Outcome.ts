@@ -1,6 +1,7 @@
 // Generated from the Rust types by ts-rs. Don't edit: change the Rust type, then run `cargo test -p ludonimbus-app export_bindings` (docs/development.md).
 import type { Skip } from "./Skip";
 import type { SnapshotSummary } from "./SnapshotSummary";
+import type { WhoChanged } from "./WhoChanged";
 
 export type Outcome = { "kind": "upToDate" } | { "kind": "uploaded", id: string, } | { "kind": "queued", id: string, reason: string, } | { "kind": "pulled", id: string, device: string, createdAt: string, } | { "kind": "conflict", localFiles: number, localSize: number, 
 /**
@@ -20,4 +21,9 @@ cloud: SnapshotSummary,
  * say whether its version went on from the saves here: that
  * device's name. Once it is updated this isn't asked any more.
  */
-olderApp: string | null, } | { "kind": "skipped", why: Skip, cloud: SnapshotSummary, } | { "kind": "changed", cloud: SnapshotSummary | null, local: boolean, } | { "kind": "nothingToSave" } | { "kind": "noCloud" } | { "kind": "offline", message: string, };
+olderApp: string | null, 
+/**
+ * What the user is told of how the two came to differ. Without saves
+ * here (`local_files`) only the cloud's can be used.
+ */
+whoChanged: WhoChanged, } | { "kind": "skipped", why: Skip, cloud: SnapshotSummary, } | { "kind": "changed", cloud: SnapshotSummary | null, local: boolean, } | { "kind": "nothingToSave" } | { "kind": "noCloud" } | { "kind": "offline", message: string, };

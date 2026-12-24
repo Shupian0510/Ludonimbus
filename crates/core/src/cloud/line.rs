@@ -94,6 +94,13 @@ impl LineView {
         self.heads.len() > 1
     }
 
+    /// How many versions of each device the line has, or had once.
+    pub fn has_of_each(&self) -> Vv {
+        let mut all = Vv::new();
+        self.snapshots.iter().filter(|s| !s.is_side()).for_each(|s| all.join(&s.vv));
+        all
+    }
+
     pub fn get(&self, id: &str) -> Option<&IndexEntry> {
         self.snapshots.iter().find(|s| s.id == id)
     }

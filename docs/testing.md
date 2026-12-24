@@ -15,7 +15,7 @@ cargo check -p ludonimbus-core
 cargo test -p ludonimbus-core --lib sync::
 # 专项，约 17 秒。能看到反例的测试程序，从影响表和实际调用方里选
 cargo test -p ludonimbus-core --test local_api --test sync_policy
-# 从 Steam 启动时问用户的那一段，约 10 秒，只在 Linux 和 macOS 上跑：真的启动包装器，假的游戏、窗口和云盘
+# 从 Steam 启动时问用户的那一段，约 40 秒，只在 Linux 和 macOS 上跑：真的启动包装器，假的游戏、窗口和云盘。玩到一半设备睡眠的那条平时不跑，末尾加 -- --ignored，再要 40 秒
 cargo test -p ludonimbus-runner --test launch
 # 相邻入口，约 2 分 40 秒，另加几台设备一起走的检查约一分半。同步改动用这一组，其他改动跑影响表相关行的全部测试程序
 cargo test -p ludonimbus-core --test "sync_*" --test local_api --test saves_missing --test files_not_here --test cloud_import
@@ -99,7 +99,8 @@ Ann launches: uploads a1
 - 缩进的那行是云端：`sky/main` 是一条存档线，`*` 是程序当成最新的一份，括号里的是放在旁边的副本。`waits on Ann: a1` 是还在 Ann 本机等上传的。
 - 步骤后面的 `; at put index: offline` 说的是做到哪个时刻出了什么事，这里是上传索引之前断了网。同名的时刻不止一个时写成 `put index #2`。`fails` 是这一次失败，`held` 是这个文件被别的程序占着，这一步做完之前都读写不了。
 - 一共十五条规则，逐条写在 [rules.rs](../crates/core/tests/sync_checks/rules.rs) 开头。哪一份接着哪一份，由检查自己按玩过和选过的来记，不采信程序的记录。
-- 归 Steam 管的游戏，Steam 会在两场之间换掉存档，也不会说。没有人从头看到尾的那一场，接着哪一份就没有人知道，这时允许多问一次，不允许不问就换。哪些情形算，写在 rules.rs 的 `Model::unseen`。
+- 归 Steam 管的游戏，Steam 会在两场之间换掉存档，也不会说。没有人从头看到尾的那一场，接着哪一份就没有人知道，这时允许多问一次，不允许不问就换。别的游戏只在云端最新的那份和这台上次同步的存档一样、编号不同时才这样：这一场要有人看着，别的设备为那一份放弃的也得说得清，不会就是这台的进度。哪些情形算，写在 rules.rs 的 `Model::unseen` 和 `Model::may_be_given_up`。
+- 要选的时候说的话也查：说两边都改过，就真的都改过；说这台没有新的进度，就真的没有。
 
 ### 查出清单以外的错
 

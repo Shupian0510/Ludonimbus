@@ -94,6 +94,14 @@ impl Vv {
         }
     }
 
+    /// With the first `n` versions of `device` in it, too.
+    pub fn and(mut self, device: &str, n: u64) -> Vv {
+        if n > self.get(device) {
+            self.0.insert(device.to_string(), n);
+        }
+        self
+    }
+
     /// The vector of a new snapshot made on `device` that replaces `bases`
     /// (one base normally; every head when it settles a fork). `floor` is the
     /// highest count this device has used on the line so far, so a count is

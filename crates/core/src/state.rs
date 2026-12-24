@@ -1,6 +1,6 @@
 //! Per-device sync state (`%APPDATA%\Ludonimbus\state.json`).
 
-use crate::cloud::decide::Base;
+use crate::cloud::decide::{Base, WhoChanged};
 use crate::cloud::known::Known;
 use crate::vv::Vv;
 use crate::{lockfile::FileLock, moment, paths, util};
@@ -141,8 +141,13 @@ pub struct GameState {
     pub last_synced_by: String,
     #[serde(skip_serializing_if = "Known::is_empty")]
     pub last_synced_knows: Known,
-    /// What was seen of the last session, for a game whose saves Steam Cloud
-    /// keeps.
+    /// What the line had, of each device up to which version, when the saves
+    /// here were last what this device synced last. None of that can be what is
+    /// played here from then on, brought to another device without Ludonimbus
+    /// (`cloud::lineage`).
+    #[serde(skip_serializing_if = "Vv::is_empty")]
+    pub last_synced_line: Vv,
+    /// What was seen of the last session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watched: Option<Watched>,
     /// Steam Cloud kept the saves until Ludonimbus took them over, they
@@ -150,11 +155,6 @@ pub struct GameState {
     /// was synced last says nothing about them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub was_steams: bool,
-    /// The line's newest version was being put in the place of the saves here,
-    /// and nothing was synced since: the program ended, or couldn't note what
-    /// came of that. They may be that version, or go on from it.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub replacing: bool,
     /// The highest count this device used for itself on the game's save
     /// lines ([`GameState::use_count`]). Lost counts are found again in the
     /// line's snapshots.
@@ -268,8 +268,7 @@ pub struct Unplaced {
     pub files: usize,
 }
 
-/// What was seen of a session of a game whose saves Steam Cloud keeps
-/// (`sync::watched`).
+/// What was seen of a session of a game (`sync::watched`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Watched {
@@ -283,6 +282,9 @@ pub struct Watched {
     /// saw it end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
+    /// The device slept in the middle of it, by the time its end was seen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub slept: bool,
 }
 
 /// When artwork was last picked automatically for a game.
@@ -337,7 +339,8 @@ impl GameState {
         self.counter = self.counter.max(n);
     }
 
-    /// The highest count of this device whose version went up. The others may
+    /// The highest count of this device whose version went up, or that stands
+    /// for saves given up here ([`GameState::count_given_up`]). The others may
     /// be nobody's: a version can be put aside before it goes up. 1.1.1 and
     /// older didn't tell the two apart; from a state of theirs every one used
     /// so far counts as gone up, so that a new version doesn't claim to have
@@ -349,6 +352,18 @@ impl GameState {
     /// The version with the count `n` went up.
     pub fn note_went_up(&mut self, n: u64) {
         self.published = Some(self.went_up().max(n));
+    }
+
+    /// The user gives up saves here that no version has, and nobody can tell
+    /// whose they were: they take this device's next count, after `last`, the
+    /// highest in the line. The versions made here from now on take the place of
+    /// that one, too, so that whoever played those saves and hasn't uploaded them
+    /// is asked (`cloud::lineage`). Returns it.
+    pub fn count_given_up(&mut self, last: u64) -> u64 {
+        let n = self.counter.max(last) + 1;
+        self.use_count(n);
+        self.note_went_up(n);
+        n
     }
 
     /// The files of the version this device is at that are not among the
@@ -377,6 +392,9 @@ pub struct ConflictInfo {
     /// The saves on this device are one more choice.
     #[serde(default = "yes")]
     pub local_is_candidate: bool,
+    /// See [`crate::sync::Outcome::Conflict`].
+    #[serde(default)]
+    pub who_changed: WhoChanged,
 }
 
 fn yes() -> bool {
@@ -479,6 +497,16 @@ mod tests {
         assert_eq!((new.published, new.went_up()), (Some(0), 0));
         let read: GameState = serde_json::from_value(serde_json::to_value(&new).unwrap()).unwrap();
         assert_eq!((read.counter, read.published), (1, Some(0)));
+    }
+
+    /// Saves that are given up here and in no version take the next count after
+    /// this device's own and after what the line has of it. It never goes up
+    /// again for anything else.
+    #[test]
+    fn what_is_given_up_takes_a_count() {
+        let mut g = GameState { counter: 3, published: Some(2), ..GameState::default() };
+        assert_eq!((g.count_given_up(1), g.counter, g.went_up()), (4, 4, 4));
+        assert_eq!((g.count_given_up(9), g.counter, g.went_up()), (10, 10, 10));
     }
 
     #[test]

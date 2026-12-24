@@ -30,7 +30,6 @@ use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime};
 
 static ENV: Mutex<()> = Mutex::new(());
 
@@ -159,14 +158,6 @@ impl Device {
         let path = self.game.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
-    }
-
-    /// The files were all written that long ago.
-    fn written_before(&self, ago: Duration) {
-        for file in ["save/slot1.sav", "profile/user.dat"] {
-            let file = fs::File::options().write(true).open(self.game.join(file)).unwrap();
-            file.set_modified(SystemTime::now() - ago).unwrap();
-        }
     }
 
     fn read(&self, file: &str) -> Option<String> {
@@ -1174,53 +1165,6 @@ fn a_folder_that_cant_be_read_deletes_nothing() {
     assert_eq!(a.status(), Status::Synced);
     assert_eq!(pulled(b.sync()), second);
     assert_eq!(b.read("profile/user.dat").as_deref(), Some("p1"));
-}
-
-/// A memory card with saves of its own is back in A, which synced others since,
-/// and on B the user chose those once more, over what B had. The cloud hasn't
-/// the saves on the card: only the times of the files tell that they weren't
-/// played on from what A synced. They don't go over the choice made on B
-/// without a question, and neither do they when the cloud can't be reached at
-/// first.
-#[test]
-fn saves_that_are_back_dont_go_over_what_another_device_chose() {
-    let _turn = take_turn();
-    for (played_on, offline) in [(false, false), (false, true), (true, false), (true, true)] {
-        let tmp = tempfile::tempdir().unwrap();
-        let store = Shared::default();
-        let (a, b, _first) = two_alike(tmp.path(), &store);
-        a.write("save/slot1.sav", "a2");
-        let second = uploaded(a.sync());
-        store.down(true);
-        b.write("save/slot1.sav", "b2");
-        assert!(matches!(b.background(), Outcome::Queued { .. }));
-        store.down(false);
-        assert!(matches!(b.before_launch(), Outcome::Conflict { .. }));
-        b.take().unwrap();
-        assert_eq!((b.read("save/slot1.sav").as_deref(), b.at() == second), (Some("a2"), false), "the same saves under a newer name");
-
-        // A memory card keeps the time of what was written just now to two
-        // seconds.
-        a.write("save/slot1.sav", "something else");
-        a.written_before(Duration::from_secs(if played_on { 2 } else { 60 }));
-        store.down(offline);
-        let outcome = a.background();
-        store.down(false);
-        match (offline, played_on) {
-            (true, _) => assert!(matches!(outcome, Outcome::Queued { .. }), "{outcome:?}"),
-            (false, true) => assert!(matches!(outcome, Outcome::Uploaded { .. }), "{outcome:?}"),
-            (false, false) => assert!(matches!(outcome, Outcome::Conflict { .. }), "{outcome:?}"),
-        }
-        a.background();
-        let on_b = b.before_launch();
-        match (played_on, offline) {
-            (true, _) => assert!(matches!(on_b, Outcome::Pulled { .. }), "{on_b:?}"),
-            // Both are newest there, and it is asked wherever the game starts.
-            (false, true) => assert!(matches!(on_b, Outcome::Conflict { .. }), "{on_b:?}"),
-            (false, false) => assert!(matches!(on_b, Outcome::UpToDate), "{on_b:?}"),
-        }
-        assert_eq!(b.read("save/slot1.sav").as_deref(), Some(if played_on { "something else" } else { "a2" }));
-    }
 }
 
 /// The user restores an older version, and the program ends when its files are

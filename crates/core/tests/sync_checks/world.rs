@@ -18,9 +18,10 @@ use ludonimbus_core::cloudimport;
 use ludonimbus_core::config::{self, AppConfig, GameEntry};
 use ludonimbus_core::discover::Found;
 use ludonimbus_core::games::{self, FoundChoice};
+use ludonimbus_core::played::Sitting;
 use ludonimbus_core::snapshot::{SnapshotSummary, Trigger};
 use ludonimbus_core::switch::{self, SaveKind};
-use ludonimbus_core::sync::{self, Ctx, Gate, Outcome, Resolution, Seen, Status, StatusReport, Terms};
+use ludonimbus_core::sync::{self, Ctx, Gate, Outcome, Resolution, Seen, Status, StatusReport, Terms, WhoChanged};
 use ludonimbus_core::{moment, paths, pause, saveplaces, state, steam, steamcloud, versions};
 use serde_json::Value;
 use std::cell::RefCell;
@@ -205,6 +206,8 @@ pub struct Asked {
     pub shown: String,
     /// What the user took: `None` when they left it at that.
     pub took: Option<Side>,
+    /// What they are told of how the two came to differ.
+    pub says: Option<WhoChanged>,
     /// What was done then; `None` when it came to no end.
     pub done: Option<Outcome>,
     /// The page showed that in an earlier step.
@@ -237,6 +240,8 @@ pub struct Said {
     pub by_hand: Option<Here>,
     pub stopped: Option<Stop>,
     pub steam: Option<Steam>,
+    /// The launch wrapper started the game, and watches it from here on.
+    pub starts: bool,
     /// What the game left wasn't noted: something came right then.
     pub unnoted: bool,
     /// The version restored.
@@ -566,8 +571,9 @@ impl Device {
         };
         let came = |out: Outcome| {
             // What it says of a question that waits for the user now.
-            if let Outcome::Conflict { cloud, .. } = &out {
-                said.borrow_mut().asked.push(Asked { mine: self.read(), shown: cloud.id.clone(), took: None, done: None, before: false });
+            if let Outcome::Conflict { cloud, who_changed, .. } = &out {
+                let asked = Asked { mine: self.read(), shown: cloud.id.clone(), took: None, says: Some(*who_changed), done: None, before: false };
+                said.borrow_mut().asked.push(asked);
             }
             said.borrow_mut().outcome = Some(out);
         };
@@ -596,25 +602,36 @@ impl Device {
             }
             Act::Launch(side) => {
                 let (ctx, game) = open()?;
-                // Steam brings the saves of a game it keeps; no sync before it.
-                if game.backup_only() {
-                    said.borrow_mut().steam = self.steam_at_launch();
+                let starts = match () {
+                    // Steam brings the saves of a game it keeps; no sync before
+                    // it.
+                    _ if game.backup_only() => {
+                        said.borrow_mut().steam = self.steam_at_launch();
+                        true
+                    }
+                    _ if !game.auto_sync => {
+                        said.borrow_mut().idle = true;
+                        true
+                    }
+                    _ => self.sync(&ctx, &game, *side, Trigger::PreLaunch, said)?,
+                };
+                if starts {
                     let since = Utc::now();
                     *self.since.lock().unwrap() = Some(since);
-                    sync::note_start(&game, since);
-                    return Ok(());
+                    let read = said.borrow().outcome.as_ref().and_then(|out| out.saves_here(key));
+                    match read {
+                        Some(saves) => sync::note_start_as(&game, since, &saves),
+                        None => sync::note_start(&game, since),
+                    }
+                    said.borrow_mut().starts = true;
                 }
-                if !game.auto_sync {
-                    return idle();
-                }
-                self.sync(&ctx, &game, *side, Trigger::PreLaunch, said)?;
             }
             Act::Exit => {
                 let (ctx, game) = open()?;
+                let since = *self.since.lock().unwrap();
+                since.into_iter().for_each(|since| sync::note_end(&game, &Sitting::new(since)));
+                said.borrow_mut().unnoted = moments.came().is_some();
                 if game.backup_only() {
-                    let since = *self.since.lock().unwrap();
-                    since.into_iter().for_each(|since| sync::note_end(&game, since));
-                    said.borrow_mut().unnoted = moments.came().is_some();
                     self.steam_at_exit();
                 }
                 if !game.auto_sync {
@@ -668,7 +685,7 @@ impl Device {
                 let seen = page.local_hash.map(|local| Seen { cloud: head.id.clone(), local });
                 let shown = (page.status, head.id.clone(), seen.clone().map(|s| s.local));
                 if asks {
-                    said.borrow_mut().asked.push(Asked { mine, shown: head.id, took: Some(*side), done: None, before: true });
+                    said.borrow_mut().asked.push(Asked { mine, shown: head.id, took: Some(*side), says: page.who_changed, done: None, before: true });
                 }
                 let choice = match side {
                     Side::Cloud => Resolution::UseCloud(seen),
@@ -829,42 +846,60 @@ impl Device {
 
     /// A sync that can ask which saves to go on from. The user answers for
     /// what they are shown; when that changed meanwhile, they are asked again.
-    /// One they don't wait for asks nothing: the game has started.
-    fn sync(&self, ctx: &Ctx, game: &GameEntry, side: Option<Side>, trigger: Trigger, said: &RefCell<Said>) -> Result<()> {
-        let sync = |choice: Resolution| {
+    /// One they don't wait for asks nothing: the game has started. Before it
+    /// starts they are asked until nothing is left to ask. Whether it starts:
+    /// not when they left a question open.
+    fn sync(&self, ctx: &Ctx, game: &GameEntry, side: Option<Side>, trigger: Trigger, said: &RefCell<Said>) -> Result<bool> {
+        let plays = trigger == Trigger::PreLaunch;
+        // Before a launch, once they chose, the game stays on its line.
+        let sync = |choice: Resolution, asked: bool| {
             let gate = Gate::new();
             *self.gate.lock().unwrap() = Some(gate.clone());
-            let done = sync::sync_with(ctx, game, choice, trigger, &gate);
+            let done = match choice == Resolution::Auto && asked && plays {
+                true => sync::sync_again(ctx, game, &gate),
+                false => sync::sync_with(ctx, game, choice, trigger, &gate),
+            };
             self.gate.lock().unwrap().take();
             anyhow::Ok((done?, !gate.given_up()))
         };
-        let (mut out, mut waits) = sync(Resolution::Auto)?;
-        for _ in 0..3 {
-            said.borrow_mut().outcome = Some(out.clone());
-            let Outcome::Conflict { cloud, local_hash, .. } = &out else { return Ok(()) };
-            if !waits {
-                return Ok(());
+        let (mut out, mut waits) = sync(Resolution::Auto, false)?;
+        for nth in 0..8 {
+            // What the user chose was done right before.
+            if nth == 0 || !matches!(out, Outcome::UpToDate) {
+                said.borrow_mut().outcome = Some(out.clone());
             }
-            said.borrow_mut().asked.push(Asked { mine: self.read(), shown: cloud.id.clone(), took: side, done: None, before: false });
+            let Outcome::Conflict { cloud, local_files, local_hash, who_changed, .. } = &out else { return Ok(true) };
+            if !waits {
+                return Ok(true);
+            }
+            // With none here there is nothing of their own to go on with: the
+            // game starts anew, and a page only has the cloud's.
+            let without = *local_files == 0 && side == Some(Side::Own);
+            let took = side.filter(|_| !without);
+            said.borrow_mut().asked.push(Asked { mine: self.read(), shown: cloud.id.clone(), took, says: Some(*who_changed), done: None, before: false });
             let seen = Some(Seen { cloud: cloud.id.clone(), local: local_hash.clone() });
-            let choice = match side {
-                None => return Ok(()),
+            let choice = match took {
+                None if without && plays => {
+                    sync::play_without(&self.who.key)?;
+                    return Ok(true);
+                }
+                None => return Ok(false),
                 Some(Side::Cloud) => Resolution::UseCloud(seen),
                 Some(Side::Own) => Resolution::UseLocal(seen),
             };
-            let (done, waited) = sync(choice)?;
+            let (done, waited) = sync(choice, true)?;
             if let Some(asked) = said.borrow_mut().asked.last_mut() {
                 asked.done = Some(done.clone());
             }
-            match done {
-                Outcome::Changed { .. } if waited => (out, waits) = sync(Resolution::Auto)?,
-                done => {
-                    said.borrow_mut().outcome = Some(done);
-                    return Ok(());
-                }
+            said.borrow_mut().outcome = Some(done.clone());
+            let changed = matches!(done, Outcome::Changed { .. });
+            let is_done = !changed && !matches!(done, Outcome::Offline { .. } | Outcome::Queued { .. });
+            if !waited || !(changed || (is_done && plays)) {
+                return Ok(true);
             }
+            (out, waits) = sync(Resolution::Auto, true)?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Steam syncs before the game starts. What another device played comes;

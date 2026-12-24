@@ -91,19 +91,19 @@ pub fn runner_sitting(key: &str) -> Option<Sitting> {
     }
 }
 
-/// Whether a wrapper runs the session of the game that began at `since`, and
+/// The session of the game that began at `since`, when a wrapper runs it and
 /// said so only a moment ago ([`MARKER_EVERY`]). A process with its number
 /// isn't enough here: the number may be another program's by now, and inside
 /// Flatpak it says nothing.
-pub(crate) fn wrapper_watches(key: &str, since: DateTime<Utc>) -> bool {
+pub(crate) fn wrapper_watches(key: &str, since: DateTime<Utc>) -> Option<Sitting> {
     watches_at(&marker_file(key), since)
 }
 
-fn watches_at(marker: &Path, since: DateTime<Utc>) -> bool {
+fn watches_at(marker: &Path, since: DateTime<Utc>) -> Option<Sitting> {
     let lately = |t: DateTime<Utc>| Utc::now() - t < chrono::Duration::from_std(MARKER_EVERY * 3).unwrap_or_default();
     match read_marker(marker) {
-        Marker::Read { pid, sitting: Some(s), alive: Some(alive), .. } => s.since == since && lately(alive) && wrapper_alive(pid),
-        _ => false,
+        Marker::Read { pid, sitting, alive: Some(alive), .. } => sitting.filter(|s| s.since == since && lately(alive) && wrapper_alive(pid)),
+        _ => None,
     }
 }
 
@@ -369,16 +369,17 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("celeste.json");
         let since = Utc::now() - chrono::Duration::hours(2);
-        assert!(!watches_at(&path, since));
-        write_marker(&path, "playing", Some(&Sitting::new(since))).unwrap();
-        assert!(watches_at(&path, since));
-        assert!(!watches_at(&path, since - chrono::Duration::hours(3)));
+        assert!(watches_at(&path, since).is_none());
+        let slept = Sitting { since, asleep: chrono::Duration::minutes(90) };
+        write_marker(&path, "playing", Some(&slept)).unwrap();
+        assert_eq!(watches_at(&path, since), Some(slept));
+        assert!(watches_at(&path, since - chrono::Duration::hours(3)).is_none());
         // Terminated: no process has its number any more, or another program does.
         let marker = |pid: u32, quiet: i64| {
             let alive = Utc::now() - chrono::Duration::seconds(quiet);
             let text = serde_json::json!({ "pid": pid, "phase": "playing", "startedAt": since, "asleepSecs": 0, "aliveAt": alive });
             std::fs::write(&path, text.to_string()).unwrap();
-            watches_at(&path, since)
+            watches_at(&path, since).is_some()
         };
         assert!(!marker(4_000_000_000, 0));
         assert!(marker(std::process::id(), 90));

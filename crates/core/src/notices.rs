@@ -12,7 +12,7 @@
 
 use crate::config::{AppConfig, GameEntry};
 use crate::state::{self, State};
-use crate::sync::{Status, StatusReport};
+use crate::sync::{Status, StatusReport, WhoChanged};
 use crate::{catchup, logger, paths, sync, tr, util};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -223,11 +223,23 @@ impl Watch {
             if before.get(key) == Some(id) || (facts.wrapper)(key) || cfg.game(key).is_none() {
                 continue;
             }
-            let device = state.games.get(key).and_then(|g| g.conflict.as_ref()).map(|c| c.cloud_device.clone()).unwrap_or_default();
-            let text = tr!(
-                "{device} 上有新的进度，和这里的不一样，两份都在。在 Ludonimbus 里选用哪一份。",
-                "There is new progress on {device}, which differs from what is here; both are kept. Choose which to use in Ludonimbus."
-            );
+            let Some(conflict) = state.games.get(key).and_then(|g| g.conflict.as_ref()) else { continue };
+            let text = match conflict.who_changed {
+                WhoChanged::Both => tr!(
+                    "{} 上有新的进度，和这里的不一样，两份都在。在 Ludonimbus 里选用哪一份。",
+                    "There is new progress on {}, which differs from what is here; both are kept. Choose which to use in Ludonimbus.",
+                    conflict.cloud_device
+                ),
+                WhoChanged::Cloud => tr!(
+                    "云端有几份不同的进度，这台设备没有新的进度。在 Ludonimbus 里选用哪一份。",
+                    "The cloud has several saves that differ, and there is no new progress on this device. Choose which to use in Ludonimbus."
+                ),
+                WhoChanged::Unknown => tr!(
+                    "云端来自 {} 的存档和这里的不一样，两份都在。在 Ludonimbus 里选用哪一份。",
+                    "The saves from {} in the cloud differ from what is here; both are kept. Choose which to use in Ludonimbus.",
+                    conflict.cloud_device
+                ),
+            };
             out.push((Kind::Conflict, key.clone(), text));
         }
         for key in self.up.difference(facts.up) {
@@ -378,6 +390,7 @@ mod tests {
             detected_at: Utc::now(),
             candidates: Vec::new(),
             local_is_candidate: true,
+            who_changed: WhoChanged::Both,
         });
         let g = GameState { conflict, last_error: error.map(str::to_string), ..Default::default() };
         State { games: [("tale".to_string(), g)].into(), ..Default::default() }
@@ -411,8 +424,17 @@ mod tests {
         let mut gone = cfg();
         gone.games.clear();
         assert!(w.look(&gone, &state(Some("5"), None), t, &facts).is_empty());
-        let (_, key, text) = Watch::new(&state(None, None), Vec::new(), t).look(&cfg(), &state(Some("1"), None), t, &facts).remove(0);
-        assert!(key == "tale" && text.contains("PC"), "{text}");
+        let mut found = state(Some("1"), None);
+        let said = |found: &State| Watch::new(&state(None, None), Vec::new(), t).look(&cfg(), found, t, &facts).remove(0);
+        let (_, key, text) = said(&found);
+        assert!(key == "tale" && text.contains("new progress on PC"), "{text}");
+        // Nothing was played here, or nobody can tell: neither is said to be
+        // new against the other.
+        for (who, says_pc) in [(WhoChanged::Cloud, false), (WhoChanged::Unknown, true)] {
+            found.games.get_mut("tale").and_then(|g| g.conflict.as_mut()).unwrap().who_changed = who;
+            let (_, _, text) = said(&found);
+            assert!(!text.contains("new progress on PC") && text.contains("PC") == says_pc, "{text}");
+        }
     }
 
     #[test]

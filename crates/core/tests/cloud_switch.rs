@@ -83,6 +83,7 @@ fn moving_to_another_cloud() {
             detected_at: now,
             candidates: Vec::new(),
             local_is_candidate: true,
+            who_changed: Default::default(),
         });
         g.last_error = Some("The cloud can't be reached right now".into());
         g.art_pushed = BTreeMap::from([("cover".to_string(), "c1".to_string())]);

@@ -12,9 +12,10 @@ use super::gate::{Gate, GaveUp, Phase, Watched};
 use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
 use super::publish::{flush, flush_ready, publish_aside, ready_to_write, May};
 use super::queue::{make_aside, queue_aside, sent_from_here, stage_local, with_queue, Played, Shot};
-use super::watched::local_in;
-use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, note_replacing, remember_base, Ctx, Outcome};
-use crate::cloud::decide::{self, Action, Base, Local};
+use super::watched::{local_in, steams};
+use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, remember_base, Ctx, Outcome};
+use crate::cloud::decide::{self, Action, Base, Local, WhoChanged};
+use crate::cloud::known::Known;
 use crate::cloud::line::LineView;
 use crate::cloud::saves;
 use crate::cloud::v2::{self, IndexEntry, Manifest, Origin};
@@ -24,7 +25,7 @@ use crate::moment;
 use crate::paths;
 use crate::snapshot::{self, FileEntry, LocalState, SnapshotMeta, SnapshotSummary, Trigger};
 use crate::state::{self, ConflictInfo};
-use crate::vv::Vv;
+use crate::vv::{self, Vv};
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
 use std::borrow::Cow;
@@ -39,6 +40,8 @@ pub(super) struct Question {
     pub(super) local_is_candidate: bool,
     /// [`decide::older_app`].
     pub(super) older_app: Option<String>,
+    /// [`decide::who_changed`].
+    pub(super) who_changed: WhoChanged,
 }
 
 /// One game's save line, opened for a sync.
@@ -54,6 +57,9 @@ pub(super) struct Session<'a> {
     pub(super) gate: Gate,
     /// What came of [`Session::prepare`], for the next [`Session::push`].
     prepared: Option<Result<()>>,
+    /// Saves were given up here that another device may have and the line
+    /// doesn't ([`Session::put_away`]).
+    gave_up: bool,
 }
 
 impl<'a> Session<'a> {
@@ -61,13 +67,13 @@ impl<'a> Session<'a> {
     /// a session reads or writes the cloud for the game.
     pub(super) fn open(ctx: &'a Ctx, cloud: &'a Cloud, game: &'a GameEntry) -> Result<Session<'a>> {
         crate::pause::check()?;
-        Ok(Session { ctx, cloud, game: Cow::Borrowed(game), line: cloud.open(&game.key)?, gate: Gate::default(), prepared: None })
+        Session::over(ctx, cloud, game, cloud.open(&game.key)?)
     }
 
     /// [`Session::open`] with the game's line as the caller just read it.
     pub(super) fn over(ctx: &'a Ctx, cloud: &'a Cloud, game: &'a GameEntry, line: OpenLine) -> Result<Session<'a>> {
         crate::pause::check()?;
-        Ok(Session { ctx, cloud, game: Cow::Borrowed(game), line, gate: Gate::default(), prepared: None })
+        Ok(Session { ctx, cloud, game: Cow::Borrowed(game), line, gate: Gate::default(), prepared: None, gave_up: false })
     }
 
     fn key(&self) -> &str {
@@ -275,6 +281,30 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// Before others take the place of the saves here: keep them beside the
+    /// history ([`Session::protect`]). Returns the version that holds them, and
+    /// what they had in them, as far as it is known ([`decide::in_these`]): what
+    /// takes their place has it in it, or the user gives it up for that.
+    ///
+    /// Where another device may have them and the line doesn't
+    /// ([`decide::are_unheard_of`]), they are counted
+    /// ([`GameState::count_given_up`]), for that device to see in whatever is
+    /// made here from now on.
+    pub(super) fn put_away(&mut self, local: &LocalState) -> Result<(Option<String>, Known)> {
+        let st = state::game(self.key());
+        let was = local_in(&self.game, local, &st, &self.line.view);
+        let mut had = decide::in_these(&was, &self.line.view);
+        let back = self.protect(local, Trigger::PreRestore)?;
+        if decide::are_unheard_of(&was, steams(&self.game, &st), &self.line.view) {
+            let own = self.ctx.device().0;
+            let last = vv::max_count(self.line.view.snapshots.iter().map(|s| &s.vv), own);
+            let n = state::update_game(self.key(), |g| g.count_given_up(last))?;
+            had.add(own, n, n);
+            self.gave_up = true;
+        }
+        Ok((back, had))
+    }
+
     /// Replace the saves here with version `id`. Once the waiting is given
     /// up ([`Gate`]) the saves stay as they are, however far the download
     /// got.
@@ -323,10 +353,7 @@ impl<'a> Session<'a> {
             }
         };
         self.gate.check()?;
-        // It is in `id`, or the user gave it up for that.
-        let was = local_in(&self.game, local, &state::game(self.key()), &self.line.view);
-        let replaced = decide::in_these(&was, &self.line.view);
-        let back = self.protect(local, Trigger::PreRestore)?;
+        let (back, replaced) = self.put_away(local)?;
         self.gate.check()?;
         let game = placed.clone().unwrap_or_else(|| self.game.clone().into_owned());
         let how = snapshot::Restore { scanned: meta.scanned.as_ref(), keep_places, only_missing: false };
@@ -370,9 +397,6 @@ impl<'a> Session<'a> {
         let result = saves::fetch(&store, &self.line.place, &self.line.view, manifest, only.as_deref(), &files, &work.join("packs"))
             // Whoever waited may have stopped while it downloaded.
             .and_then(|_| if self.gate.start_applying() { Ok(()) } else { Err(GaveUp.into()) })
-            // An older one is put here because the user restores it, and is
-            // to go over all the others.
-            .and_then(|_| if how.keep_places { note_replacing(self.key(), &manifest.content_hash) } else { Ok(()) })
             .and_then(|_| snapshot::apply_dir(&files, wanted, how, game));
         let _ = moment::remove_dir_all(&work);
         if let Some(missing) = result.as_ref().err().and_then(packs::missing_pack) {
@@ -418,7 +442,7 @@ impl<'a> Session<'a> {
                 Err(e) if packs::missing_pack(&e).is_some() && tried.len() < 3 => {
                     log(format!("{}: {id} can't be fetched ({e:#}); the saves here stay", self.key()));
                     tried.push(id.clone());
-                    let seen = with_queue(&self.line.view, &self.line.place, self.key(), self.ctx.device().0)?;
+                    let seen = with_queue(&self.line.view, &self.line.place, self.key(), Some(&*self.game), self.ctx.device().0)?;
                     match holding(decide::decide(loc, &seen), loc, &seen) {
                         Action::Pull { id: next } if !tried.contains(&next) => id = next,
                         _ if local.is_empty() => return Ok(Outcome::NothingToSave),
@@ -454,7 +478,7 @@ impl<'a> Session<'a> {
     /// playing (`launching`) a cloud that needs upgrading first gets the
     /// version after the game, as with any upload then.
     pub(super) fn make_current(&mut self, from: &str, trigger: Trigger, launching: bool) -> Result<Option<Outcome>> {
-        if self.line.view.head().is_some_and(|h| h.id == from) {
+        if self.line.view.head().is_some_and(|h| h.id == from) && !self.has_to_say_so(from, &self.line.view) {
             return Ok(None);
         }
         let local = self.local()?;
@@ -463,22 +487,33 @@ impl<'a> Session<'a> {
         self.push_copy(from, &local, push, trigger, launching)
     }
 
+    /// Whether `id` has to be made newest once more although it is that, for
+    /// the others to hear that the user took it over saves the line doesn't
+    /// have: it is a copy, and the device those are from, which is at the one it
+    /// was made of, takes it for the same ([`decide::went_on_from`]). One that
+    /// is at `id` itself goes on from that in any case.
+    fn has_to_say_so(&self, id: &str, line: &LineView) -> bool {
+        self.gave_up && decide::is_a_copy(id, line)
+    }
+
     /// After the user took version `id` over the saves that were here
     /// (`was`), and [`Session::pull`] brought it: when those stand for a
     /// newest version themselves ([`decide::mine`]), `id` becomes the newest
     /// over that one too, so that the other devices aren't asked the same
     /// again. Any other newest version stays one: the user didn't see it. That
     /// goes for the one this device was at as well when no saves were here: what
-    /// the user saw is that there are none.
-    pub(super) fn settle_on(&mut self, id: &str, was: &Local, over: &[Vv], launching: bool) -> Result<Option<Outcome>> {
-        if was.content_hash.is_none() {
-            return Ok(None);
-        }
-        let view = &self.line.view;
+    /// the user saw is that there are none. So it does when the others have to
+    /// hear of the saves given up ([`Session::has_to_say_so`]).
+    ///
+    /// `view`: the line as it was compared, with what waits here. A choice
+    /// before this one may wait, too, and what the user gave up then isn't to
+    /// come back when both are uploaded.
+    pub(super) fn settle_on(&mut self, id: &str, was: &Local, view: &LineView, over: &[Vv], launching: bool) -> Result<Option<Outcome>> {
         let stands_for = |line: &LineView| decide::mine(was, line).map(|h| h.id.clone());
         // One that misses a pack isn't asked about, but counts again as soon
         // as somebody puts that back.
-        let Some(mine) = stands_for(&view.usable()).or_else(|| stands_for(view)).filter(|mine| mine != id) else { return Ok(None) };
+        let mine = stands_for(&view.usable()).or_else(|| stands_for(view)).filter(|mine| mine != id);
+        let Some(mine) = mine.or_else(|| self.has_to_say_so(id, view).then(|| id.to_string())) else { return Ok(None) };
         let local = self.local()?;
         let loc = local_of(&local, &state::game(self.key()));
         let mut push = decide::over(&loc, view, &mine);
@@ -515,7 +550,7 @@ impl<'a> Session<'a> {
     /// The saves here and the line went apart: note what the user has to
     /// choose between, for whoever shows it.
     pub(super) fn conflict(&mut self, local: &LocalState, question: Question, trigger: Trigger) -> Result<Outcome> {
-        let Question { about, candidates, local_is_candidate, older_app } = question;
+        let Question { about, candidates, local_is_candidate, older_app, who_changed } = question;
         // After playing, make sure the new local saves reach the cloud right
         // away even though the user still has to choose.
         if local_is_candidate && matches!(trigger, Trigger::AutoExit | Trigger::Passive) {
@@ -535,6 +570,7 @@ impl<'a> Session<'a> {
                 detected_at: Utc::now(),
                 candidates,
                 local_is_candidate,
+                who_changed,
             });
         })?;
         log(format!("{}: conflict with {} from {}", self.key(), newest.id, newest.device_name));
@@ -545,6 +581,7 @@ impl<'a> Session<'a> {
             local_at: local.modified(),
             cloud: newest,
             older_app,
+            who_changed,
         })
     }
 }

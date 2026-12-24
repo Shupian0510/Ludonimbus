@@ -496,6 +496,22 @@ pub struct Info {
     /// older, or is kept beside the history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knows: Option<Known>,
+    /// The saves of this device's versions with the counts from this one up to
+    /// the version's own were each seen to go on from the version they name,
+    /// from the start of the session to its end, or are that one's still.
+    /// Without it nobody saw where they come from. They may have been brought
+    /// here (Steam Cloud, a memory card, copied files) from a device that has
+    /// them under no name yet ([`super::lineage`]).
+    #[serde(default, deserialize_with = "if_known", skip_serializing_if = "Option::is_none")]
+    pub watched: Option<u64>,
+    /// Which versions there were already when these saves came to be, where this
+    /// one takes the place of more than those: its user gave the others up for
+    /// it, in a question or by going back to an older one. Any of them may be
+    /// what another device played on from these very saves, before they had a
+    /// name ([`super::lineage`]). Without it nothing was given up for this
+    /// version itself.
+    #[serde(default, deserialize_with = "if_known", skip_serializing_if = "Option::is_none")]
+    pub before: Option<Vv>,
     /// [`SAW`] is here.
     #[serde(flatten)]
     pub extra: Extra,
@@ -508,10 +524,19 @@ impl Info {
     }
 }
 
-/// In [`Info`] of a version that names none it went on from
-/// ([`Manifest::parent`]): the content its saves were seen to go on from. No
-/// version its device knew had that: the line couldn't be read, or Steam
-/// Cloud was faster than the other device's upload.
+/// Nothing where something else is written: that is no reason not to read the
+/// version.
+fn if_known<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
+}
+
+/// In [`Info`]: the content that the saves of a version were seen to go on
+/// from, by a program that watched the session.
+///
+/// Of a version that waits on its device that is how sure it is that they went
+/// on from the one it names ([`Manifest::parent`]). In the cloud only one that
+/// names none has it. No version its device knew had that content: the line
+/// couldn't be read, or Steam Cloud was faster than the other device's upload.
 const SAW: &str = "saw";
 
 /// Where a snapshot made by restoring, copying or converting came from.
@@ -581,6 +606,12 @@ impl Manifest {
 
     pub fn set_knows(&mut self, knows: Option<Known>) {
         self.info = Info::that_knows(self.info.take(), knows);
+    }
+
+    /// [`Info::watched`] and [`Info::before`].
+    pub fn set_came_from(&mut self, watched: Option<u64>, before: Option<Vv>) {
+        let info = Info { watched, before, ..self.info.take().unwrap_or_default() };
+        self.info = Some(info).filter(|info| *info != Info::default());
     }
 
     /// [`SAW`].
@@ -802,6 +833,11 @@ impl IndexEntry {
         self.info.as_ref()?.knows.as_ref()
     }
 
+    /// [`Info::watched`].
+    pub fn watched(&self) -> Option<u64> {
+        self.info.as_ref()?.watched
+    }
+
     /// Marked as missing a pack: no device takes it until the pack is back.
     pub fn is_incomplete(&self) -> bool {
         self.incomplete.is_some()
@@ -1007,6 +1043,8 @@ mod tests {
         let knows = serde_json::from_value(json!({ "d-a": [[1, 3]], "d-b": [[7, 7]] })).unwrap();
         let mut m = Manifest { id: "01J".into(), device_id: "d-a".into(), vv: Vv::next([], "d-a", 2), content_hash: "c".into(), ..Manifest::default() };
         m.set_knows(Some(knows));
+        let before = Vv::next([], "d-b", 6);
+        m.set_came_from(Some(2), Some(before.clone()));
         m.set_saw(Some("s"));
         assert_eq!(m.summary().info, m.info);
 
@@ -1016,12 +1054,16 @@ mod tests {
         entry.as_object_mut().unwrap().retain(|field, _| of_1_1_1.split(' ').any(|known| known == field));
         let entry: IndexEntry = serde_json::from_value(entry).unwrap();
         assert!(entry.knows().is_some() && entry.knows() == m.knows());
-        assert!(entry.info.is_some() && entry.info == m.info);
+        assert_eq!((entry.watched(), entry.info.as_ref().unwrap().before.as_ref()), (Some(2), Some(&before)));
+        assert_eq!(entry.info, m.info);
         // What another version wrote there keeps nobody from reading the rest.
         let mut odd = serde_json::to_value(&m).unwrap();
         odd["info"]["saw"] = json!(7);
+        odd["info"]["watched"] = json!({ "from": 2 });
+        odd["info"]["before"] = json!("then");
         let odd: Manifest = serde_json::from_value(odd).unwrap();
-        assert_eq!((odd.saw(), odd.knows()), (None, m.knows()));
+        assert_eq!((odd.saw(), odd.summary().watched(), odd.knows()), (None, None, m.knows()));
+        assert_eq!(odd.info.unwrap().before, None);
 
         // One beside the history says nothing of it, and what the saves say
         // about themselves stays.
@@ -1030,6 +1072,7 @@ mod tests {
         let farm = Info { title: Some("Farm".into()), ..Info::default() };
         m.info.as_mut().unwrap().title = farm.title.clone();
         m.set_knows(None);
+        m.set_came_from(None, None);
         assert_eq!(m.info, Some(farm));
         m.info = None;
         m.set_knows(None);

@@ -8,7 +8,7 @@
 // opens the game.
 import { useState } from "react";
 import { api, errorText, type Overview, seenOf, type StatusReport } from "../api";
-import { bytes, outcomeText } from "../format";
+import { bytes, conflictWords, outcomeText } from "../format";
 import { msg, useT } from "../i18n";
 import { takeable } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
@@ -86,7 +86,7 @@ function CloudStep({ check, onTake, onCompare }: { check?: StatusReport; onTake:
           </Button>
         }
       >
-        <span>{check.olderApp ? t.game.unsure.title : s.cloudBoth}</span>
+        <span>{conflictWords(check).title}</span>
         <Hint text={s.cloudBothHint} />
         {from}
       </Step>

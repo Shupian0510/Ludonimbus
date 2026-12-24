@@ -24,12 +24,13 @@ export function Prompt({ request, platforms = {} }: { request: PromptRequest; pl
 function Compare({ compare, platforms }: { compare: PromptCompare; platforms: Record<string, PlatformMark> }) {
   const t = useT();
   const { there, here } = compare;
-  // Another version's progress goes from there to here; in a conflict neither
-  // is offered, both weigh the same and the newer one only has its badge.
-  const offer = there.newer && !compare.conflict;
+  // What is there goes to here: another version's newer progress, or the
+  // cloud's when there are no saves here. In a conflict neither is offered,
+  // both weigh the same and the newer one only has its badge.
+  const offer = !compare.conflict;
   const side = (s: PromptSide, mine: boolean, other?: PromptSide | null): Side => ({
     name: s.name,
-    byPlace: compare.conflict,
+    byPlace: compare.byPlace,
     role: mine ? "local" : "cloud",
     mark: platforms[s.platform],
     device: s.device,
@@ -41,12 +42,12 @@ function Compare({ compare, platforms }: { compare: PromptCompare; platforms: Re
     files: s.files,
     newer: s.newer,
     plain: compare.conflict,
-    tag: mine && offer ? t.sources.here : undefined,
+    tag: mine && offer && !compare.byPlace ? t.sources.here : undefined,
   });
   return (
     <SaveCompare
       there={side(there, false, here)}
-      here={here ? side(here, true, there) : { name: t.sources.here, empty: true }}
+      here={here ? side(here, true, there) : { name: compare.byPlace ? t.game.localSide : t.sources.here, role: "local", empty: true }}
       arrow={offer}
     />
   );

@@ -632,6 +632,7 @@ function report(key: string, status: StatusReport["status"], files: number, size
     lastSyncAt: list[0]?.createdAt ?? null,
     pending: 0,
     checkedAt: new Date().toISOString(),
+    ...(status === "conflict" ? { whoChanged: "both" as const } : {}),
   };
 }
 
@@ -642,8 +643,16 @@ const checks: Record<string, StatusReport> = {
   "ryujinx-0100e65002bb8000": { ...report("ryujinx-0100e65002bb8000", "cloudNewer", 4, 398000), tooNew: "1.6.15" },
 };
 if (!mockScene) checks["slay-the-spire"] = { ...report("slay-the-spire", "synced", 6, 48200), incomplete: true };
-// Asked only because the other device's Ludonimbus is too old to say what its saves went on from.
-if (mockScene === "game-detail-conflict-older") checks["bloodborne-lantern"] = { ...report("bloodborne-lantern", "conflict", 16, 15309618), olderApp: "GPD-Win-Mini" };
+// What else a conflict can be: only the cloud's saves differ, none are here, nobody can tell who changed them, or
+// that because the other device's Ludonimbus is too old to say what its saves went on from.
+const mockConflicts: Record<string, Partial<StatusReport>> = {
+  apart: { whoChanged: "cloud" },
+  none: { whoChanged: "cloud", localFiles: 0, localSize: 0, localHash: "empty", localAt: undefined },
+  unsure: { whoChanged: "unknown" },
+  older: { whoChanged: "unknown", olderApp: "GPD-Win-Mini" },
+};
+const mockConflict = /^(?:game-detail|handheld)-conflict-(\w+)$/.exec(mockScene)?.[1];
+if (mockConflict) Object.assign(checks["bloodborne-lantern"], mockConflicts[mockConflict]);
 // One of the folders the game keeps its saves in is gone: the others are here.
 if (mockScene === "game-detail-missing") checks["zelda-oot-longshot"] = { ...report("zelda-oot-longshot", "savesMissing", 11, 1048576), missing: ["E:\\Games\\Longshot\\save"] };
 
@@ -826,7 +835,7 @@ const overview: Overview = {
     }),
     game("bloodborne-lantern", "Bloodborne", 4000695018, L("Lantern Engine（shadPS4）", "Lantern Engine (shadPS4)"), "C:\\Users\\me\\Desktop\\Switch\\Bloodborne\\BloodbornePC\\Bloodborne.exe", ["{install}/user/savedata/1/CUSA00207/**"], {
       art: { cover: art(4000695018, "p.png"), wide: null, hero: art(4000695018, "_hero.jpg"), logo: art(4000695018, "_logo.png"), icon: art(4000695018, "_icon.png") },
-      conflict: { cloudId: "01BB2", cloudDevice: "GPD-Win-Mini", cloudCreatedAt: ago(300), localHash: "y", detectedAt: ago(10), localIsCandidate: true },
+      conflict: { cloudId: "01BB2", cloudDevice: "GPD-Win-Mini", cloudCreatedAt: ago(300), localHash: "y", detectedAt: ago(10), localIsCandidate: true, whoChanged: "both" },
     }),
     game("celeste", "Celeste", 0, "", "D:\\Games\\Celeste\\Celeste.exe", ["{data}/Saves/**"], {
       adapter: null,
@@ -1943,9 +1952,9 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const own = snapshots[key]?.[0];
       if (!args.on || !cloud || !own) return delay<Outcome>({ kind: "upToDate" }, 900);
       syncedId[key] = own.id;
-      const now = { ...report(key, "conflict", own.fileCount, own.totalSize), head: cloud };
+      const now: StatusReport = { ...report(key, "conflict", own.fileCount, own.totalSize), head: cloud, whoChanged: "both" };
       checks[key] = now;
-      return delay<Outcome>({ kind: "conflict", localFiles: now.localFiles, localSize: now.localSize, localHash: now.localHash ?? "", localAt: now.localAt ?? null, cloud, olderApp: null }, 900);
+      return delay<Outcome>({ kind: "conflict", localFiles: now.localFiles, localSize: now.localSize, localHash: now.localHash ?? "", localAt: now.localAt ?? null, cloud, whoChanged: "both", olderApp: null }, 900);
     }
     case "set_auto_sync": {
       const g = overview.games.find((x) => x.key === key);
@@ -2334,13 +2343,15 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "launch_mode": {
       // Browser preview: `?handheld` opens the handheld view, `?prompt` a launch question
-      // (`?prompt=newer`: another version has newer progress, as the wrapper asks it).
+      // (`?prompt=newer`: another version has newer progress, as the wrapper asks it;
+      // `?prompt=apart`, `none`, `unsure`, `older`: a conflict as in `mockConflicts`).
       const q = new URLSearchParams(location.search);
       // Scenes for the docs screenshots: the questions as windows on the desktop, the handheld game screen.
-      if (mockScene === "prompt-newer") q.set("prompt", "newer");
-      if (mockScene === "prompt-conflict") q.set("prompt", "conflict");
-      if (mockScene.startsWith("prompt-")) q.set("window", "");
-      if (mockScene === "handheld-game" || mockScene === "handheld-unplaced" || updateScene) q.set("handheld", "");
+      if (mockScene.startsWith("prompt-")) {
+        q.set("prompt", mockScene.replace(/^prompt-(conflict-)?/, ""));
+        q.set("window", "");
+      }
+      if (mockScene === "handheld-game" || mockScene === "handheld-unplaced" || mockScene.startsWith("handheld-conflict") || updateScene) q.set("handheld", "");
       const dialog = q.has("window");
       if (q.get("prompt") === "newer")
         return delay<LaunchInfo>({
@@ -2363,6 +2374,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
               // The same files in other folders.
               convert: "",
               notes: [],
+              byPlace: false,
               conflict: false,
             },
             dialog,
@@ -2371,28 +2383,74 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           installed: false,
           updated: null,
         });
-      if (q.has("prompt"))
+      if (q.has("prompt")) {
+        // As the launch wrapper asks it (`ask_which`): what it says of the two, and with none here the cloud's as an offer.
+        const kind = q.get("prompt") ?? "";
+        const none = kind === "none";
+        const both = !(kind in mockConflicts);
+        const title = none
+          ? L("本机没有存档", "No saves on this PC")
+          : both
+            ? L("存档冲突", "Save conflict")
+            : kind === "apart"
+              ? L("云端有几份不同的进度", "Different saves in the cloud")
+              : L("两边的存档不一样", "The saves differ");
+        const differ = none
+          ? L("本机没有「Bloodborne」的存档，云端有。", "This PC has no saves of \"Bloodborne\"; the cloud does.")
+          : both
+            ? L("「Bloodborne」的存档在本机和云端都有新的改动。", "Both this PC and the cloud have new changes to the saves of \"Bloodborne\".")
+            : kind === "apart"
+              ? L("「Bloodborne」在云端有几份不同的进度，本机没有新的进度。", "The cloud has several saves of \"Bloodborne\" that differ, and there is no new progress on this PC.")
+              : L("「Bloodborne」的存档在本机和云端不一样。", "The saves of \"Bloodborne\" on this PC and in the cloud differ.");
+        const notes: Record<string, string> = {
+          none: L(
+            "云端有几份不同的进度，这是其中一份，选了以后会接着问其他的。",
+            "The cloud has several saves that differ. This is one of them; once you pick it, you are asked about the others.",
+          ),
+          unsure: L("看不出这两份是不是接着同一份玩的。", "Nobody can tell whether one of these went on from the other."),
+          older: L(
+            "「GPD-Win-Mini」传存档时用的是旧版本的 Ludonimbus，看不出云端这份是不是接着这台设备的进度玩的。更新「GPD-Win-Mini」上的 Ludonimbus，以后就不会再因为这个问。",
+            "GPD-Win-Mini uploaded saves with an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Once Ludonimbus is updated on GPD-Win-Mini, you won't be asked for that reason again.",
+          ),
+        };
         return delay<LaunchInfo>({
           mode: "prompt",
           prompt: {
-            title: L("Ludonimbus · 存档冲突", "Ludonimbus · Save conflict"),
-            text: L(
-              "「Bloodborne」的存档在本机和云端都有新的改动。\n\n云端：GPD-Win-Mini 于 2026-11-24 21:30 保存（16 个文件，14.6 MB）\n本机：16 个文件，14.6 MB\n\n请选择这次要使用哪一份。没选的那份也会留在「存档」里，随时可以设回去。",
-              "Both this PC and the cloud have new changes to the saves of \"Bloodborne\".\n\nCloud: saved by GPD-Win-Mini at 2026-11-24 21:30 (16 files, 14.6 MB)\nThis PC: 16 files, 14.6 MB\n\nChoose which one to use this time. The other one stays under Saves and can be made current again at any time.",
-            ),
-            level: "warn",
+            title: `Ludonimbus · ${title}`,
+            text: `${differ}\n\n${
+              none
+                ? L("请选择这次怎样开始。", "Choose how to start this time.")
+                : L(
+                    "云端：GPD-Win-Mini 于 2026-11-24 21:30 保存（16 个文件，14.6 MB）\n本机：16 个文件，14.6 MB\n\n请选择这次要使用哪一份。没选的那份也会留在「存档」里，随时可以设回去。",
+                    "Cloud: saved by GPD-Win-Mini at 2026-11-24 21:30 (16 files, 14.6 MB)\nThis PC: 16 files, 14.6 MB\n\nChoose which one to use this time. The other one stays under Saves and can be made current again at any time.",
+                  )
+            }`,
+            level: none ? "info" : "warn",
             buttons: [
-              { id: "cloud", label: L("使用云端存档", "Use cloud saves"), key: "a", detail: L("本机现在的存档会先保留，可以撤销", "This PC's saves are kept first; you can undo it") },
-              { id: "local", label: L("使用本机存档", "Use this PC's saves"), key: "x", detail: L("云端那份留在「存档」里，可以再设为当前", "The cloud's stays under Saves; you can make it current again") },
+              {
+                id: "cloud",
+                label: L("使用云端存档", "Use cloud saves"),
+                key: "a",
+                detail: none ? L("云端这份会写到本机", "The cloud's saves are written to this PC") : L("本机现在的存档会先保留，可以撤销", "This PC's saves are kept first; you can undo it"),
+              },
+              {
+                id: "local",
+                label: none ? L("不用存档，直接玩", "Play without saves") : L("使用本机存档", "Use this PC's saves"),
+                key: "x",
+                detail: L("云端那份留在「存档」里，可以再设为当前", "The cloud's stays under Saves; you can make it current again"),
+              },
               { id: "cancel", label: L("暂不启动", "Don't start"), key: "b" },
             ],
-            // As the launch wrapper asks it: the same facts on both, the one written later marked by its badge only.
+            // The same facts on both, the one written later marked by its badge only.
             compare: {
               there: { name: L("云端", "Cloud"), platform: "emu:shadps4", device: "GPD-Win-Mini", at: ago(300), playtime: 40 * 3600, size: 15309618, files: 16, newer: false },
-              here: { name: L("本机", "This PC"), platform: "emu:shadps4", device: "DESKTOP-MAIN", at: ago(40), playtime: 40.5 * 3600, size: 15309618, files: 16, newer: true },
+              here: none
+                ? null
+                : { name: L("本机", "This PC"), platform: "emu:shadps4", device: "DESKTOP-MAIN", at: ago(40), playtime: 40.5 * 3600, size: 15309618, files: 16, newer: true },
               convert: "",
-              notes: [],
-              conflict: true,
+              notes: notes[kind] ? [notes[kind]] : [],
+              byPlace: true,
+              conflict: !none,
             },
             dialog,
           },
@@ -2400,6 +2458,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           installed: false,
           updated: null,
         });
+      }
       // `?installed`: the AppImage just installed itself (Linux); `?updated`: an update was installed in the app.
       return delay<LaunchInfo>({
         mode: q.has("handheld") ? "handheld" : "desktop",

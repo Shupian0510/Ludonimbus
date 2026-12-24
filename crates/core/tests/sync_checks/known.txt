@@ -79,6 +79,18 @@ Ann: Pc sky
   Ann exits
   Bob launches
 
+#369 和另一种版本共用一条存档线，也会多问。存档的位置跟着改成对方的以后，同一份存档还会当成两份来问
+breaks: Question
+Ann: Pc sky
+* Bob: Snes9x sky
++ Bob: Snes9x sky-9
+  Ann looks
+  Ann plays a1
+  Ann exits; at lock state.lock: fails
+  Bob plays b2
+  Bob exits
+  Ann exits
+
 #369 换了一种模拟器的第三台，编号相同时直接用前一种模拟器的存档，编号不同时要等用户选
 breaks: Differs
 The ids change nothing.
@@ -144,6 +156,16 @@ Ann: Pc sky
   Ann exits
   Ann puts the card back
   Ann launches
+
+#375 页面也说盘上的旧存档较新
+breaks: Page
+Ann: Pc sky
+  Ann plays a1
+* Ann takes the card out
+  Ann plays a2
+  Ann exits
+  Ann puts the card back
+  Ann looks
 
 #377 恢复或取回存档时程序被结束或断电，混合的、空的存档会不问就传成最新
 breaks: Mixed
@@ -226,6 +248,48 @@ Bob: Pc sky
 * Bob restores a1; at remove a.sav.lnold #?: the program ends
   Bob launches
 
+#377 恢复旧存档，文件换好以后同步记录正被占着，记不下来，报了错，恢复的那一份也没有成为最新，下次启动又被换掉
+breaks: Replaced
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a3
+  Ann exits
+* Bob restores a1; at lock state.lock: held
+  Bob launches
+
+#377 这时同步记录恰好读不出一次，也一样
+breaks: Replaced
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a3
+  Ann exits
+* Bob restores a1; at read state.json #?: held
+  Bob launches
+
+#377 存档归 Steam 的，恢复到这一步被结束，页面也说云端的较新
+breaks: Page
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+* Bob restores a1; at remove a.sav.lnold #?: the program ends
+  Bob looks
+
+#377 恢复到一半程序被结束，下一次又恰好读不出同步记录：只换了一半的存档也等着上传
+breaks: Mixed
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+* Ann restores a1; at swap a.sav: the program ends
+* Ann exits; at read state.json #?: held
+
 #378 两台都有新进度、还没人选过时，没有新进度的第三台也被问，只列出其中一台的
 breaks: Question
 Ann: Pc sky
@@ -254,60 +318,9 @@ Bob: Eden sky
   Bob plays b2
   Bob exits
   Bob turns Switch off
+  Bob launches
   Bob plays b3
 * Bob turns Switch on
-
-#380 没有新进度时断网点了「备份」，联网以后被当成另一份新进度
-breaks: Question
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-  Ann exits
-  Ann goes offline
-* Ann keeps its saves
-  Bob launches
-  Bob plays b2
-  Bob exits
-  Ann comes online
-  Ann launches
-
-#380 联网以后，这份旧的排到了最新
-breaks: Older
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-  Ann exits
-  Bob launches
-  Bob plays b2
-  Bob exits
-  Ann goes offline
-* Ann keeps its saves
-  Ann comes online
-  Ann works in the background
-
-#380 点「备份」点到一半断了网，也被当成另一份新进度
-breaks: Question
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-  Ann exits
-  Bob launches
-  Bob plays b2
-  Bob exits
-* Ann keeps its saves; at read index: fails
-  Ann launches
-
-#380 点到一半断了网的，也排到最新
-breaks: Older
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-  Ann exits
-  Bob launches
-  Bob plays b2
-  Bob exits
-* Ann keeps its saves; at read index: fails
-  Ann works in the background
 
 #381 从云端列表里添加的游戏，接不上 Switch 的存档
 breaks: Apart
@@ -464,6 +477,21 @@ Bob: Pc sky
   Ann exits
 * Bob launches; at get pack: Bob turns auto-sync off
 
+#357 启动的时候正好换了存档文件夹，读成本机没有存档，拿这台自己传过的那份来问
+breaks: Question
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob comes online
+  Ann plays a3
+  Ann exits
+* Bob launches; at read state.json: Bob picks the folder with b8
+
 #393 存档文件夹恰好读不出一次，就当成存档不见了，还没有传过的那份不问就被换掉
 breaks: Replaced
 Ann: Pc sky
@@ -471,6 +499,16 @@ Ann: Pc sky
   Ann exits
   Ann plays a2
 * Ann launches; at read the saves: fails
+
+#393 选了「同步」的 Steam 游戏玩完时读不出一次，当成存档不见了，拿这台自己传过的那份来问
+breaks: Question
+Ann: Steam sky, synced
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+* Ann exits; at read the saves: fails
 
 #393 恢复旧存档前读不出一次，还没有传过的那份没有留下来，就被换掉
 breaks: Lost
@@ -514,6 +552,24 @@ Ann: Ryujinx sky
   Ann plays a1
 * Ann looks; at read portable/bis/system/save/<name>/0/imkvdb.arc: fails
 
+#398 存档没了以后从头开始玩，原来的进度不问就被新开的这一局换掉
+breaks: Anew
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+* Ann deletes its saves
+  Ann plays a2
+  Ann exits
+
+#398 存档卡拿掉的时候从头开始玩，也一样
+breaks: Anew
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+* Ann takes the card out
+  Ann plays a2
+  Ann exits
+
 #399 第一次找 Steam 装在哪里时，设置文件恰好读不出，之后一直当成没有装 Steam，页面一直出错
 breaks: Page
 Ann: Steam sky
@@ -553,3 +609,14 @@ Bob: Pc sky
   Bob launches
 * Bob picks the folder with b2
   Bob looks
+
+#402 换过存档文件夹以后第一次启动，「留哪一份」同样的问题连着问两遍
+breaks: Choice
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+* Bob exits; at after put version #?: offline
+* Bob picks the folder with b2
+  Bob launches, keeps its own

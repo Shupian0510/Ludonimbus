@@ -78,11 +78,11 @@ impl StartOver {
             g.last_synced_vv = Vv::new();
             g.last_synced_by = String::new();
             g.last_synced_knows = Known::default();
+            g.last_synced_line = Vv::new();
             // None of its versions went up where it comes to.
             g.published = Some(0);
             g.watched = None;
             g.was_steams = false;
-            g.replacing = false;
             g.last_synced_device = None;
             g.last_sync_at = None;
             g.line = None;
@@ -339,7 +339,7 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
     }
     let local = s.local()?;
     let before = state::game(&game.key).last_synced_id;
-    let back = s.protect(&local, Trigger::PreRestore)?;
+    let (back, had) = s.put_away(&local)?;
     let manifest = saves::manifest(cloud.files(), &place, &view, id)?;
     let meta = SnapshotMeta::of(&manifest, &game.key, None);
     let all = meta.files.clone();
@@ -379,7 +379,8 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
         None => carrying_from(Some(cloud), game, Some((&place, &view)), &manifest, &left_out, &[], true, snapshot::local_state(game)?)?,
     };
     let loc = local_of(&after, &state::game(&game.key));
-    let Action::Push { bases, parent, knows } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
+    let Action::Push { bases, parent, mut knows } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
+    knows.join(&had);
     let origin = Origin { game: place.game.clone(), line: place.line.clone(), snapshot: id.to_string(), how: "copy".to_string(), extra: v2::Extra::new() };
     let played = Played::Was(target.playtime());
     let outcome = s.push(&after, Shot { bases, knows, parent, trigger: Some(Trigger::Restore), origin: Some(origin), played, ..Shot::default() }, false)?;

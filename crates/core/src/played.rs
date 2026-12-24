@@ -126,11 +126,11 @@ pub struct Look {
 }
 
 impl Look {
-    /// The sessions of [`Look::ended`] that have only just ended, by their game
-    /// and when they began. None after a gap (the device slept, or another
-    /// program looked instead): they may have been over since any time in it.
-    pub fn just_ended(&self) -> impl Iterator<Item = (&str, DateTime<Utc>)> {
-        self.ended.iter().filter(|_| self.steady).map(|(key, sitting, _)| (key.as_str(), sitting.since))
+    /// The sessions of [`Look::ended`] that have only just ended, by their game.
+    /// None after a gap (the device slept, or another program looked instead):
+    /// they may have been over since any time in it.
+    pub fn just_ended(&self) -> impl Iterator<Item = (&str, &Sitting)> {
+        self.ended.iter().filter(|_| self.steady).map(|(key, sitting, _)| (key.as_str(), sitting))
     }
 }
 
@@ -157,9 +157,9 @@ impl Played {
         self.up.keys().map(String::as_str)
     }
 
-    /// The ones played without the wrapper, and since when.
-    pub fn unwrapped(&self) -> impl Iterator<Item = (&str, DateTime<Utc>)> {
-        self.up.iter().filter(|(_, u)| u.by != By::Wrapper).map(|(k, u)| (k.as_str(), u.sitting.since))
+    /// The ones played without the wrapper.
+    pub fn unwrapped(&self) -> impl Iterator<Item = (&str, Sitting)> {
+        self.up.iter().filter(|(_, u)| u.by != By::Wrapper).map(|(k, u)| (k.as_str(), u.sitting))
     }
 
     /// Since when a game is being played.
@@ -383,7 +383,7 @@ mod tests {
             }
             let l = p.look(&[game("g")], at(gone), &Signs { wrapper: &|_| false, steam: &|_| None, program: Some(&|_| false) });
             assert_eq!(l.ended.len(), 1);
-            let just = l.just_ended().map(|(key, since)| (key.to_string(), since)).next();
+            let just = l.just_ended().map(|(key, sitting)| (key.to_string(), sitting.since)).next();
             just
         };
         assert_eq!(just_ended(false, 105), Some(("g".to_string(), at(0))));
