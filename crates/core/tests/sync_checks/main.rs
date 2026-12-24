@@ -25,6 +25,7 @@ mod run;
 mod scenes;
 mod shrink;
 mod story;
+mod table;
 mod walk;
 mod ways;
 mod world;
@@ -257,6 +258,37 @@ fn nothing_goes_wrong_at_any_moment() {
 /// What to do when the list of the ways isn't what comes of them.
 const ANEW: &str = "When all of that is meant to be, SYNC_MOMENTS=write writes the list anew, and git shows what is different.";
 
+/// What stands in table.md is what happens. `SYNC_TABLE=write` writes it
+/// anew, to see in the diff what a change changes.
+#[test]
+#[cfg_attr(windows, ignore = "goes the same way as on Linux")]
+fn the_table_is_right() {
+    const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sync_checks/table.md");
+    let (rows, stories, start) = (known::rows(), table::stories(), Instant::now());
+    let went = Mutex::new(BTreeMap::new());
+    each_of(0..stories.len() as u64, |n| {
+        let cell = table::went(rows, &stories[n as usize]);
+        went.lock().unwrap().insert(n, cell);
+    });
+    let went: Vec<table::Went> = went.into_inner().unwrap().into_values().collect();
+    println!("{} cells in {:.0?}", stories.len(), start.elapsed());
+    let wrong: Vec<String> = went.iter().filter_map(|went| went.wrong.as_ref()).map(report).collect();
+    assert!(wrong.is_empty(), "{} cells go wrong in a way that known.txt doesn't have (docs/testing.md):\n\n{}", wrong.len(), wrong.join("\n\n"));
+    let told = table::told(&went);
+    let text = table::written(&told);
+    if std::env::var("SYNC_TABLE").is_ok_and(|what| what == "write") {
+        std::fs::write(FILE, text).unwrap();
+        return;
+    }
+    let is = include_str!("table.md").replace("\r\n", "\n");
+    if is != text {
+        let was = table::read(&is);
+        let changed = told.iter().enumerate().filter(|(n, now)| was.get(*n) != Some(now));
+        let changed: Vec<String> = changed.map(|(n, now)| format!("{}: {:?} -> {now:?}", table::place(n), was.get(n).map_or("", String::as_str))).collect();
+        panic!("table.md isn't what happens any more (docs/testing.md):\n\n{}", changed.join("\n"));
+    }
+}
+
 /// Tells the stories in the file `SYNC_STORY`, with an empty line between two,
 /// and shows how they go. `SYNC_MOMENTS=1`: and the moments of every step.
 #[test]
@@ -265,9 +297,13 @@ fn tell() {
     let file = std::env::var("SYNC_STORY").expect("SYNC_STORY says which file the story is in");
     let rows = known::rows();
     for part in story::parts(&std::fs::read_to_string(&file).unwrap()) {
-        let ran = run(&story::read(part).unwrap());
+        let (mut story, moments) = (story::read(part).unwrap(), std::env::var_os("SYNC_MOMENTS").is_some());
+        if moments {
+            story = (0..story.steps.len()).fold(story, run::named);
+        }
+        let ran = run(&story);
         println!("{}", report(&ran));
-        if std::env::var_os("SYNC_MOMENTS").is_some() {
+        if moments {
             for (step, seen) in ran.story.steps.iter().zip(&ran.seen) {
                 let all: Vec<String> = seen.iter().map(|(_, when)| when.to_string()).collect();
                 println!("{}:\n    {}", story::told(step, &ran.story.devices), all.join("\n    "));

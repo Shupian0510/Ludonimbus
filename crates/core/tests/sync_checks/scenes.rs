@@ -4,7 +4,7 @@
 //! comes by is luck; of these nothing is left out.
 
 use super::known::{self, Past};
-use super::run::run;
+use super::run::{named, run};
 use super::story::{self, Act, Group, Step, Story, Trouble, When};
 use super::ways;
 use anyhow::{bail, ensure, Context, Result};
@@ -52,7 +52,7 @@ fn read(lines: &[&str]) -> Result<Scene> {
         _ => bail!("a line with a ~ says what somebody does: {line}"),
     });
     let meanwhile = meanwhile.collect::<Result<_>>()?;
-    let plain = run(&story);
+    let plain = run(&named(story.clone(), at));
     let moments = plain.seen[at].clone();
     let names = ways::names(&moments);
     Ok(Scene { title: title.to_string(), past: known::past(known::rows(), plain), names, story, at, moments, meanwhile })

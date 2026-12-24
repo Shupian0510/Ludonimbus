@@ -8,10 +8,11 @@
 //! without that, and must leave everybody where they were.
 
 use super::moments::Happens;
-use super::rules::{self, Done, Model, Rule, Wrong};
+use super::rules::{self, Done, Model, Of, Rule, Wrong};
 use super::story::{told, Act, Group, Kind, Same, Side, Step, Story, Trouble, When, Who};
-use super::world::{Said, World};
+use super::world::{Here, Said, Steam, World};
 use ludonimbus_core::config::StoreMode;
+use ludonimbus_core::sync::{Outcome, StatusReport};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
@@ -32,14 +33,38 @@ pub struct Ran {
     /// Where everybody was after the last step that was told, and after the
     /// end.
     pub ending: Vec<String>,
-    /// The moments of each step.
+    /// The moments of each step that something was to happen in ([`named`]).
     pub seen: Vec<Vec<(Group, When)>>,
     /// Who hadn't synced yet when a step began.
     pub new: Vec<Vec<usize>>,
     /// Who left the saves to Steam when a step began, or when it was over.
     pub steams: Vec<BTreeSet<usize>>,
-    /// Whether the user was asked something in a step.
-    pub asked: Vec<bool>,
+    /// What came of each step.
+    pub did: Vec<Did>,
+}
+
+/// What a step changed for the device that did it, as it is seen in the cloud
+/// and on the device, and what it was told.
+#[derive(Debug, Clone, Default)]
+pub struct Did {
+    /// The saves here before and after.
+    pub was: Here,
+    pub is: Here,
+    /// How many versions came to the cloud: ones that had waited, ones made
+    /// now, and ones that are only kept beside.
+    pub sent: usize,
+    pub uploaded: usize,
+    pub beside: usize,
+    /// How many came to wait.
+    pub queued: usize,
+    /// How many old ones were let go, whoever made them.
+    pub let_go: usize,
+    pub asked: bool,
+    /// Steam brought the saves that are here now.
+    pub steam: bool,
+    pub outcome: Option<Outcome>,
+    pub page: Option<StatusReport>,
+    pub error: Option<String>,
 }
 
 struct Run {
@@ -53,7 +78,7 @@ struct Run {
     seen: Vec<Vec<(Group, When)>>,
     new: Vec<Vec<usize>>,
     steams: Vec<BTreeSet<usize>>,
-    asked: Vec<bool>,
+    did: Vec<Did>,
 }
 
 pub fn run(story: &Story) -> Ran {
@@ -74,6 +99,15 @@ pub fn run(story: &Story) -> Ran {
     log.push(format!("WRONG ({}): {}", wrong.rule, wrong.what));
     let at = ran.story.steps.len();
     Ran { wrong: Some((wrong, at)), log, ..ran }
+}
+
+/// The story with something in the step `at` that never comes: that names the
+/// moments of the step.
+pub fn named(mut story: Story, at: usize) -> Story {
+    if let Step::Do { trouble, .. } = &mut story.steps[at] {
+        trouble.get_or_insert((When::One("nothing".into()), Trouble::Fails));
+    }
+    story
 }
 
 /// The story told without what makes no difference, or the other way round.
@@ -120,7 +154,7 @@ fn tell(story: &Story, settled: bool) -> Ran {
     let world = World::new(story);
     let model = Model::new(&world, saves_in(story).iter().map(String::as_str));
     let devices = story.devices.clone();
-    let mut run = Run { world, model, devices, done: vec![], log: vec![], ending: vec![], seen: vec![], new: vec![], steams: vec![], asked: vec![] };
+    let mut run = Run { world, model, devices, done: vec![], log: vec![], ending: vec![], seen: vec![], new: vec![], steams: vec![], did: vec![] };
     let (told, mut end) = (story.steps.len(), 0);
     let mut wrong = run.steps(&story.steps).err().map(|wrong| (wrong, run.done.len() - 1));
     if wrong.is_none() {
@@ -142,7 +176,7 @@ fn tell(story: &Story, settled: bool) -> Ran {
     }
     let rest = story.steps.iter().skip(run.done.len()).cloned();
     let story = Story { steps: run.done.iter().cloned().chain(rest).collect(), ..story.clone() };
-    Ran { story, end, wrong, log: run.log, ending: run.ending, seen: run.seen, new: run.new, steams: run.steams, asked: run.asked }
+    Ran { story, end, wrong, log: run.log, ending: run.ending, seen: run.seen, new: run.new, steams: run.steams, did: run.did }
 }
 
 /// Every save made in a story.
@@ -186,7 +220,7 @@ impl Run {
             self.done.push(step.clone());
             self.seen.push(vec![]);
             self.steams.push(steams);
-            self.asked.push(false);
+            self.did.push(Did::default());
             return Ok(());
         };
         let device = &self.world.devices[*who];
@@ -226,9 +260,9 @@ impl Run {
             (Some((_, Trouble::Meanwhile(who, act))), Some(said)) => Some(Done { who: *who, act, said }),
             _ => None,
         };
-        let before = self.model.map();
+        let (before, had) = (self.model.map(), self.model.of(*who));
         let went = self.model.step(&self.world, &Done { who: *who, act, said: &said }, other.as_ref());
-        self.asked.push(said.asked.iter().any(|asked| !asked.before));
+        self.did.push(self.did(*who, &had, &said));
         let line = |what: String, came: String| if came.is_empty() { what } else { format!("{what}: {came}") };
         self.log.push(line(told(&step, &self.devices), self.model.told(&said)));
         if let Some(other) = other {
@@ -239,6 +273,27 @@ impl Run {
             self.log.push(format!("    {now}"));
         }
         went
+    }
+
+    /// What came of a step of device `n`, which had this before.
+    fn did(&self, n: usize, had: &Of, said: &Said) -> Did {
+        let has = self.model.of(n);
+        let new: Vec<(&String, bool)> = has.cloud.iter().filter(|(id, _)| !had.cloud.contains_key(*id)).map(|(id, beside)| (id, *beside)).collect();
+        let count = |which: &dyn Fn(&String, bool) -> bool| new.iter().filter(|(id, beside)| which(id, *beside)).count();
+        Did {
+            was: had.here.clone(),
+            is: has.here.clone(),
+            sent: count(&|id, _| had.waiting.contains(id)),
+            uploaded: count(&|id, beside| !had.waiting.contains(id) && !beside),
+            beside: count(&|id, beside| !had.waiting.contains(id) && beside),
+            queued: has.waiting.difference(&had.waiting).count(),
+            let_go: had.all.difference(&has.all).count(),
+            asked: said.asked.iter().any(|asked| !asked.before),
+            steam: matches!(said.steam, Some(Steam::Brought(_))),
+            outcome: said.outcome.clone(),
+            page: said.page.clone(),
+            error: said.error.clone(),
+        }
     }
 
     /// The end every story gets.

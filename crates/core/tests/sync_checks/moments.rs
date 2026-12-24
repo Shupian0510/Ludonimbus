@@ -19,6 +19,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// What the program is said to have ended with: nothing catches it but
 /// [`super::world::Device::act`].
 pub const ENDED: &str = "the program ended";
+/// What a request says that doesn't get to the cloud.
+pub const AWAY: &str = "out of reach";
 
 /// What happens at the moment chosen for it.
 pub enum Happens {
@@ -70,14 +72,18 @@ pub struct Moments {
     games: PathBuf,
     saves: PathBuf,
     key: String,
+    /// Something is to happen at one of them, so they get their names. That
+    /// takes a tenth of the time of a story.
+    named: bool,
     course: Mutex<Course>,
 }
 
 impl Moments {
     pub fn new([home, games, saves]: [&Path; 3], key: &str, offline: bool, plan: Option<(When, Happens)>) -> Arc<Moments> {
+        let named = plan.is_some();
         let course = Mutex::new(Course { offline, plan, ..Course::default() });
         let [home, games, saves] = [home, games, saves].map(Path::to_path_buf);
-        Arc::new(Moments { home, games, saves, key: key.to_string(), course })
+        Arc::new(Moments { home, games, saves, key: key.to_string(), named, course })
     }
 
     fn course(&self) -> MutexGuard<'_, Course> {
@@ -89,7 +95,7 @@ impl Moments {
         self.course().came.clone().map(|(name, nth)| When::Named(name, nth))
     }
 
-    /// Every moment there was.
+    /// Every moment there was, where they have names.
     pub fn seen(&self) -> Vec<(Group, When)> {
         self.course().seen.iter().map(|(group, name, nth)| (*group, When::Named(name.clone(), *nth))).collect()
     }
@@ -182,6 +188,9 @@ impl Moments {
 
     /// For [`ludonimbus_core::moment::watch`].
     pub fn at_file(&self, what: What, path: &Path) -> io::Result<()> {
+        if !self.named {
+            return Ok(());
+        }
         let (group, file) = self.file(path);
         let verb = match what {
             What::Lock => "lock",
@@ -193,9 +202,14 @@ impl Moments {
         self.at(group, format!("{verb} {file}"), Some(path)).map_err(|_| io::Error::other("it isn't to be"))
     }
 
-    fn at_request(&self, name: String) -> Result<()> {
-        self.at(Group::Requests, name, None).map_err(|no| match no {
-            No::Away => Unavailable("out of reach".into()).into(),
+    fn at_request(&self, name: impl FnOnce() -> String) -> Result<()> {
+        let went = match self.named {
+            true => self.at(Group::Requests, name(), None),
+            false if self.course().offline => Err(No::Away),
+            false => Ok(()),
+        };
+        went.map_err(|no| match no {
+            No::Away => Unavailable(AWAY.into()).into(),
             No::Failed | No::Refused => anyhow!("the cloud refuses it"),
         })
     }
@@ -249,17 +263,16 @@ fn thing(path: &str) -> String {
 
 impl Link {
     fn ask<T>(&self, what: &str, path: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
-        self.moments.at_request(format!("{what} {}", thing(path)))?;
+        self.moments.at_request(|| format!("{what} {}", thing(path)))?;
         f()
     }
 
     /// The same for what changes something: it can also be done and the
     /// answer lost.
     fn change<T>(&self, what: &str, path: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
-        let name = format!("{what} {}", thing(path));
-        self.moments.at_request(name.clone())?;
+        self.moments.at_request(|| format!("{what} {}", thing(path)))?;
         let done = f()?;
-        self.moments.at_request(format!("after {name}"))?;
+        self.moments.at_request(|| format!("after {what} {}", thing(path)))?;
         Ok(done)
     }
 }

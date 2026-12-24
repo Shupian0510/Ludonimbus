@@ -58,6 +58,8 @@ cargo test -p ludonimbus-core --test sync_checks at_any_moment -- --nocapture
 $env:SYNC_MOMENTS = "all"; cargo test -p ludonimbus-core --test sync_checks at_any_moment -- --nocapture
 # 同样都试一遍，把哪里会碰上已知问题重新写进 ways.txt。设了 SYNC_SCENE 就只写标题里有这几个字的操作
 $env:SYNC_MOMENTS = "write"; cargo test -p ludonimbus-core --test sync_checks at_any_moment -- --nocapture
+# 每个入口在每种情形下做什么，约 10 秒。有意改了哪一格，就重新写一遍 table.md，用 git diff 看变了哪几格
+$env:SYNC_TABLE = "write"; cargo test -p ludonimbus-core --test sync_checks the_table
 # 走自己写在文件里的过程，看每一步发生了什么。再设 $env:SYNC_MOMENTS = "1"，就列出每一步经过的时刻
 $env:SYNC_STORY = "D:\story.txt"; cargo test -p ludonimbus-core --test sync_checks tell -- --ignored --nocapture
 ```
@@ -68,6 +70,7 @@ $env:SYNC_STORY = "D:\story.txt"; cargo test -p ludonimbus-core --test sync_chec
 | `what_has_to_go_right_does` | [right.txt](../crates/core/tests/sync_checks/right.txt)：以前的检查漏掉过的情形，已经修好的问题，和光靠随机很少走到的 | 出了任何错，或者写着的那个时刻已经没有了 |
 | `stories_drawn_by_chance` | 按编号随机生成 800 种：一到四台设备玩十几步，有些步骤做到一半会断网、请求失败、程序被结束，或者别人正好也在传。Windows 上读写小文件慢，只走前 200 种，过程和 Linux 上一样 | 出了 known.txt 解释不了的错，或者走了 800 种以上，一种必须走到的情形却一次也没走到 |
 | `nothing_goes_wrong_at_any_moment` | [scenes.txt](../crates/core/tests/sync_checks/scenes.txt)：启动前、玩完、「立即同步」、「全部同步」、恢复旧存档等三十多种操作，各有一步标出来。那一步的每个时刻都试：失败一次、断网、云盘拒绝、文件一直被别的程序占着、程序被结束，或者有人正好做了别的事，比如别的设备刚传完，用户暂停了自动同步 | 出了 known.txt 解释不了的错，或者和 [ways.txt](../crates/core/tests/sync_checks/ways.txt) 记的不一样：多了一处、少了一处、错法变了。Windows 上不跑 |
+| `the_table_is_right` | [table.md](../crates/core/tests/sync_checks/table.md)：上次同步到哪里、有没有等着上传的、本机存档怎么样了、从哪个入口来，所有组合各走一遍，一共 808 格 | 有一格和表里写的不一样，会说出是哪一格、原来是什么、现在是什么。Windows 上不跑 |
 | `nothing_goes_past_the_moments` | 同步要经过的代码 | 有一处读写文件没有经过 [moment.rs](../crates/core/src/moment.rs)：那里断开的情形就试不到。改成调用 moment.rs 里同名的函数 |
 
 ### 怎么看结果
@@ -157,7 +160,7 @@ Bob: Pc sky
 - 只在调试版里起作用，不能加 `--release`。正式版里没有这些时刻。
 - 自动清理只走到旧版本这一步，它们的内容包要再过几天才删，走不到。
 - 存档格式转换、新建文件夹、问一个文件在不在，以及各家云盘自己收发文件，没有时刻，在那里断开的情形走不到。
-- 所有组合的判断表、真的 1.1.1 当其中一台、故意弄坏规则来考检查自己，还没有加进来，进度见 [#356](https://github.com/Shupian0510/Ludonimbus/issues/356)。
+- 真的 1.1.1 当其中一台、故意弄坏规则来考检查自己，还没有加进来，进度见 [#356](https://github.com/Shupian0510/Ludonimbus/issues/356)。
 
 ## 全部同步的验收目标
 

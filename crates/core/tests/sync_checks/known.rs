@@ -410,7 +410,7 @@ fn without(rows: &[Row], ran: &Ran, wrong: &Wrong, at: usize) -> Option<(Ran, Ve
     fit.sort_by_key(|&n| (rows[n].breaks != wrong.rule, !rows[n].changes.iter().any(|change| matches!(change, Change::Calm(_)))));
     // What is to be done before it is an answer. Without a question it helps
     // by something else than what the row is about.
-    let answered = |ran: &Ran, first: usize| first == 0 || ran.asked.get(first - 1) == Some(&true);
+    let answered = |ran: &Ran, first: usize| first == 0 || ran.did.get(first - 1).is_some_and(|did| did.asked);
     let past = |ran: &Ran, first: usize| answered(ran, first) && ran.wrong.as_ref().is_none_or(|(w, at)| w != wrong && *at >= first);
     // It goes wrong without what comes in the middle of this step as well, or
     // when that is done before it or after it.

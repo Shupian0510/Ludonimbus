@@ -291,10 +291,7 @@ const UPLOADING: [(&str, usize); 5] = [("read a.sav", 1), ("read b.sav", 1), ("p
 /// left these out, and missed what goes wrong there (#356).
 pub const COMES_BY: [(&str, fn(&Ran) -> bool); 8] = [
     ("three devices or more that sync", |ran| syncing(ran, 0).len() > 2),
-    ("a sync after old versions were let go", |ran| {
-        let gone = |seen: &Vec<(Group, When)>| seen.iter().any(|(_, when)| matches!(when, When::Named(name, _) if name == "remove version"));
-        ran.seen.iter().position(gone).is_some_and(|at| !syncing(ran, at + 1).is_empty())
-    }),
+    ("a sync after old versions were let go", |ran| ran.did.iter().position(|did| did.let_go > 0).is_some_and(|at| !syncing(ran, at + 1).is_empty())),
     ("the program ended when the new files had their names and the old ones were still there", |ran| {
         let ended = |step: &Step| matches!(step, Step::Do { trouble: Some((When::Named(name, 1), Trouble::Ends)), .. } if name.starts_with("remove ") && name.ends_with(".lnold"));
         ran.story.steps.iter().any(ended)

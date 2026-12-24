@@ -198,6 +198,39 @@ Ann: Pc sky
   Ann puts the card back
   Ann launches
 
+#398 本机的存档没了以后从头玩了一局，不问就传成最新，盖过别的设备的进度
+breaks: GoneOver
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+* Bob deletes its saves
+  Bob plays b2
+  Bob exits
+
+#398 存储卡拔着的时候从头玩了一局，也一样
+breaks: GoneOver
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+* Bob takes the card out
+  Bob plays b2
+  Bob exits
+
+#398 本机的存档没了以后从头玩了一局，还没传的时候，页面也说本机较新
+breaks: Page
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+* Bob deletes its saves
+  Bob plays b2
+  Bob looks
+
 #377 恢复或取回存档时程序被结束或断电，混合的、空的存档会不问就传成最新
 breaks: Mixed
 Ann: Pc sky
@@ -553,6 +586,17 @@ Cat: Eden sky
 * Ann turns Switch on
   Cat reads the cards
   Cat launches
+
+#387 本机存档不在的时候打开互通，云端原来那份留在没有人用的地方，也不告诉用户
+breaks: Apart
+Ann: Eden sky
+Bob: Switch sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+* Ann deletes its saves
+  Ann turns Switch on
 
 #357 上传做到一半时关掉这款游戏的「自动同步」，照样传完
 breaks: Choice

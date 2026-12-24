@@ -48,6 +48,27 @@
   #378 Question at swap cloud-cache/<name>/<name>.json > read state.json #13 .. put version: Ann exits
   #347 Choice at swap cloud-cache/<name>/<name>.json > read config.json .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Bob picks the folder with b8
 
+启动前：本机的存档不见了，取回来
+  #398 GoneOver at .. swap a.sav: the program ends
+  #398 GoneOver at read config.json: fails
+  #398 GoneOver at lock locks/sync-<game>.lock: fails
+  #398 GoneOver at list versions: fails
+  #398 GoneOver at list versions > read pending #2: fails
+  #398 GoneOver at list versions > read pending #3: fails
+  #398 GoneOver at get pack .. write staging/<name>/packs/<name>/files/data/Sky Islands/b.sav: fails
+  #398 GoneOver at remove a.sav.lntmp > write a.sav.lntmp: fails
+  #398 GoneOver at remove b.sav.lntmp > write b.sav.lntmp .. swap b.sav: fails
+  #398 GoneOver at read config.json: held
+  #398 GoneOver at lock locks/sync-<game>.lock: held
+  #398 GoneOver at lock locks/sync-<game>.lock > read pending: held
+  #398 GoneOver at list versions > read pending .. list versions > read the saves: held
+  #398 GoneOver at list versions > read pending #3: held
+  #398 GoneOver at read cloud-cache/<name>/<name>.json > remove staging/<name> .. write staging/<name>/packs/<name>/files/data/Sky Islands/b.sav: held
+  #398 GoneOver at swap staging/<name>/files/data/Sky Islands/a.sav .. write staging/<name>/files/data/Sky Islands/b.sav: held
+  #398 GoneOver at remove staging/<name>/packs/<name> > read the saves .. swap b.sav: held
+  #398 GoneOver at any moment: offline
+  #398 GoneOver at any moment: refused
+
 启动前：存储卡拔着，取回来的时候插回来了
   #375 GoneOver when nothing happens
   #375 GoneOver at write lines/<game>.base.json ..: the program ends
@@ -218,8 +239,7 @@
   #378 Question at lock locks/sync-<game>.lock > read pending #2 .. write b.sav > read pending #2: Bob exits
   #382 Lost at read lines/<game>.base.json > write pending/<id>.json .. swap a.sav.lnold: Ann plays a8
   #382 Torn at swap a.sav .. swap b.sav: Ann plays a8
-  #375 GoneOver at .. swap a.sav.lnold: Ann takes the card out
-  #377 Mixed at swap a.sav .. swap b.sav: Ann takes the card out
+  #375 GoneOver at .. swap b.sav: Ann takes the card out
   #375 GoneOver at write b.sav > write pending/<id>.json ..: Ann takes the card out
   #347 Choice at lock locks/sync-<game>.lock > read config.json .. read local-backups > remove cloud-cache/<name>/<name>.json #2: Ann picks the folder with a8
   #396 GoneOver at read local-backups > put version: Ann picks the folder with a8
