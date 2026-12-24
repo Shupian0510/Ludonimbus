@@ -426,14 +426,16 @@ mod tests {
         assert!(w.look(&gone, &state(Some("5"), None), t, &facts).is_empty());
         let mut found = state(Some("1"), None);
         let said = |found: &State| Watch::new(&state(None, None), Vec::new(), t).look(&cfg(), found, t, &facts).remove(0);
-        let (_, key, text) = said(&found);
-        assert!(key == "tale" && text.contains("new progress on PC"), "{text}");
-        // Nothing was played here, or nobody can tell: neither is said to be
-        // new against the other.
+        let (_, key, both) = said(&found);
+        assert!(key == "tale" && both.contains("PC"), "{both}");
+        // Nothing was played here, or nobody can tell: that is said in other
+        // words, in any language.
+        let mut before = vec![both];
         for (who, says_pc) in [(WhoChanged::Cloud, false), (WhoChanged::Unknown, true)] {
             found.games.get_mut("tale").and_then(|g| g.conflict.as_mut()).unwrap().who_changed = who;
             let (_, _, text) = said(&found);
-            assert!(!text.contains("new progress on PC") && text.contains("PC") == says_pc, "{text}");
+            assert!(!before.contains(&text) && text.contains("PC") == says_pc, "{text}");
+            before.push(text);
         }
     }
 
