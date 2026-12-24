@@ -598,7 +598,7 @@ fn version_guard(p1: &Device, s1: &Device) {
 
     // Not by itself: nothing is written, the sync says which game version
     // saved it, the cloud shows as newer, and the check says so too.
-    assert!(matches!(s1.sync(), Outcome::Skipped { why: Skip::TooNew { ref version }, ref cloud } if version == "1.6.16" && cloud.id == newer));
+    assert!(matches!(s1.sync(), Outcome::Skipped { why: Skip::TooNew { ref version }, ref cloud, .. } if version == "1.6.16" && cloud.id == newer));
     assert_eq!(s1.read_farm("Farm_1").as_deref(), Some("<SaveGame>switch, old game</SaveGame>"));
     let report = s1.check();
     assert_eq!((report.status, report.too_new.as_deref()), (Status::CloudNewer, Some("1.6.16")));

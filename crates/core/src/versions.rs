@@ -509,7 +509,7 @@ pub(crate) fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, launching: boo
         return Ok(false);
     }
     let in_step = matches!(done, Outcome::UpToDate | Outcome::Uploaded { .. } | Outcome::Pulled { .. } | Outcome::NothingToSave);
-    let held = matches!(done, Outcome::Skipped { why, .. } if *why != Skip::SavesMissing);
+    let held = matches!(done, Outcome::Skipped { why, .. } if !matches!(why, Skip::SavesMissing { .. }));
     if !in_step && !held {
         return Ok(false);
     }

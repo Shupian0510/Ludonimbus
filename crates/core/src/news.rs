@@ -6,7 +6,8 @@
 //! - A game on such a line whose line has auto-sync on is synced: a newer
 //!   version is written when it simply continues the saves here, once the
 //!   game has been closed for two minutes. A conflict is left for the user
-//!   and told.
+//!   and told, and so is a newer version while it can't be told whether Steam
+//!   Cloud keeps the saves too ([`Skip::SteamCloudUnsure`]).
 //! - Any other game on such a line that doesn't come by itself is checked, so
 //!   that the user can be told its cloud has newer saves.
 //! - A game whose version was set on another device to sync with another
@@ -25,9 +26,10 @@ use crate::checkpoints::mid_game;
 use crate::config::{AppConfig, CloudConfig, GameEntry};
 use crate::localapi::Guard;
 use crate::snapshot::Trigger;
+use crate::steamcloud::Look;
 use crate::sync::auto::{self, Doorbell};
-use crate::sync::{self, Ctx, Outcome, Resolution, StatusReport};
-use crate::{collections, logger, pause, played, state, versions};
+use crate::sync::{self, Ctx, Outcome, Resolution, Skip, StatusReport};
+use crate::{collections, logger, pause, played, state, steam, versions};
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -68,8 +70,8 @@ pub enum Told<'a> {
     /// What a sync in the background came to: online auto-sync, or going to
     /// the line set for the game on another device.
     Synced(&'a GameEntry, &'a Result<Outcome>),
-    /// What a game on a line another device moved on is like now; `up`: it is
-    /// open here.
+    /// What a game on a line another device moved on is like now, whose newer
+    /// version the user takes; `up`: it is open here.
     Checked { game: &'a GameEntry, report: &'a StatusReport, up: bool },
 }
 
@@ -123,6 +125,7 @@ pub fn round(ctx: &Ctx, bell: &Mutex<Doorbell>, r: &Round, begin: &dyn Fn(&str) 
         false => Some(BTreeSet::new()),
     };
     let mut reached = true;
+    let mut steam = None;
     for g in &ctx.cfg.games {
         let st = state::game(&g.key);
         if r.learn && st.to_follow.is_some() && st.conflict.is_none() && g.auto_sync && r.quiet.contains(&g.key) && !r.up.contains(&g.key) {
@@ -134,7 +137,7 @@ pub fn round(ctx: &Ctx, bell: &Mutex<Doorbell>, r: &Round, begin: &dyn Fn(&str) 
                     Ok(out) => log(format!("{}: set to sync on another line: {out:?}", g.key)),
                     Err(e) => log(format!("{}: set to sync on another line, which failed: {e:#}", g.key)),
                 }
-                tell(Told::Synced(g, &result));
+                tell_synced(ctx, g, &result, tell);
                 continue;
             }
         }
@@ -164,13 +167,28 @@ pub fn round(ctx: &Ctx, bell: &Mutex<Doorbell>, r: &Round, begin: &dyn Fn(&str) 
                 Ok(out) => log(format!("{}: online auto-sync {out:?}", g.key)),
                 Err(e) => log(format!("{}: online auto-sync failed: {e:#}", g.key)),
             }
-            tell(Told::Synced(g, &result));
-        } else if news && g.auto_sync && !sync::pulls_by_itself(g) && !g.backup_only() {
-            let report = sync::check(ctx, g);
-            tell(Told::Checked { game: g, report: &report, up: false });
+            tell_synced(ctx, g, &result, tell);
+        } else if news && g.auto_sync && !g.backup_only() {
+            // It comes by itself (before the game starts, or in the background).
+            let steam = steam.get_or_insert_with(|| Look::at(steam::root(&ctx.cfg)));
+            if !sync::pulls_by_itself(g, steam) {
+                let report = sync::check(ctx, g);
+                tell(Told::Checked { game: g, report: &report, up: false });
+            }
         }
     }
     reached
+}
+
+/// Tell what a sync in the background came to, and what the game is like now
+/// when a newer version stayed in the cloud that comes by itself otherwise:
+/// nobody would hear of it before playing on from the older saves here.
+fn tell_synced(ctx: &Ctx, g: &GameEntry, result: &Result<Outcome>, tell: &dyn Fn(Told)) {
+    tell(Told::Synced(g, result));
+    if let Ok(Outcome::Skipped { why: Skip::SteamCloudUnsure { .. }, .. }) = result {
+        let report = sync::check(ctx, g);
+        tell(Told::Checked { game: g, report: &report, up: false });
+    }
 }
 
 /// Games to look at in the next round, and from when on.

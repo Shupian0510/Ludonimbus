@@ -157,14 +157,14 @@ fn missing_saves(root: &Path) {
     // Each says the cloud's saves were left there, and why.
     for trigger in [Trigger::Passive, Trigger::AutoExit] {
         let o = a.sync(trigger);
-        assert!(matches!(o, Outcome::Skipped { why: Skip::SavesMissing, .. }), "{trigger:?}: {o:?}");
+        assert!(matches!(o, Outcome::Skipped { why: Skip::SavesMissing { .. }, .. }), "{trigger:?}: {o:?}");
         assert_eq!(a.read(), None, "{trigger:?}");
     }
     let ctx = a.ctx();
     assert!(matches!(sync::upload(&ctx, &a.entry()).unwrap(), Outcome::Skipped { why: Skip::NotByItself, .. }));
     a.activate();
     sync::owe_passive(&a.key).unwrap();
-    assert!(matches!(sync::finish_owed(&a.ctx(), &a.key).unwrap(), Some(Outcome::Skipped { why: Skip::SavesMissing, .. })));
+    assert!(matches!(sync::finish_owed(&a.ctx(), &a.key).unwrap(), Some(Outcome::Skipped { why: Skip::SavesMissing { .. }, .. })));
     assert_eq!(a.read(), None);
     // Keeping "these" saves, or making them the newest, has nothing to keep.
     assert!(sync::backup_now(&a.ctx(), &a.entry(), "kept").is_err());
@@ -181,7 +181,7 @@ fn missing_saves(root: &Path) {
     // any newer version; after playing it still writes nothing back.
     a.change(|g| g.steam = Some(SteamLink { account: "1".into(), appid: 1, enabled: true, original: None, created: false }));
     fs::remove_dir_all(a.save_dir()).unwrap();
-    assert!(matches!(a.sync(Trigger::AutoExit), Outcome::Skipped { why: Skip::SavesMissing, .. }));
+    assert!(matches!(a.sync(Trigger::AutoExit), Outcome::Skipped { why: Skip::SavesMissing { .. }, .. }));
     assert_eq!(a.read(), None);
     pulled(a.sync(Trigger::PreLaunch));
     assert_eq!(a.read().as_deref(), Some("v2"));

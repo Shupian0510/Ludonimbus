@@ -12,6 +12,7 @@
 
 use crate::config::{AppConfig, GameEntry};
 use crate::state::{self, State};
+use crate::steamcloud::Look;
 use crate::sync::{Status, StatusReport};
 use crate::{catchup, logger, paths, sync, tr, util};
 use chrono::{DateTime, Utc};
@@ -157,7 +158,7 @@ pub fn newer_elsewhere(g: &GameEntry, report: &StatusReport) -> Option<(String, 
     let head = report.head.as_ref()?;
     let (device, when) = (&head.device_name, ago(head.created_at));
     let text = match report.status {
-        Status::CloudNewer if sync::pulls_by_itself(g) => tr!(
+        Status::CloudNewer if sync::pulls_by_itself(g, &mut Look::here()) => tr!(
             "{device} 上有更新的进度（{when}）。先退出游戏再启动，就会取回。",
             "{device} has newer progress ({when}). Quit the game and start it again to get it."
         ),

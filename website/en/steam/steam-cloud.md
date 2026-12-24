@@ -64,6 +64,27 @@ From then on, starting the game from Steam works like [auto-sync for non-Steam g
 Two services syncing the same game overwrite each other. Ludonimbus looks at the switch again before every sync: if Steam Cloud was turned back on, the game is only backed up, you're told, and nothing is written into the game.
 :::
 
+### When it can't be told whether Steam Cloud is still off {#unsure}
+
+Sometimes it can't be told whether this switch is on or off: the drive with Steam isn't connected, say, or Steam is just writing its settings files. The "Steam Cloud saves" panel on the game's page then says "It can't be told…", with the reason. Your choice stays "Sync", but for the time being saves are **only uploaded**:
+
+- After you play, new saves go up as usual.
+- Newer saves from other devices stay in the cloud and aren't written into this device by themselves; the tray app tells you about them once. To use them, click "Sync" on the game's page.
+- When you start the game from Steam and the cloud has newer saves, or some saves are missing here, you're asked first which ones to use this time.
+
+Ludonimbus doesn't turn Steam Cloud on or off because of this. Once it can be told, everything goes on as usual by itself.
+
+Steam games you add meanwhile are added as "Back up". When it turns out that one has no Steam Cloud, or has it off, its "Steam Cloud saves" panel says that it is only backed up: choose "Sync" to sync it between devices.
+
+| The reason given | What to do |
+|---|---|
+| Steam isn't found on this device | Connect the drive with Steam. If Steam was installed elsewhere, choose "Steam folder" again in Settings → Steam |
+| The Steam found here has no settings of this account | Look at "Steam folder" in Settings → Steam. If it is right, sign in to Steam with this account once, then quit Steam completely |
+| Steam's settings can't be read just now | That is mostly over in a moment. If it stays like this, quit Steam completely once |
+| Steam's settings files aren't up to date | Connect the [Steam plugin](./status-in-steam.md), or quit Steam completely once |
+
+If this device won't have Steam again and the game should sync as usual: click "Stop managing" on the game's page (its saves stay here and in the cloud), then add it back with ["Add game → Add manually"](../games/manual.md) by picking its program. From then on it syncs like a non-Steam game; if the saves on the two sides differ, the first sync asks which to keep.
+
 ### Leaving Steam's launch options alone
 
 Games with anti-cheat or their own launcher may not start through Ludonimbus. Tick "Don't change Steam's launch options" in the dialog: the tray app then syncs in the background (down while the game isn't running, up after it exits). The saves aren't sure to be the newest before a launch; if both sides end up with new progress, you choose, as in a [conflict](../sync/conflicts.md).

@@ -993,7 +993,7 @@ fn save_folders_that_are_gone(root: &Path) {
     fs::remove_dir_all(nx.saves()).unwrap();
     assert_eq!(nx.status(), Status::SavesMissing);
     let left = nx.played();
-    assert!(matches!(left, Outcome::Skipped { why: Skip::SavesMissing, .. }), "{left:?}");
+    assert!(matches!(left, Outcome::Skipped { why: Skip::SavesMissing { .. }, .. }), "{left:?}");
     refused(nx.try_sync(Resolution::UseLocal(None)));
     assert_eq!((nx.farm("Farm_1"), pc.versions().len()), (None, there));
     pulled(nx.sync());
@@ -1006,7 +1006,7 @@ fn save_folders_that_are_gone(root: &Path) {
     fs::remove_dir_all(pc.saves()).unwrap();
     assert_eq!(pc.status(), Status::SavesMissing);
     let left = pc.played();
-    assert!(matches!(left, Outcome::Skipped { why: Skip::SavesMissing, .. }), "{left:?}");
+    assert!(matches!(left, Outcome::Skipped { why: Skip::SavesMissing { .. }, .. }), "{left:?}");
     pulled(pc.sync());
     assert_eq!(pc.farm("Farm_1").as_deref(), Some("spring 2"));
     assert_eq!((pc.status(), nx.versions().len()), (Status::Synced, there));
@@ -1025,7 +1025,7 @@ fn save_folders_that_are_gone(root: &Path) {
     fs::remove_dir_all(recomp.saves()).unwrap();
     assert_eq!(recomp.status(), Status::SavesMissing);
     let left = recomp.played();
-    assert!(matches!(left, Outcome::Skipped { why: Skip::SavesMissing, .. }), "{left:?}");
+    assert!(matches!(left, Outcome::Skipped { why: Skip::SavesMissing { .. }, .. }), "{left:?}");
     pulled(recomp.sync());
     assert_eq!(recomp.read(bin).unwrap(), flash(1));
 }

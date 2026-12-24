@@ -95,12 +95,14 @@ export const format: typeof Zh.format = {
     noCloud: "No cloud connected yet",
     offline: (message) => `The cloud can't be reached right now: ${message}`,
     skipped: (name, why) => `${name ? `${name}: ` : ""}newer saves in the cloud weren't written here: ${why}`,
-    missing: (name) => `${name ? `${name}: ` : ""}saves are missing here (their folder is gone, or its drive isn't connected). The cloud still has them; they weren't written back`,
+    missing: (name, why) =>
+      `${name ? `${name}: ` : ""}saves are missing here (their folder is gone, or its drive isn't connected). The cloud still has them; they weren't written back${why ? `: ${why}` : ""}`,
     changed: (name) =>
       `${name ? `${name}: ` : ""}the saves changed after you chose (another device just uploaded, or the saves here changed), so nothing was written. Look at the two again and choose`,
   },
   skip: {
     steamCloud: "Steam Cloud keeps this game's saves; Ludonimbus only backs them up",
+    steamCloudUnsure: (why) => `it can't be told whether Steam Cloud is still off for this game (${why}); until it can, saves are only uploaded`,
     xboxContainers: "writing into the Xbox version is experimental, so sync it yourself",
     tooNew: (version) => `they were saved by version ${version} of the game, newer than here`,
     notByItself: "a game that doesn't start through Steam gets them when you sync",
@@ -415,6 +417,8 @@ export const savelib: typeof Zh.savelib = {
     "What is joined by a line syncs one progress. Click a switch to turn it on or off.\nOn by default: the same version on your devices, and other versions and platforms with the same saves (a Switch and its emulators, for example). Another store's version can be turned on.\nA version with saves in another format (Stardew Valley on a PC and on the Switch, say) is off by default: convert once by hand, then it can be turned on, and every sync converts by itself.\nWhen the two sides differ you choose; nothing is simply overwritten.",
   syncRowSteam: "Synced by Steam Cloud",
   syncHintSteam: "Steam Cloud syncs this version between your devices; Ludonimbus only backs up its saves. To sync with another version, choose \"Sync\" on the Steam card below first.",
+  syncRowBackup: "Only backed up",
+  syncHintBackup: "Steam Cloud doesn't sync this version and Ludonimbus only backs up its saves: newer ones from other devices don't come here by themselves. To sync, choose \"Sync\" on the Steam card below first.",
   hereOnly: (name) => `${name} (this device)`,
   hereOn: "This device syncs with your other devices. Off: its progress stays on this device and is still backed up to the cloud",
   hereOff: "This device doesn't sync: its progress stays on this device and is still backed up to the cloud. Turn it on to go on syncing with your other devices",
@@ -1088,6 +1092,7 @@ export const steamCloud: typeof Zh.steamCloud = {
   stepSyncedHint: "Until then this device may not have the newest saves. Open Steam and let it finish; if needed, start the game once and quit.",
   stepOff: "Steam Cloud is off for this game",
   stepOffTodo: "Turn Steam Cloud off for this game in Steam",
+  stepOffUnsure: (why) => `Make sure Steam Cloud is off for this game (it can't be told now: ${why})`,
   stepOffHint: "In Steam: Properties → General → turn off \"Keep games saves in the Steam Cloud\". Turning it off for all games in Steam's settings → Cloud counts too. Ludonimbus doesn't change this switch for you. Steam may note the change a little later, or when it quits.",
   openProperties: "Open properties",
   noWrapper: "Don't change Steam's launch options",
@@ -1096,11 +1101,12 @@ export const steamCloud: typeof Zh.steamCloud = {
   repair: "Repair",
   repaired: "Launch options repaired",
   beforeLaunch: "Sync before launch",
-  restoreNote: "Steam Cloud syncs this game too: next time it may ask which saves to keep; pick this PC's.",
+  restoreNote: "If Steam Cloud is on for this game, Steam may ask which saves to keep at its next sync; pick this PC's.",
   takeOverAllTitle: (n) => `Sync ${n} Steam ${plural(n, "game", "games")} with Ludonimbus`,
   allTaking: "Switching to sync…",
   stepAllOff: "Steam Cloud is off for all games",
   stepAllOffTodo: "Turn Steam Cloud off for all games first",
+  stepAllOffUnsure: (why) => `Make sure Steam Cloud is off for all games (it can't be told now: ${why})`,
   stepAllOffHint: "In Steam: Settings → Cloud → turn off \"Enable Steam Cloud\". Ludonimbus doesn't change this switch for you. Games Steam hadn't finished syncing are skipped and stay backed up.",
   pluginOff: "Steam Cloud will be turned off for this game.",
   pluginOffHint:
@@ -1124,10 +1130,12 @@ export const steamUse: typeof Zh.steamUse = {
   noneTitle: "Ludonimbus leaves this game alone",
   backupTitle: "Steam Cloud keeps syncing; Ludonimbus keeps a history",
   backupAgain: "Back up again",
+  backupNoCloudTitle: "Ludonimbus keeps a history and never writes into the game's saves",
   syncTitle: "Ludonimbus syncs it instead of Steam Cloud",
   syncNoCloudTitle: "This game has no Steam Cloud; Ludonimbus syncs it",
   cloud: "Steam Cloud",
   cloudOff: "Steam Cloud off",
+  cloudUnsure: "Steam Cloud?",
   noCloud: "No Steam Cloud",
   backupAll: "Back up all",
   allAdding: "Backing up…",
@@ -1145,6 +1153,25 @@ export const steamUse: typeof Zh.steamUse = {
   countBackup: (n) => `${n} backed up`,
   countSync: (n) => `${n} synced`,
   background: "Synced in the background; Steam's launch options unchanged",
+  backupNoCloud: 'This game has no Steam Cloud, so it is only backed up. Choose "Sync" to sync it between devices',
+  backupCloudOff: 'Steam Cloud is off for this game, so it is only backed up. Choose "Sync" to sync it between devices, or turn it on in Steam',
+  unsureWhy: {
+    noSteam: "Steam isn't found on this device",
+    noAccount: "the Steam found here has no settings of this account",
+    cantRead: "Steam's settings can't be read just now",
+    notWritten: "Steam's settings files aren't up to date",
+  },
+  unsureHow: {
+    noSteam:
+      "Steam's folder is gone, or its drive isn't connected: once it is there again, this comes right by itself. If Steam was installed elsewhere, choose \"Steam folder\" again in Ludonimbus's Settings › Steam.",
+    noAccount:
+      "It may be another Steam, or Steam was installed again. Look at \"Steam folder\" in Ludonimbus's Settings › Steam; if that is right, sign in to Steam with this account once, then quit Steam completely.",
+    cantRead: "Steam may be writing its settings files; that is mostly over in a moment, and this changes by itself then. If it stays like this, quit Steam completely once, so that it writes them anew.",
+    notWritten: "Steam writes its settings files when it quits: connect the Steam plugin, or quit Steam completely once, and it can be told.",
+  },
+  uploadsOnly: (why) => `It can't be told whether Steam Cloud is still off for this game (${why}). Until it can, saves are only uploaded; newer ones from other devices aren't downloaded`,
+  uploadsOnlyHint:
+    'Two services syncing the same game overwrite each other. Until it is sure that Steam Cloud is off, Ludonimbus only uploads new saves from here and writes none from other devices by itself; to use theirs, click "Sync". After that it syncs as usual.',
   onboarding: "Back up the saves of Steam games too",
   onboardingHint: "Steam Cloud keeps syncing; Ludonimbus keeps a history, and backs up Steam games you install from now on too. Change it in Settings.",
 };
@@ -2327,7 +2354,9 @@ export const syncRule: typeof Zh.syncRule = {
     off: "Only when you sync",
     steamLaunch: "Syncs at Steam launch, uploads on exit",
     background: "Syncs while not playing, uploads on exit",
+    uploadsOnly: "Only uploads for now: it can't be told whether Steam Cloud is off",
     steamCloud: "Steam Cloud syncs, Ludonimbus keeps the history",
+    backupOnly: "Backed up on exit, not synced between devices",
     onExit: "Uploads on exit; you sync updates from other devices",
     online: "Uploads on exit; other devices' new progress comes by itself",
     byHand: "Uploads when you click Sync",
@@ -2338,7 +2367,9 @@ export const syncRule: typeof Zh.syncRule = {
     off: "By hand",
     steamLaunch: "Via Steam",
     background: "Background",
+    uploadsOnly: "Uploads only",
     steamCloud: "Steam Cloud",
+    backupOnly: "Backup only",
     onExit: "On exit",
     online: "Online auto",
     // Not "By hand": the switch is on, only the game's program is missing ("By hand" is the switch off).
@@ -2352,7 +2383,11 @@ export const syncRule: typeof Zh.syncRule = {
       "Started from Steam, the launch wrapper first downloads newer saves of this version from the cloud, and uploads after the game exits. Started any other way, it only uploads after the game exits. The saves here are kept before anything replaces them, and you can undo.",
     background:
       "This Steam game doesn't start through the launch wrapper: while it isn't running, Ludonimbus downloads newer saves of this version in the background, and uploads after the game exits.",
+    uploadsOnly:
+      'It can\'t be told whether Steam Cloud is still off for this game. Two services syncing it would overwrite each other, so until it can, Ludonimbus only uploads after the game exits, and newer saves from other devices come here when you click "Sync". Why, and what to do, is on the game\'s page, under "Steam Cloud saves".',
     steamCloud: "Steam Cloud keeps syncing this game's saves. Ludonimbus keeps a history after the game exits and never writes into the saves.",
+    backupOnly:
+      'This game has no Steam Cloud, or it is off. Ludonimbus keeps a history after the game exits and doesn\'t write into the saves. To sync it between devices, choose "Sync" on the game\'s page, under "Steam Cloud saves".',
     onExit:
       'After the game exits, Ludonimbus in the tray uploads the new saves. When another device played, this shows "Updated in the cloud" and nothing changes here until you click "Sync". Added to Steam and started from there, it syncs by itself.',
     online:
