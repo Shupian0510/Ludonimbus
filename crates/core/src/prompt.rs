@@ -55,6 +55,9 @@ pub struct Compare {
     pub convert: String,
     /// What else to know before choosing, one line each.
     pub notes: Vec<String>,
+    /// The two are called by where they are ("云端", "本机"), not by their
+    /// versions.
+    pub by_place: bool,
     /// Both saves changed (a conflict): neither is offered, no answer is
     /// stressed, and the newer of the two (`Side::newer`) shows only by its
     /// badge.
@@ -339,6 +342,7 @@ mod tests {
                 here: Some(side("This PC", false)),
                 convert: String::new(),
                 notes: vec!["note".into()],
+                by_place: true,
                 conflict: true,
             });
         assert_eq!(req.cancel_id(), Some("cancel"));

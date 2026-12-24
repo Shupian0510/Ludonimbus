@@ -782,6 +782,9 @@ fn own_lines(root: &Path) {
     assert_eq!(chosen().as_deref(), Some("main"));
     assert_eq!(kid.read(), "k3");
     assert_eq!(status(), Status::Conflict);
+    // What went up to the other line didn't go up here.
+    let here = state::game(KEY);
+    assert_eq!((here.last_synced_id.as_deref(), here.went_up(), here.counter > 0), (None, 0, true));
     assert_eq!(pulled(sync_with(&Ctx::load().unwrap(), Resolution::UseCloud(None), Trigger::Manual)), d2);
     assert_eq!(kid.read(), "d2");
     let list = versions();

@@ -1,4 +1,4 @@
-import type { Health, Outcome, PlaytimeSummary, Skip, Status, Trigger } from "./api";
+import type { Health, Outcome, PlaytimeSummary, Skip, Status, StatusReport, Trigger } from "./api";
 import { msg } from "./i18n";
 
 export function bytes(n: number): string {
@@ -100,6 +100,28 @@ export function statusInfo(s: Status, localFiles = 0): { label: string; tone: "o
   return { label: s === "savesMissing" && localFiles > 0 ? f.someMissing : f.status[s], tone: statusTone[s], icon: statusIcons[s] };
 }
 
+/**
+ * What a game that waits for a choice between saves says of them, by what is
+ * known: `title`; `why` they differ, unless the title says it or the device to
+ * update does (`olderApp`); and all of it for the `?`. Without saves here only
+ * the cloud's can be chosen. The one place for the page, the big screen and
+ * the lists.
+ */
+export function conflictWords(check: Pick<StatusReport, "localFiles" | "olderApp" | "whoChanged"> | null): { title: string; why: string; hint: string } {
+  const { conflictTitle, conflictHint, apart, unsure, choose } = msg().game;
+  const says = (title: string, why: string) => ({ title, why, hint: choose(why) });
+  if (check?.localFiles === 0) return says(apart.title, apart.noneWhy);
+  if (check?.olderApp) return says(unsure.title, "");
+  switch (check?.whoChanged) {
+    case "both":
+      return { title: conflictTitle, why: "", hint: conflictHint };
+    case "cloud":
+      return says(apart.title, apart.why);
+    default:
+      return says(unsure.title, unsure.why);
+  }
+}
+
 export function outcomeText(o: Outcome, name?: string): string {
   const f = msg().format.outcome;
   switch (o.kind) {
@@ -112,7 +134,7 @@ export function outcomeText(o: Outcome, name?: string): string {
     case "pulled":
       return f.pulled(name, o.device);
     case "conflict":
-      return f.conflict(name);
+      return { both: f.conflict, cloud: f.apart, unknown: f.unsure }[o.whoChanged](name);
     case "nothingToSave":
       return f.nothingToSave(name);
     case "noCloud":

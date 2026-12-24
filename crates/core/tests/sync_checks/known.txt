@@ -70,59 +70,6 @@ Bob: Pc sky-9
   Bob syncs
   Bob plays b1
 
-#367 一台电脑选了「备份」，会悄悄把另一台「同步」的新进度换成旧的
-breaks: GoneOver
-* Ann: Steam sky
-+ Ann: Steam sky, synced
-Bob: Steam sky, synced
-  Ann plays a1
-  Ann exits
-  Bob launches
-  Bob plays b2
-  Bob exits
-  Ann plays a4
-  Ann exits
-
-#367 两台都选「备份」，玩过以后、退出之前，页面说两边都改过
-breaks: Choice
-Ann: Steam sky
-* Bob: Steam sky
-+ Bob: Steam sky, synced
-  Ann plays a1
-  Ann exits
-  Bob launches
-  Bob plays b2
-  Bob looks
-
-#367 「全部同步」以后，列表里也说两边都改过
-breaks: Choice
-Ann: Steam sky, synced
-* Bob: Steam sky
-+ Bob: Steam sky, synced
-  Bob goes offline
-  Bob plays b2
-  Bob exits
-  Bob comes online
-  Ann plays a3
-  Ann exits
-  Bob deletes its saves
-  Bob syncs all
-
-#367 选了「备份」的游戏恢复了旧存档，Steam 不知道，下次启动又换回去，还传成最新
-breaks: GoneOver
-* Ann: Steam sky
-+ Ann: Steam sky, synced
-* Bob: Steam sky
-+ Bob: Steam sky, synced
-  Ann plays a1
-  Ann exits
-  Bob launches
-  Bob plays b2
-  Bob exits
-  Ann restores a1
-  Ann launches
-  Ann exits
-
 #369 模拟器版和 PC 版编号相同时共用一条存档线，存档会原样写进对方的存档文件夹
 breaks: Foreign
 Ann: Pc sky
@@ -131,6 +78,18 @@ Ann: Pc sky
   Ann plays a1
   Ann exits
   Bob launches
+
+#369 和另一种版本共用一条存档线，也会多问。存档的位置跟着改成对方的以后，同一份存档还会当成两份来问
+breaks: Question
+Ann: Pc sky
+* Bob: Snes9x sky
++ Bob: Snes9x sky-9
+  Ann looks
+  Ann plays a1
+  Ann exits; at lock state.lock: fails
+  Bob plays b2
+  Bob exits
+  Ann exits
 
 #369 换了一种模拟器的第三台，编号相同时直接用前一种模拟器的存档，编号不同时要等用户选
 breaks: Differs
@@ -198,6 +157,16 @@ Ann: Pc sky
   Ann puts the card back
   Ann launches
 
+#375 页面也说盘上的旧存档较新
+breaks: Page
+Ann: Pc sky
+  Ann plays a1
+* Ann takes the card out
+  Ann plays a2
+  Ann exits
+  Ann puts the card back
+  Ann looks
+
 #377 恢复或取回存档时程序被结束或断电，混合的、空的存档会不问就传成最新
 breaks: Mixed
 Ann: Pc sky
@@ -256,54 +225,70 @@ Bob: Pc sky
   Bob puts the card back
   Bob launches, keeps its own
 
-#378 断网玩过以后再玩一次，选存档时列的「云端」是本机自己的旧进度，另一台设备的新进度被盖过也不说
-breaks: Question
+#377 恢复到一半被结束，这时选了用云端的，恢复之前的那一份没给用户看过也被盖过
+breaks: GoneOver
+Ann: Steam sky, synced
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+* Ann restores a1; at swap b.sav: the program ends
+  Bob plays b2
+  Bob exits
+  Ann launches, takes the cloud's
+
+#377 恢复旧存档，文件换好以后程序被结束，恢复的那一份没有成为最新，下次启动又被换掉
+breaks: Replaced
 Ann: Pc sky
 Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a3
+  Ann exits
+  Bob plays b2
+* Bob restores a1; at remove a.sav.lnold #?: the program ends
+  Bob launches
+
+#377 恢复旧存档，文件换好以后同步记录正被占着，记不下来，报了错，恢复的那一份也没有成为最新，下次启动又被换掉
+breaks: Replaced
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a3
+  Ann exits
+* Bob restores a1; at lock state.lock: held
+  Bob launches
+
+#377 这时同步记录恰好读不出一次，也一样
+breaks: Replaced
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a3
+  Ann exits
+* Bob restores a1; at read state.json #?: held
+  Bob launches
+
+#377 存档归 Steam 的，恢复到这一步被结束，页面也说云端的较新
+breaks: Page
+Ann: Steam sky
+Bob: Steam sky
   Ann plays a1
   Ann exits
   Bob launches
   Bob plays b2
   Bob exits
-* Ann goes offline
-  Ann plays a4
-  Ann exits
-  Ann comes online
-  Ann plays a5
-  Ann launches
-
-#378 不是断网，是暂停自动同步的时候玩过，也一样
-breaks: Question
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-  Ann exits
-* Bob pauses auto-sync
-  Bob plays b2
-  Bob exits
-  Bob plays b4
+* Bob restores a1; at remove a.sav.lnold #?: the program ends
   Bob looks
 
-#378 第一次上传时云盘恰好问不到一次，再玩一次以后也一样
-breaks: Question
+#377 恢复到一半程序被结束，下一次又恰好读不出同步记录：只换了一半的存档也等着上传
+breaks: Mixed
 Ann: Pc sky
-Bob: Pc sky
   Ann plays a1
   Ann exits
-  Bob plays b2
-* Bob exits; at list versions: fails
-  Bob plays b4
-  Bob exits
-
-#378 两台同时第一次上传，两份都成了最新；其中一台再玩一次以后也一样
-breaks: Question
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-  Bob plays b2
-* Ann exits; at read b.sav: Bob exits
-  Ann plays a4
-  Ann exits
+* Ann restores a1; at swap a.sav: the program ends
+* Ann exits; at read state.json #?: held
 
 #378 两台都有新进度、还没人选过时，没有新进度的第三台也被问，只列出其中一台的
 breaks: Question
@@ -323,68 +308,6 @@ Cat: Pc sky
 + Bob launches, takes the cloud's
   Cat launches
 
-#378 第三台第一次同步时也一样，没列出来的那一份被盖过
-breaks: GoneOver
-Ann: Pc sky
-Bob: Pc sky
-Cat: Pc sky
-  Ann plays a1
-  Ann exits
-  Bob goes offline
-  Bob plays b2
-  Bob exits
-  Bob comes online
-  Bob exits
-+ Bob launches, takes the cloud's
-  Cat launches, takes the cloud's
-
-#378 三份并列的时候，第三份也没有列出来
-breaks: GoneOver
-Ann: Pc sky
-Bob: Pc sky
-Cat: Pc sky
-  Ann plays a1
-  Ann exits
-* Bob goes offline
-  Bob plays b2
-  Bob exits
-* Cat goes offline
-  Cat plays c4
-  Cat exits
-  Bob comes online
-  Cat comes online
-  Bob exits
-  Cat exits
-  Bob launches, takes the cloud's
-
-#378 新云盘上启动前先把存档留下、玩完再传，也一样
-breaks: Question
-* A new cloud.
-Ann: Pc sky
-Bob: Pc sky-9
-  Ann launches
-  Ann plays a1
-  Bob plays b2
-  Bob exits
-  Ann launches
-  Ann plays a4
-  Ann exits
-
-#378 一台选了「使用云端存档」以后，另一台接着玩的也被问，「云端」列的是它自己的旧进度
-breaks: Question
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-  Ann exits
-  Bob goes offline
-  Bob plays b2
-  Bob exits
-  Bob comes online
-  Ann plays a4
-* Bob launches, takes the cloud's
-+ Bob launches, keeps its own
-  Ann launches
-
 #378 关掉和 Switch 的同步，自己玩过以后再打开，也被问，「云端」列的是自己的旧进度
 breaks: Question
 Ann: Switch sky
@@ -395,36 +318,9 @@ Bob: Eden sky
   Bob plays b2
   Bob exits
   Bob turns Switch off
+  Bob launches
   Bob plays b3
 * Bob turns Switch on
-
-#380 没有新进度时断网点了「备份」，联网以后被当成另一份新进度
-breaks: Question
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-  Ann exits
-  Ann goes offline
-* Ann keeps its saves
-  Bob launches
-  Bob plays b2
-  Bob exits
-  Ann comes online
-  Ann launches
-
-#380 联网以后，这份旧的排到了最新
-breaks: Older
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-  Ann exits
-  Bob launches
-  Bob plays b2
-  Bob exits
-  Ann goes offline
-* Ann keeps its saves
-  Ann comes online
-  Ann works in the background
 
 #381 从云端列表里添加的游戏，接不上 Switch 的存档
 breaks: Apart
@@ -528,6 +424,19 @@ Bob: Pc sky
   Bob exits
   Ann launches
 
+#386 选了「备份」的那台这样以后，被清理掉的这一份再传一次，还排到最新
+breaks: Older
+* Old versions are let go soon.
+Ann: Steam sky, synced
+Bob: Steam sky
+  Bob plays b1
+  Bob exits; at put index: the program ends
+  Ann launches
+  Ann plays a2
+  Ann uploads while playing
+  Ann exits
+  Bob exits
+
 #387 打开和 Switch 的互通，问用哪一份之前断了网，下次启动时这台的进度不问就被换掉
 breaks: Replaced
 Ann: Eden sky
@@ -568,6 +477,21 @@ Bob: Pc sky
   Ann exits
 * Bob launches; at get pack: Bob turns auto-sync off
 
+#357 启动的时候正好换了存档文件夹，读成本机没有存档，拿这台自己传过的那份来问
+breaks: Question
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob comes online
+  Ann plays a3
+  Ann exits
+* Bob launches; at read state.json: Bob picks the folder with b8
+
 #393 存档文件夹恰好读不出一次，就当成存档不见了，还没有传过的那份不问就被换掉
 breaks: Replaced
 Ann: Pc sky
@@ -575,6 +499,16 @@ Ann: Pc sky
   Ann exits
   Ann plays a2
 * Ann launches; at read the saves: fails
+
+#393 选了「同步」的 Steam 游戏玩完时读不出一次，当成存档不见了，拿这台自己传过的那份来问
+breaks: Question
+Ann: Steam sky, synced
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+* Ann exits; at read the saves: fails
 
 #393 恢复旧存档前读不出一次，还没有传过的那份没有留下来，就被换掉
 breaks: Lost
@@ -605,6 +539,36 @@ breaks: Waits
 Ann: Pc sky
   Ann plays a1
 * Ann exits; at read the saves: fails
+
+#393 Ryujinx 记着存档在哪的那个文件恰好读不出一次，也当成没有存档，这次玩的没有传
+breaks: Waits
+Ann: Ryujinx sky
+  Ann plays a1
+* Ann exits; at read portable/bis/system/save/<name>/0/imkvdb.arc: fails
+
+#393 打开页面的时候这个文件读不出一次，页面说没有存档
+breaks: Page
+Ann: Ryujinx sky
+  Ann plays a1
+* Ann looks; at read portable/bis/system/save/<name>/0/imkvdb.arc: fails
+
+#398 存档没了以后从头开始玩，原来的进度不问就被新开的这一局换掉
+breaks: Anew
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+* Ann deletes its saves
+  Ann plays a2
+  Ann exits
+
+#398 存档卡拿掉的时候从头开始玩，也一样
+breaks: Anew
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+* Ann takes the card out
+  Ann plays a2
+  Ann exits
 
 #399 第一次找 Steam 装在哪里时，设置文件恰好读不出，之后一直当成没有装 Steam，页面一直出错
 breaks: Page
@@ -645,3 +609,14 @@ Bob: Pc sky
   Bob launches
 * Bob picks the folder with b2
   Bob looks
+
+#402 换过存档文件夹以后第一次启动，「留哪一份」同样的问题连着问两遍
+breaks: Choice
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+* Bob exits; at after put version #?: offline
+* Bob picks the folder with b2
+  Bob launches, keeps its own

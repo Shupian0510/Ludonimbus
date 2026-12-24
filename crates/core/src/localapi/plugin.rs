@@ -303,6 +303,12 @@ impl Running {
         Running { by_account: plugins.filter_map(|(account, running)| Some((account?, running?))).collect() }
     }
 
+    /// What one plugin says, for tests.
+    #[cfg(test)]
+    pub(crate) fn said(account: &str, running: &[u32]) -> Running {
+        Running::of([(Some(account.to_string()), Some(running.to_vec()))].into_iter())
+    }
+
     /// Some plugin says what Steam runs.
     pub fn says_something(&self) -> bool {
         !self.by_account.is_empty()

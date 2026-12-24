@@ -15,6 +15,8 @@ cargo check -p ludonimbus-core
 cargo test -p ludonimbus-core --lib sync::
 # 专项，约 17 秒。能看到反例的测试程序，从影响表和实际调用方里选
 cargo test -p ludonimbus-core --test local_api --test sync_policy
+# 从 Steam 启动时问用户的那一段，约 40 秒，只在 Linux 和 macOS 上跑：真的启动包装器，假的游戏、窗口和云盘。玩到一半设备睡眠的那条平时不跑，末尾加 -- --ignored，再要 40 秒
+cargo test -p ludonimbus-runner --test launch
 # 相邻入口，约 2 分 40 秒，另加几台设备一起走的检查约一分半。同步改动用这一组，其他改动跑影响表相关行的全部测试程序
 cargo test -p ludonimbus-core --test "sync_*" --test local_api --test saves_missing --test files_not_here --test cloud_import
 # 界面的类型和构建，约 9 秒。只看样子用 npm --prefix app run dev 预览模拟数据
@@ -97,6 +99,8 @@ Ann launches: uploads a1
 - 缩进的那行是云端：`sky/main` 是一条存档线，`*` 是程序当成最新的一份，括号里的是放在旁边的副本。`waits on Ann: a1` 是还在 Ann 本机等上传的。
 - 步骤后面的 `; at put index: offline` 说的是做到哪个时刻出了什么事，这里是上传索引之前断了网。同名的时刻不止一个时写成 `put index #2`。`fails` 是这一次失败，`held` 是这个文件被别的程序占着，这一步做完之前都读写不了。
 - 一共十五条规则，逐条写在 [rules.rs](../crates/core/tests/sync_checks/rules.rs) 开头。哪一份接着哪一份，由检查自己按玩过和选过的来记，不采信程序的记录。
+- 归 Steam 管的游戏，Steam 会在两场之间换掉存档，也不会说。没有人从头看到尾的那一场，接着哪一份就没有人知道，这时允许多问一次，不允许不问就换。别的游戏只在云端最新的那份和这台上次同步的存档一样、编号不同时才这样：这一场要有人看着，别的设备为那一份放弃的也得说得清，不会就是这台的进度。哪些情形算，写在 rules.rs 的 `Model::unseen` 和 `Model::may_be_given_up`。
+- 要选的时候说的话也查：说两边都改过，就真的都改过；说这台没有新的进度，就真的没有。
 
 ### 查出清单以外的错
 
@@ -149,6 +153,7 @@ Bob: Pc sky
 
 ### 没有覆盖的
 
+- 新旧版本混用。每台假设备都是现在的代码，1.1.1 传的存档由 [v2_decide](../crates/core/tests/v2_decide.rs)、[v2_saves](../crates/core/tests/v2_saves.rs) 和核心里 `cloud` 的单元测试照它的写法做出来。
 - 真实的 Steam、云盘、Switch、掌机和游戏，断电时没写完的文件，以及 Windows 上别的程序占着文件时，能读却不能改名这一类。只能让读写失败，不能证明真机没问题。
 - 只有一款游戏，存档都很小。没有走存档格式转换、Xbox 容器、Switch 局域网传入、分享导入、撤销、移除后不加回来、换云盘、在游戏页单独关掉这台设备的「同步」、旧布局升级，以及 16 MB 以上的存档几个版本共用内容包，由各自的测试负责。
 - 随机走的过程里，新的错和 known.txt 里某一段很近时，会被当成那个已知问题：坏的是同一条规则，去掉同样的原因就不出错。所以那一项通过，还不等于没有新问题。每个时刻那一项有 ways.txt，不会这样放过。

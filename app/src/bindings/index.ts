@@ -225,6 +225,7 @@ export type * from "./UpdateProgress";
 export type * from "./UploadResult";
 export type * from "./Verdict";
 export type * from "./VersionSummary";
+export type * from "./WhoChanged";
 export type * from "./XboxAccount";
 export type * from "./XboxDeviceCode";
 export type * from "./XboxStatus";

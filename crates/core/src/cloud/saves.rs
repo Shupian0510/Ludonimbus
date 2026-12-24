@@ -83,6 +83,7 @@
 //!   then had to wait may find a borrowed pack gone: pass [`publish`] the
 //!   save files as they are then, so it can put the pack back.
 
+use super::known::Known;
 use super::line::{self, LineCache, LineView};
 use super::packs::{self, LocalFile};
 use super::retention::{self, DeviceBase};
@@ -225,6 +226,10 @@ pub struct Draft {
     /// vector of the base the saves were made from, unchanged (it is never
     /// compared, and says what the saves contained).
     pub vv: Vv,
+    /// What is known to be in it ([`Info::knows`]). That it has itself in it
+    /// is added as it goes up ([`Known::go_on`]). None for a snapshot on the
+    /// side.
+    pub knows: Option<Known>,
     pub parent: Option<String>,
     pub side: bool,
     pub trigger: String,
@@ -313,7 +318,7 @@ pub fn draft_with(place: &Place, draft: &Draft, files: &[LocalFile], carried: &[
         files: plan.files,
         game_version: draft.game_version.clone(),
         installed_version: draft.installed_version.clone(),
-        info: draft.info.clone(),
+        info: Info::that_knows(draft.info.clone(), draft.knows.clone()),
         origin: draft.origin.clone(),
         requires: Vec::new(),
         app_version: crate::APP_VERSION.to_string(),

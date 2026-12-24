@@ -22,6 +22,11 @@ pub fn legacy_device(folder: &str) -> String {
     format!("{LEGACY}:{folder}")
 }
 
+/// Whether `device` is one of the pseudo devices ([`legacy_device`]).
+pub fn is_legacy(device: &str) -> bool {
+    device.strip_prefix(LEGACY).is_some_and(|rest| rest.starts_with(':'))
+}
+
 /// `{device id: how many of that device's changes are included}`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -87,6 +92,14 @@ impl Vv {
                 self.0.insert(d.clone(), n);
             }
         }
+    }
+
+    /// With the first `n` versions of `device` in it, too.
+    pub fn and(mut self, device: &str, n: u64) -> Vv {
+        if n > self.get(device) {
+            self.0.insert(device.to_string(), n);
+        }
+        self
     }
 
     /// The vector of a new snapshot made on `device` that replaces `bases`

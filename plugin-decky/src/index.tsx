@@ -95,6 +95,10 @@ interface Shown {
   local?: LocalSaves | null;
   /** What matters for writing the cloud's saves here, said before it is done (API 7). */
   writeNotes?: string[];
+  /** Of a conflict, who changed the saves (API 13): `cloud`: only the cloud's newest ones differ. */
+  whoChanged?: "both" | "cloud" | "unknown" | null;
+  /** A conflict asked only because this device's Ludonimbus is too old to say what its saves went on from (API 13). */
+  olderApp?: string | null;
 }
 
 interface Status extends Shown {
@@ -252,12 +256,20 @@ const TEXT = {
     syncing: "正在同步…",
     playing: "正在玩",
     conflict: "本机和云端都有新的改动，选一份使用：",
+    // Only the cloud's differ, and none are here.
+    apart: "云端有几份不同的进度，这台设备没有新的进度。选一份使用：",
+    apartNone: "云端有几份不同的进度，这台设备没有存档。取回这一份使用：",
+    cantTell: "本机和云端的存档不一样，看不出这两份是不是接着同一份玩的。选一份使用：",
+    unsure: (device: string) =>
+      `本机和云端的存档不一样，选一份使用。「${device}」传存档时用的是旧版本的 Ludonimbus，看不出云端这份是不是接着这台设备的进度玩的。更新「${device}」上的 Ludonimbus，以后就不会再因为这个问。`,
     useCloud: "使用云端存档",
     useLocal: "使用本机存档",
     // The same words as the app's conflict cards.
     cloudSide: (device: string, at: string) => `云端：${device} · ${at}`,
     localSide: (at: string | null, size: string) => `本机：${at ? `${at} · ` : ""}${size}`,
+    localNone: "本机：没有存档",
     useCloudNote: "本机现在的存档会先保留，可以撤销",
+    useCloudNoneNote: "云端这份会写到本机",
     useLocalNote: "云端那份留在「存档」里，可以再设为当前",
     cancel: "取消",
     keep: "保留这一份",
@@ -389,11 +401,18 @@ const TEXT = {
     syncing: "Syncing…",
     playing: "Playing",
     conflict: "Both this device and the cloud have new changes. Choose one:",
+    apart: "The cloud has several saves that differ, and this device has no new progress. Choose one:",
+    apartNone: "The cloud has several saves that differ, and this device has no saves. Bring this one here:",
+    cantTell: "The saves on this device and in the cloud differ, and nobody can tell whether one went on from the other. Choose one:",
+    unsure: (device: string) =>
+      `The saves on this device and in the cloud differ. Choose one. ${device} uploaded saves with an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Once Ludonimbus is updated on ${device}, you won't be asked for that reason again.`,
     useCloud: "Use cloud saves",
     useLocal: "Use this PC's saves",
     cloudSide: (device: string, at: string) => `Cloud: ${device} · ${at}`,
     localSide: (at: string | null, size: string) => `This device: ${at ? `${at} · ` : ""}${size}`,
+    localNone: "This device: no saves",
     useCloudNote: "This PC's saves are kept first; you can undo it",
+    useCloudNoneNote: "The cloud's saves are written to this PC",
     useLocalNote: "The cloud's stays under Saves; you can make it current again",
     cancel: "Cancel",
     keep: "Keep this one",
@@ -648,26 +667,41 @@ function takeBackPath(key: string, s: Shown): string {
   return s.cloudHead?.id && s.local?.hash ? choicePath(key, "cloud", s) : `/v1/games/${key}/sync`;
 }
 
+/** No saves here: only the cloud's can be picked. */
+const noneHere = (s: Shown) => s.local?.files === 0;
+
+/** What a conflict is about: who changed the saves, or that it can't be told, and which device to update for that. */
+function conflictLead(t: Text, s: Shown): string {
+  if (noneHere(s)) return t.apartNone;
+  if (s.olderApp) return t.unsure(s.olderApp);
+  // An app older than API 13 doesn't say.
+  return { both: t.conflict, cloud: t.apart, unknown: t.cantTell }[s.whoChanged ?? "both"];
+}
+
 /** The two saves of a conflict, one line each: the same facts for both. */
 function sides(t: Text, s: Shown): string[] {
   const out: string[] = [];
   if (s.cloudHead) out.push(t.cloudSide(s.cloudHead.deviceName, when(s.cloudHead.createdAt)));
-  if (s.local) out.push(t.localSide(s.local.at ? when(s.local.at) : null, mb(s.local.size)));
+  if (noneHere(s)) out.push(t.localNone);
+  else if (s.local) out.push(t.localSide(s.local.at ? when(s.local.at) : null, mb(s.local.size)));
   return out;
 }
 
-/** The conflict choice in Steam's own dialog: the cloud's saves, or this device's, each as shown. */
+/** What using the cloud's saves does besides its name. */
+const cloudNote = (t: Text, s: Shown) => (noneHere(s) ? t.useCloudNoneNote : t.useCloudNote);
+
+/** The conflict choice in Steam's own dialog: the cloud's saves, or this device's when it has some, each as shown. */
 function askConflict(t: Text, g: Shown, run: (path: string) => void) {
-  const notes = g.writeNotes ?? [];
+  const none = noneHere(g);
+  const says = [conflictLead(t, g), ...sides(t, g), `${t.useCloud}: ${cloudNote(t, g)}`, ...(g.writeNotes ?? []), ...(none ? [] : [`${t.useLocal}: ${t.useLocalNote}`])];
   ask(
     <ConfirmModal
       strTitle={g.name}
-      strDescription={lines([t.conflict, ...sides(t, g), `${t.useCloud}: ${t.useCloudNote}`, ...notes, `${t.useLocal}: ${t.useLocalNote}`].join("\n"))}
+      strDescription={lines(says.join("\n"))}
       strOKButtonText={t.useCloud}
-      strMiddleButtonText={t.useLocal}
       strCancelButtonText={t.cancel}
       onOK={() => run(choicePath(g.key, "cloud", g))}
-      onMiddleButton={() => run(choicePath(g.key, "local", g))}
+      {...(none ? {} : { strMiddleButtonText: t.useLocal, onMiddleButton: () => run(choicePath(g.key, "local", g)) })}
     />,
   );
 }
@@ -690,7 +724,7 @@ function writeCloud(t: Text, g: Shown, title: string, path: string, run: (path: 
   ask(
     <ConfirmModal
       strTitle={g.name}
-      strDescription={lines([...notes, t.useCloudNote].join("\n"))}
+      strDescription={lines([...notes, cloudNote(t, g)].join("\n"))}
       strOKButtonText={title}
       strCancelButtonText={t.cancel}
       onOK={() => run(path)}
@@ -852,28 +886,30 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
   const busy = status.phase !== "idle";
   const stopped = busy || paused;
   const key = status.key;
-  // Both changed: the two saves with the same facts, each choice carrying what was shown.
+  // The saves differ, and why: the two with the same facts, each choice carrying what was shown.
   const main = inConflict(status) ? (
     <>
-      <PanelSectionRow>{t.conflict}</PanelSectionRow>
+      <PanelSectionRow>{conflictLead(t, status)}</PanelSectionRow>
       {sides(t, status).map((line) => (
         <PanelSectionRow key={line}>{line}</PanelSectionRow>
       ))}
       <PanelSectionRow>
         <ButtonItem
           layout="below"
-          description={t.useCloudNote}
+          description={cloudNote(t, status)}
           disabled={stopped}
           onClick={() => writeCloud(t, status, t.useCloud, choicePath(key, "cloud", status), (p) => void act(p))}
         >
           {t.useCloud}
         </ButtonItem>
       </PanelSectionRow>
-      <PanelSectionRow>
-        <ButtonItem layout="below" description={t.useLocalNote} disabled={stopped} onClick={() => act(choicePath(key, "local", status))}>
-          {t.useLocal}
-        </ButtonItem>
-      </PanelSectionRow>
+      {!noneHere(status) && (
+        <PanelSectionRow>
+          <ButtonItem layout="below" description={t.useLocalNote} disabled={stopped} onClick={() => act(choicePath(key, "local", status))}>
+            {t.useLocal}
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
     </>
   ) : backingUp || (status.phase === "playing" && (status.apiVersion ?? 0) >= 12) ? (
     <PanelSectionRow>

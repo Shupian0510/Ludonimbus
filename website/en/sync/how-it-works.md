@@ -34,15 +34,17 @@ Shutting down before the upload is done is fine: the saves are queued on this PC
 
 ## How it decides
 
-Every save records how far it includes each device's changes. Ludonimbus tells newer from older by that, **not by the clock**: PCs with a wrong time or different time zones make no difference.
+Every save records which ones it went on from. Ludonimbus tells newer from older by that, **not by the clock**: PCs with a wrong time or different time zones make no difference.
 
 | This PC | Cloud | Result |
 |---|---|---|
 | Unchanged | Nothing newer | Nothing to do |
-| Unchanged | Newer saves | Pull them (keeping this PC's saves first) |
+| Unchanged | Newer saves that went on from this PC's | Pull them (keeping this PC's saves first) |
+| Unchanged | Newer saves, and nothing says whether they went on from this PC's | **Conflict**: you choose. For example, when another device still has an older Ludonimbus |
 | Changed | Nothing newer | Upload |
 | Changed | Newer saves | **Conflict**: both are kept and you choose. See [Conflicts](./conflicts.md) |
 | No saves | Has saves | Pull (for example after reinstalling) |
+| No saves | Several from devices that played apart | You choose which to use, see [Conflicts](./conflicts.md#why) |
 | New device, first sync | Has saves | Same content counts as synced, otherwise it's a conflict |
 | Cloud unreachable | — | Start anyway and queue the saves for later. See [Playing offline](./offline.md) |
 
@@ -63,7 +65,7 @@ A dot under each card's cover in the game library shows its status; hover for th
 | Saves missing here | The save files this device synced can't be found any more. Nothing is written back by itself: you click "Restore from cloud…" |
 | Some saves missing here | The folder of one save location is gone or can't be read while the others are here, see [A save folder that is gone](#missing) |
 | Not uploaded yet | Saves on this PC, nothing in the cloud yet |
-| Save conflict | Both sides changed; you need to choose |
+| Save conflict | Both sides changed, the cloud has several saves that differ, or nobody can tell whether one went on from the other; you need to choose |
 | Cloud offline | The cloud can't be reached right now |
 | No cloud connected | No cloud is connected in Settings |
 | No saves yet | No saves on this PC or in the cloud yet |

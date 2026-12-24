@@ -43,7 +43,7 @@ enum Change {
     /// Who does the first does the second instead.
     Instead(Act, Act),
     /// Another device is asked and answers this right before the step that
-    /// goes wrong.
+    /// goes wrong. One that leaves its saves to Steam goes to sync for that.
     Before(Act),
     /// Nothing like this happens in the middle of a step. `None`: it doesn't
     /// come to what the row says any more, so the row explains nothing.
@@ -261,7 +261,7 @@ impl Row {
 
     /// One of the ways of [`Row::change`].
     fn changed(&self, ran: &Ran, at: usize, way: Way) -> Changed {
-        let (mut story, mut open) = (ran.story.clone(), vec![at]);
+        let (mut story, mut open, mut first) = (ran.story.clone(), vec![at], 0);
         for change in &self.changes {
             let steps = story.steps.iter_mut().enumerate().take(at + 1);
             match change {
@@ -333,14 +333,18 @@ impl Row {
                 }
                 Change::Before(act) => {
                     if let Way::By(other) = way {
-                        story.steps.insert(at, Step::plain(other, act.clone()));
+                        // Who leaves the saves to Steam isn't asked.
+                        let steams = ran.steams.get(at).is_some_and(|steams| steams.contains(&other));
+                        let before = [steams.then_some(Act::ToSync), Some(act.clone())].into_iter().flatten();
+                        first = at + before.clone().count();
+                        story.steps.splice(at..at, before.map(|act| Step::plain(other, act)));
                     }
                 }
             }
         }
         // What nobody does any more.
         story.steps.retain(|step| *step != Step::Days(0));
-        Changed { story, steps: open, first: if matches!(way, Way::By(_)) { at + 1 } else { 0 } }
+        Changed { story, steps: open, first }
     }
 }
 
@@ -394,9 +398,6 @@ fn looks_like(breaks: Rule, seen: Rule) -> bool {
         (Rule::Apart, Rule::Differs) | (Rule::Differs, Rule::Apart) => true,
         // What was gone over may be let go at once.
         (Rule::GoneOver | Rule::Older, Rule::GoneOver | Rule::Older | Rule::Lost) => true,
-        // The answer to a question that doesn't show everything goes over the
-        // rest.
-        (Rule::Question, Rule::GoneOver) => true,
         _ => breaks == seen,
     }
 }

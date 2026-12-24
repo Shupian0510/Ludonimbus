@@ -1,6 +1,7 @@
 // The top of a game page's body (docs/ui-design.md, 4): only what waits for
-// a choice, as two save cards side by side — both changed (cloud / this
-// device), some saves missing here, newer saves of this version in the
+// a choice, as two save cards side by side — saves that differ (cloud / this
+// device; why, format.ts `conflictWords`), some saves missing here, newer
+// saves of this version in the
 // cloud, newer progress in another version — each with its one action.
 // Nothing to decide: nothing here. The game's versions are the tabs at the
 // top of the page (VersionSwitch), what this device has is in the action
@@ -13,11 +14,12 @@
 import { useEffect, useRef } from "react";
 import { api, GameView, Overview, PlatformMark as Mark, SaveSources, SnapshotList, SnapshotSummary, StatusReport } from "../api";
 import { useT } from "../i18n";
+import { conflictWords } from "../format";
 import { sceneIs } from "../scene";
 import { ConvertChip, playedOf, SaveCompare, Side } from "./kit";
 import { currentOf, syncedOf } from "./Saves";
 import { convertedHow, useTakeHere } from "./SaveSources";
-import { Button, Hint, Icon } from "./ui";
+import { Alert, Button, Hint, Icon } from "./ui";
 
 export function Progress({
   game,
@@ -40,7 +42,7 @@ export function Progress({
   /** The newer progress elsewhere was waved off on this page. */
   newerGone: boolean;
   onDismissNewer: () => void;
-  /** Both changed: keep the cloud's (the one shown), or this device's. With some saves missing here too: the ones here are all there are. */
+  /** The saves differ: go on with the cloud's (the one shown), or this device's. With some saves missing here too: the ones here are all there are. */
   onTakeCloud: () => Promise<void>;
   onUseLocal: () => Promise<void>;
   /** The cloud has newer saves of this version ("取回", the one shown). */
@@ -118,45 +120,52 @@ export function Progress({
     take(newer.source, newer.snapshot);
   }, [newer]);
 
-  // Both changed: the two saves with the same facts and weight, a button and
-  // what it does on each; the one written later carries the badge, nothing more.
+  // The saves differ, and why (or which device to update for that): the two
+  // with the same facts and weight, a button and what it does on each; the one
+  // written later carries the badge, nothing more. Without saves here there is
+  // one to take, and nothing to weigh it against.
   if (conflict && check?.head) {
     const cloud = check.head;
+    const none = check.localFiles === 0;
+    const words = conflictWords(check);
     const later = check.localAt ? (Date.parse(cloud.createdAt) > Date.parse(check.localAt) ? "cloud" : "here") : null;
     return (
       <section className="progress decide warn">
         <div className="progress-head">
           <Icon name="warn" />
-          <b>{g.conflictTitle}</b>
-          <Hint text={g.conflictHint} />
+          <b>{words.title}</b>
+          <Hint text={words.hint} />
         </div>
+        {check.olderApp && <Alert hint={g.unsure.olderHint}>{g.unsure.older(check.olderApp)}</Alert>}
         <SaveCompare
-          arrow={false}
+          arrow={none}
           there={{
             ...side(g.cloudSide, cloud, null),
             byPlace: true,
             role: "cloud",
-            newer: later === "cloud",
+            newer: !none && later === "cloud",
             plain: true,
             action: (
-              <Button icon="download" onClick={onTakeCloud} disabled={game.running} title={running}>
+              <Button kind={none ? "primary" : undefined} icon="download" onClick={onTakeCloud} disabled={game.running} title={running}>
                 {g.useCloud}
               </Button>
             ),
-            note: g.useCloudNote,
+            note: none ? g.apart.noneNote : g.useCloudNote,
           }}
           here={{
             ...localSide(g.localSide),
             byPlace: true,
             role: "local",
-            newer: later === "here",
-            plain: true,
-            action: (
-              <Button icon="upload" onClick={onUseLocal} disabled={game.running} title={running}>
-                {g.useLocal}
-              </Button>
-            ),
-            note: g.useLocalNote,
+            ...(!none && {
+              newer: later === "here",
+              plain: true,
+              action: (
+                <Button icon="upload" onClick={onUseLocal} disabled={game.running} title={running}>
+                  {g.useLocal}
+                </Button>
+              ),
+              note: g.useLocalNote,
+            }),
           }}
         />
       </section>

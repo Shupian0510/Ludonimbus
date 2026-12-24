@@ -185,6 +185,13 @@ fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool)
                 log(format!("{key}: can't note the sync for later ({e:#})"));
             }
         }
+        // What the saves are, before the game writes.
+        if let (Some(g), Some(sitting)) = (cfg.game(key).cloned(), played.sitting(key)) {
+            std::thread::spawn(move || sync::note_start(&g, sitting.since));
+        }
+    }
+    for (g, sitting) in look.just_ended().filter_map(|(key, sitting)| Some((cfg.game(key)?, sitting))) {
+        sync::note_end_soon(g, sitting);
     }
     for (key, sitting, via) in &look.ended {
         log(format!("{key}: ended, after {}s", sitting.played(Utc::now()).num_seconds()));
@@ -194,6 +201,7 @@ fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool)
             }
         }
     }
+    sync::note_looked(played.unwrapped());
     if !(look.started.is_empty() && look.ended.is_empty()) {
         localapi::changes::notify();
     }
@@ -455,6 +463,156 @@ pub fn run(once: bool, parent: Option<u32>) {
             // other devices do meanwhile?
             next_backlog = next_backlog.min(Instant::now() + AFTER_WAKING);
             news.wake(AFTER_WAKING);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{CloudConfig, SteamLink, StoreLink};
+    use crate::snapshot::Trigger;
+    use crate::sync::{Outcome, Resolution};
+
+    /// The device `name` in `tmp`, with one game that Steam starts without the
+    /// launch wrapper, and the folder its saves are in. All share one cloud.
+    /// `keeps`: it is a game of Steam's, and Steam Cloud keeps its saves.
+    fn device(tmp: &std::path::Path, env: &mut crate::paths::TestEnv, name: &str, keeps: bool) -> (Ctx, std::path::PathBuf) {
+        let (home, cloud) = (tmp.join(name), tmp.join("cloud"));
+        let saves = home.join("saves");
+        env.set("LUDONIMBUS_HOME", &home);
+        for folder in [&saves, &cloud] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        config::update(|c| {
+            c.cloud = CloudConfig::LocalFolder { path: cloud };
+            c.games.push(GameEntry {
+                key: "g".into(),
+                name: "G".into(),
+                saves: vec!["{data}/**".into()],
+                roots: [("data".to_string(), saves.to_string_lossy().into_owned())].into(),
+                auto_sync: true,
+                store: keeps.then(|| StoreLink { account: "1".into(), appid: 7, ..Default::default() }),
+                steam: (!keeps).then(|| SteamLink { account: "1".into(), appid: 7, ..Default::default() }),
+                ..Default::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+        (Ctx::load().unwrap(), saves)
+    }
+
+    /// Wait until it is noted what the saves were as the session of `played`
+    /// began.
+    fn until_noted(played: &Played) {
+        let (began, since) = (Instant::now(), played.sitting("g").unwrap().since);
+        while !state::game("g").watched.is_some_and(|w| w.since == since && w.before.is_some()) {
+            assert!(began.elapsed() < Duration::from_secs(20), "not noted what the saves were");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// When the device slept while a game was played.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Slept {
+        Never,
+        InTheMiddle,
+        UntilItWasOver,
+    }
+
+    /// Steam starts a game whose saves it keeps itself, without the launch
+    /// wrapper. What they were then and what the game left is noted here, and
+    /// the version made after it names the one before. Not when the end wasn't
+    /// seen as it came: Steam may have brought other saves since. It may have
+    /// brought some for the game to go on with where the device slept in the
+    /// middle: the version doesn't say then that all of it was watched.
+    #[test]
+    fn what_a_session_went_on_from() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        let (ctx, saves) = device(tmp.path(), &mut env, "a", true);
+        // The version the saves here become.
+        let sync = || match sync::sync(&ctx, &ctx.game("g").unwrap(), Resolution::Auto, Trigger::Passive).unwrap() {
+            Outcome::Uploaded { id } => id,
+            other => panic!("expected an upload, got {other:?}"),
+        };
+        // The one it names, and whether it says that it was watched.
+        let says = |id: &str| {
+            let file = tmp.path().join("cloud/games/g/saves/main").join(format!("{id}.json"));
+            let version: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+            (version["parent"].as_str().map(str::to_string), version["info"]["watched"].is_u64())
+        };
+        let save = |text: &str| std::fs::write(saves.join("slot1.sav"), text).unwrap();
+        save("1");
+        let mut last = sync();
+
+        let mut played = Played::default();
+        for (text, slept) in [("2", Slept::Never), ("3", Slept::InTheMiddle), ("4", Slept::UntilItWasOver), ("5", Slept::Never)] {
+            // A wrapper may come after the first look.
+            for _ in 0..2 {
+                follow(&mut played, &ctx.cfg, &Running::said("1", &[7]), false);
+            }
+            until_noted(&played);
+            save(text);
+            if slept != Slept::Never {
+                played.slept(Duration::from_secs(1));
+            }
+            if slept == Slept::InTheMiddle {
+                follow(&mut played, &ctx.cfg, &Running::said("1", &[7]), false);
+            }
+            follow(&mut played, &ctx.cfg, &Running::said("1", &[]), false);
+            let made = sync();
+            assert_eq!(says(&made), ((slept != Slept::UntilItWasOver).then_some(last), slept == Slept::Never), "{slept:?}");
+            last = made;
+        }
+    }
+
+    /// The same is noted of a game that Ludonimbus syncs. Another device may
+    /// go back to what this one synced last while it is played here: only what
+    /// was seen to go on from that takes its place unasked. It was too when this
+    /// device slept in the middle of it, but not when the game wasn't there any
+    /// more by the time it woke up.
+    #[test]
+    fn what_a_session_of_a_synced_game_went_on_from() {
+        let sync = |ctx: &Ctx| sync::sync(ctx, &ctx.game("g").unwrap(), Resolution::Auto, Trigger::SyncNow).unwrap();
+        for slept in [Slept::Never, Slept::InTheMiddle, Slept::UntilItWasOver] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut env = crate::paths::TestEnv::new();
+            let (a, saves) = device(tmp.path(), &mut env, "a", false);
+            std::fs::write(saves.join("slot1.sav"), "1").unwrap();
+            let Outcome::Uploaded { id: first } = sync(&a) else { panic!("nothing to go on from") };
+            let mut played = Played::default();
+            for _ in 0..2 {
+                follow(&mut played, &a.cfg, &Running::said("1", &[7]), false);
+            }
+            until_noted(&played);
+
+            let (b, others) = device(tmp.path(), &mut env, "b", false);
+            assert!(matches!(sync(&b), Outcome::Pulled { .. }));
+            let since = Utc::now();
+            sync::note_start(&b.game("g").unwrap(), since);
+            std::fs::write(others.join("slot1.sav"), "another 2").unwrap();
+            sync::note_end(&b.game("g").unwrap(), &Sitting::new(since));
+            assert!(matches!(sync(&b), Outcome::Uploaded { .. }));
+            let Outcome::Uploaded { id: again } = sync::restore(&b, &b.game("g").unwrap(), &first).unwrap() else { panic!("not restored") };
+
+            env.set("LUDONIMBUS_HOME", tmp.path().join("a"));
+            std::fs::write(saves.join("slot1.sav"), "2").unwrap();
+            if slept != Slept::Never {
+                played.slept(Duration::from_secs(1));
+            }
+            if slept == Slept::InTheMiddle {
+                follow(&mut played, &a.cfg, &Running::said("1", &[7]), false);
+            }
+            follow(&mut played, &a.cfg, &Running::said("1", &[]), false);
+            match sync(&a) {
+                Outcome::Uploaded { id } if slept != Slept::UntilItWasOver => {
+                    let all = a.cloud().unwrap().list_snapshots("g").unwrap();
+                    assert_eq!(all.into_iter().filter(|v| v.head).map(|v| v.id).collect::<Vec<_>>(), [id]);
+                }
+                Outcome::Conflict { cloud, .. } if slept == Slept::UntilItWasOver => assert_eq!(cloud.id, again),
+                other => panic!("{slept:?}: {other:?}"),
+            }
         }
     }
 }

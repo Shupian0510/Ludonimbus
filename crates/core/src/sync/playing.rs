@@ -27,7 +27,8 @@ use super::publish::flush;
 use super::queue::{with_queue, Played, Shot};
 use super::run::{fresh, steam_decided};
 use super::session::Session;
-use super::{holding, local_of, log, must_wait, Ctx, Outcome};
+use super::watched::local_in;
+use super::{holding, log, must_wait, Ctx, Outcome};
 use crate::cloud;
 use crate::cloud::decide::{self, Action};
 use crate::config::GameEntry;
@@ -232,20 +233,29 @@ fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, fo
         true => s.local()?,
         false => with_carried(Some(cloud), game, Some((&s.line.place, &s.line.view)), true, found)?,
     };
-    let look = crate::otherversion::look(&ctx.cfg, cloud, game, &s.line.place, with_queue(&s.line.view, &s.line.place, &game.key, ctx.device().0)?, &local);
+    let look = crate::otherversion::look(
+        &ctx.cfg,
+        cloud,
+        game,
+        &s.line.place,
+        with_queue(&s.line.view, &s.line.place, &game.key, Some(game), ctx.device().0)?,
+        &local,
+    );
     if look.wrong.is_some() {
         return Ok(Kept::Held);
     }
     let seen = look.view;
-    let loc = local_of(&local, &state::game(&game.key));
+    let loc = local_in(game, &local, &state::game(&game.key), &seen);
     let mut action = holding(decide::decide(&loc, &seen), &loc, &seen);
+    // Steam Cloud decided that these saves are current here; that says
+    // nothing about the other devices' ([`super::run`]).
     if game.backup_only() && matches!(action, Action::Conflict { .. }) {
         action = steam_decided(game, &loc, &seen);
     }
-    let (bases, parent) = match action {
-        Action::Push { mut bases, parent } => {
+    let (bases, parent, knows) = match action {
+        Action::Push { mut bases, parent, knows } => {
             bases.extend(look.over);
-            (bases, parent)
+            (bases, parent, knows)
         }
         Action::Nothing | Action::Adopt { .. } => return Ok(Kept::Unchanged),
         Action::Pull { .. } | Action::Conflict { .. } => return Ok(Kept::Held),
@@ -262,7 +272,7 @@ fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, fo
         }
         None => Played::Now,
     };
-    let shot = Shot { bases, parent, trigger: Some(Trigger::Playing), played, ..Shot::default() };
+    let shot = Shot { bases, knows, parent, trigger: Some(Trigger::Playing), played, ..Shot::default() };
     match s.push(&local, shot, false)? {
         Outcome::Uploaded { id } => {
             log(format!("{}: uploaded {id} while it is being played", game.key));

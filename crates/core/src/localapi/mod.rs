@@ -124,7 +124,11 @@ use std::time::{Duration, Instant};
 /// them (`own`, `favoriteOff`, `off`, `gone`, `renamed`) for plugins that
 /// say they can leave single ones out (`collectionSwitches`); these say which
 /// were deleted in Steam (`gone`), and ask before they take a library's
-/// collection they don't know out of Steam (`stray`).
+/// collection they don't know out of Steam (`stray`). A conflict says who
+/// changed the saves (`whoChanged`: `both`, only the `cloud`'s, or
+/// `unknown`), and names the device whose Ludonimbus is too old when it is
+/// asked only because of that (`olderApp`); without saves here
+/// (`local.files` is 0) only the cloud's side can be picked.
 pub const API_VERSION: u32 = 13;
 
 fn log(msg: impl AsRef<str>) {

@@ -19,6 +19,7 @@
 //! migration, a line that was merged into this one). Each of those costs one
 //! more listing.
 
+use super::lineage;
 use super::store::Store;
 use super::v2::{self, IndexEntry, LineIndex, Manifest, Mark, MarkRef, Pin, PinRef};
 use crate::vv::{self, Vv};
@@ -39,6 +40,11 @@ pub struct LineCache {
     pub also_index_tags: BTreeMap<String, String>,
     #[serde(default)]
     pub snapshots: BTreeMap<String, IndexEntry>,
+    /// Versions that left the line (cleaned up, deleted) and that one still in
+    /// it went on from ([`lineage`]). Only where that one doesn't say what
+    /// it knows: once every device writes that there are none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub gone: BTreeMap<String, IndexEntry>,
 }
 
 impl LineCache {
@@ -65,6 +71,10 @@ pub struct LineView {
     /// For each of `snapshots`, which of the folders given to [`load_all`]
     /// holds its manifest (always 0 for a line in one folder).
     pub places: Vec<usize>,
+    /// Versions that aren't among `snapshots` and that others may have gone
+    /// on from ([`lineage`]): some that left the line ([`LineCache::gone`]),
+    /// and those left out of this look at it.
+    pub gone: BTreeMap<String, IndexEntry>,
 }
 
 impl LineView {
@@ -82,6 +92,13 @@ impl LineView {
 
     pub fn is_forked(&self) -> bool {
         self.heads.len() > 1
+    }
+
+    /// How many versions of each device the line has, or had once.
+    pub fn has_of_each(&self) -> Vv {
+        let mut all = Vv::new();
+        self.snapshots.iter().filter(|s| !s.is_side()).for_each(|s| all.join(&s.vv));
+        all
     }
 
     pub fn get(&self, id: &str) -> Option<&IndexEntry> {
@@ -106,7 +123,22 @@ impl LineView {
         let (snapshots, places): (Vec<IndexEntry>, Vec<usize>) =
             self.snapshots.iter().cloned().zip(self.places.iter().copied().chain(std::iter::repeat(0))).filter(|(s, _)| !s.is_incomplete()).unzip();
         let heads = heads_of(&snapshots);
-        LineView { snapshots, heads, needs_index: self.needs_index, unreadable: self.unreadable.clone(), places }
+        let mut gone = self.gone.clone();
+        gone.extend(self.snapshots.iter().filter(|s| s.is_incomplete()).map(|s| (s.id.clone(), s.clone())));
+        LineView { snapshots, heads, needs_index: self.needs_index, unreadable: self.unreadable.clone(), places, gone }
+    }
+
+    /// The line without the version at `at`: what it was built on is the
+    /// newest again.
+    pub fn without(&self, at: usize) -> LineView {
+        let mut v = self.clone();
+        let left = v.snapshots.remove(at);
+        if at < v.places.len() {
+            v.places.remove(at);
+        }
+        v.heads = heads_of(&v.snapshots);
+        v.gone.insert(left.id.clone(), left);
+        v
     }
 
     /// The newest version is marked as missing a pack (the last one when
@@ -154,6 +186,8 @@ type Files = BTreeMap<String, (String, usize)>;
 fn merge_index(cache: &mut LineCache, index: LineIndex, ids: &BTreeMap<String, usize>, pins: &Files, marks: &Files) {
     for mut entry in index.snapshots {
         if !ids.contains_key(&entry.id) {
+            // Cleaned up since the index was written.
+            cache.gone.entry(entry.id.clone()).or_insert(entry);
             continue;
         }
         if entry.pin.as_ref().map(|p| &p.tag) != pins.get(&entry.id).map(|(tag, _)| tag) {
@@ -216,7 +250,12 @@ pub fn load_all(store: &dyn Store, dirs: &[&str], cache: &mut LineCache) -> Resu
     marks.retain(|id, _| ids.contains_key(id));
 
     // Forget what is gone or has changed.
-    cache.snapshots.retain(|id, _| ids.contains_key(id));
+    let gone: Vec<String> = cache.snapshots.keys().filter(|id| !ids.contains_key(*id)).cloned().collect();
+    for id in gone {
+        if let Some(entry) = cache.snapshots.remove(&id) {
+            cache.gone.insert(id, entry);
+        }
+    }
     for (id, entry) in cache.snapshots.iter_mut() {
         if entry.pin.as_ref().map(|p| &p.tag) != pins.get(id).map(|(tag, _)| tag) {
             entry.pin = None;
@@ -296,6 +335,8 @@ pub fn load_all(store: &dyn Store, dirs: &[&str], cache: &mut LineCache) -> Resu
         });
     }
 
+    lineage::keep_the_way(cache);
+
     let mut snapshots: Vec<IndexEntry> = cache.snapshots.values().cloned().collect();
     snapshots.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
     for s in snapshots.iter_mut() {
@@ -306,7 +347,7 @@ pub fn load_all(store: &dyn Store, dirs: &[&str], cache: &mut LineCache) -> Resu
     }
     let heads = heads_of(&snapshots);
     let places = snapshots.iter().map(|s| ids.get(&s.id).copied().unwrap_or(0)).collect();
-    Ok(LineView { snapshots, heads, needs_index, unreadable, places })
+    Ok(LineView { snapshots, heads, needs_index, unreadable, places, gone: cache.gone.clone() })
 }
 
 /// `None` when there is no index or it can't be understood: both mean "read

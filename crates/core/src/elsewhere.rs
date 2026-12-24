@@ -589,6 +589,7 @@ pub fn question(game: &GameEntry, n: &Newer, joinable: bool, notes: &[String], n
             here: n.here.as_ref().map(|h| side(&n.here_name, h, false)),
             convert: converted.to_string(),
             notes: notes.to_vec(),
+            by_place: false,
             conflict: false,
         },
     }

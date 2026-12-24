@@ -5,7 +5,7 @@ use super::{changes, events, log, note_result, Host, Shared, API_VERSION};
 use crate::achievements as ach;
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::Trigger;
-use crate::sync::{self, Ctx, Outcome, Resolution, Status, StatusReport, Withheld};
+use crate::sync::{self, Ctx, Outcome, Resolution, Status, StatusReport, WhoChanged, Withheld};
 use crate::{artsync, catchup, checkpoints, discover, games, handheld, pause, playtime, savelib, state, steam, steamcloud, tr};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -316,10 +316,16 @@ impl LocalSaves {
 fn write_notes(g: &GameEntry, report: Option<&StatusReport>) -> Vec<String> {
     let mut notes = Vec::new();
     if crate::bind::has_wgs(&g.bind) {
-        notes.push(tr!(
-            "写入 Xbox 版是实验性的（Xbox 应用的云同步可能把存档换回去），这里现在的存档会先保留一份。",
-            "Writing into the Xbox version is experimental (the Xbox app's own cloud sync may put its saves back); the saves here are kept first."
-        ));
+        notes.push(match report.is_some_and(|r| r.local_files == 0) {
+            true => tr!(
+                "写入 Xbox 版是实验性的（Xbox 应用的云同步可能把存档换回去）。",
+                "Writing into the Xbox version is experimental (the Xbox app's own cloud sync may put its saves back)."
+            ),
+            false => tr!(
+                "写入 Xbox 版是实验性的（Xbox 应用的云同步可能把存档换回去），这里现在的存档会先保留一份。",
+                "Writing into the Xbox version is experimental (the Xbox app's own cloud sync may put its saves back); the saves here are kept first."
+            ),
+        });
     }
     if let Some(v) = report.and_then(|r| r.too_new.as_deref()) {
         notes.push(tr!(
@@ -367,6 +373,10 @@ struct GameStatus {
     write_notes: Vec<String>,
     pending: usize,
     conflict: bool,
+    /// [`StatusReport::older_app`] (API 13).
+    older_app: Option<String>,
+    /// [`StatusReport::who_changed`] (API 13).
+    who_changed: Option<WhoChanged>,
     last_error: Option<String>,
     checked_at: Option<DateTime<Utc>>,
     /// Interface language picked in Ludonimbus ("zh-CN" or "en"), for the plugin's texts.
@@ -561,6 +571,8 @@ fn game_status(host: &dyn Host, cfg: AppConfig, g: GameEntry, refresh: bool) -> 
         write_notes: write_notes(&g, report.as_ref()),
         pending: st.pending.len(),
         conflict: st.conflict.is_some(),
+        older_app: report.as_ref().and_then(|r| r.older_app.clone()),
+        who_changed: report.as_ref().and_then(|r| r.who_changed),
         last_error: st.last_error.clone(),
         checked_at: report.as_ref().map(|r| r.checked_at),
         lang: crate::i18n::current().code(),
@@ -597,6 +609,10 @@ struct ListedGame {
     write_notes: Vec<String>,
     pending: usize,
     conflict: bool,
+    /// [`StatusReport::older_app`] (API 13).
+    older_app: Option<String>,
+    /// [`StatusReport::who_changed`] (API 13).
+    who_changed: Option<WhoChanged>,
     last_error: Option<String>,
     checked_at: Option<DateTime<Utc>>,
     /// Whether there is a cover / wide capsule, as the image file's time
@@ -663,6 +679,8 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
                 write_notes: write_notes(g, report.as_ref()),
                 pending: st.pending.len(),
                 conflict: st.conflict.is_some(),
+                older_app: report.as_ref().and_then(|r| r.older_app.clone()),
+                who_changed: report.as_ref().and_then(|r| r.who_changed),
                 last_error: st.last_error.clone(),
                 checked_at: report.as_ref().map(|r| r.checked_at),
                 cover: artsync::shown(&cfg, g, "cover").map(|p| file_time(&p)),

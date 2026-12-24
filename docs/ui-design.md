@@ -198,7 +198,7 @@
 
 | 词 | 做什么 | 确认方式 |
 |---|---|---|
-| **同步** | 上传本机改过的；别的设备有更新、且本机存档只是旧版本、没有任何警告时，直接换成云端的（被换掉的先留一份，可撤销）。要选择的情况（两边都改过、带警告的写入）改为打开游戏页看对比 | 不问；结果用 Toast |
+| **同步** | 上传本机改过的；别的设备有更新、且本机存档只是旧版本、没有任何警告时，直接换成云端的（被换掉的先留一份，可撤销）。要选择的情况（存档冲突、带警告的写入）改为打开游戏页看对比 | 不问；结果用 Toast |
 | **从云端恢复** | 灰色卡片 → 选平台、选本机的游戏 → 把云端存档写到它放存档的地方；本机存档不见了（全部或一部分）时游戏页主按钮也叫这个 | 面板本身就是确认 |
 | **恢复** | 把历史里的某一个存档变成本机当前的 | `Modal`（会覆盖本机存档） |
 | **备份** | 一个起了名字、永久保留的存档；起名框预填「备份 N」。给自动存档点星 = 转为备份 | `ui.prompt` |
@@ -213,7 +213,11 @@
 
 - **冲突页与批量差异弹窗**：
   - 游戏页冲突（[`Progress.tsx`](../app/src/components/Progress.tsx)）与启动前冲突窗（[`Prompt.tsx`](../app/src/handheld/Prompt.tsx)）使用等权双卡对比，两端均为次级按钮并标明来源/目标方向与盾牌保护说明。
-  - 批量差异弹窗（[`SyncPolicy.tsx`](../app/src/components/SyncPolicy.tsx) `DifferDialog`）区分单向「云端有更新」（主按钮一键「同步」）与双向「两边都改过」（中性「查看对比」跳转双卡页，避免盲目覆盖；快速操作收在「更多」菜单）。
+  - 标题说清是怎么不一样的，由 [`format.ts`](../app/src/format.ts) 的 `conflictWords(check)` 按 `StatusReport.whoChanged` 给出，游戏页、大屏幕和差异弹窗共用：`两边都改过`（`both`），`云端有几份不同的进度`（`cloud`，这台设备没有新的进度），`两边的存档不一样`（`unknown`）。看不出来时不说两边都改过。原因放在标题旁的 `?`。启动前的窗口、系统通知和 Decky 面板用同样的三种说法，`both` 写 `存档冲突` 或「都有新的改动」。
+  - 有 `StatusReport.olderApp` 时看不出来只因为那台设备的 Ludonimbus 太旧：标题下面一条提示写更新哪台设备就不会再因为这个问，原因放在提示的 `?`。差异弹窗的标签悬停写更新哪台。大屏幕、启动前的窗口和 Decky 面板没有悬停，原因直接写出来。
+  - 本机一份存档都没有（`localFiles` 是 0）时只有一份可选，不给做不到的选项：云端那张卡片的 `使用云端存档` 是主按钮，中间是单向箭头，本机那张写 `这里没有存档`、没有按钮。启动前的窗口标题写 `本机没有存档`，多一个 `不用存档，直接玩`。
+  - 有几份要选时一次列一份，选完原地换成下一份，不加「第几份」的计数。启动前的提示接着弹下一份，并先写一句刚才的已经生效。
+  - 批量差异弹窗（[`SyncPolicy.tsx`](../app/src/components/SyncPolicy.tsx) `DifferDialog`）区分单向「云端有更新」（主按钮一键「同步」）与要选用哪一份的（标签是 `conflictWords` 的标题，中性「查看对比」跳转双卡页，避免盲目覆盖；快速操作收在「更多」菜单）。
   - 现代客户端明确选择比较中的一侧时附带 `seenOf(check)`。状态改变则重新比较，不能复用过期确认。历史版本、自动判断、旧客户端的执行边界见[架构说明](architecture.md)。
 - **本机少了部分存档**：状态还是 `savesMissing`，但 `localFiles > 0`：某个存档位置的文件夹不见了（盘没插、改了名、被删）或读不了，别的还在。没有当成删除上传，也不会自己写回去（从 Steam 启动前除外），等你决定：
   - 名字由 `statusInfo(status, localFiles)` 给出：一个文件都没有是 `本机存档不见了`，还有别的是 `本机少了部分存档`。有本机文件数的地方都要传第二个参数（库的卡片、`SyncPolicy.tsx`、大屏幕、两个 Steam 插件里对应的是 `local.files`）。
@@ -261,6 +265,6 @@
 修改界面、浮层或公共组件后，按以下清单验证：
 
 1. **静态构建、界面测试与 Rust 检查**：`npm --prefix app run build`、`npm --prefix app test`、`cargo fmt --all -- --check`、`cargo test --workspace --exclude ludonimbus-app`、`cargo clippy --workspace --all-targets -- -D warnings`。
-2. **多场景与双语截图检查**：运行 `./scripts/docs-screenshots.ps1`（覆盖 `library-grid`、`library-list`、`game-detail-conflict`、`library-differ`、`migrate`、`art-picker`、`add-game-platforms`、`settings`、`guide-welcome`、`prompt-conflict`、`handheld-game` 等场景；收藏夹另有 `library-collections`、`settings-collections`、`handheld-collections`，并检查 `?lang=en`、`980×620` 窄窗与系统「减少动态效果」）。
+2. **多场景与双语截图检查**：运行 `./scripts/docs-screenshots.ps1`（覆盖 `library-grid`、`library-list`、`game-detail-conflict`、`library-differ`、`migrate`、`art-picker`、`add-game-platforms`、`settings`、`guide-welcome`、`prompt-conflict`、`handheld-game` 等场景；冲突的另外几种不在脚本里，开 `game-detail-conflict-apart`、`-none`、`-unsure`、`-older` 看，前面换成 `handheld-conflict`、`prompt-conflict` 是大屏幕和启动前的窗口；收藏夹另有 `library-collections`、`settings-collections`、`handheld-collections`，并检查 `?lang=en`、`980×620` 窄窗与系统「减少动态效果」）。
 3. **键盘、浮层与焦点检查**：确认 `Tab` 可遍历侧栏、筛选条、卡片与弹窗；弹窗打开后焦点被限制在内、`dismiss` 与 `busy` 锁定符合预期、`Esc` 仅关最顶层浮层且关闭后焦点回到触发按钮。
 4. **隐藏/重开性能复测**：使用相同隔离数据集与 release 构建比较窗口打开空闲、隐藏到托盘稳定后、重新打开窗口三个阶段的桌面进程与 WebView2 内存/空闲 CPU 及重开耗时。

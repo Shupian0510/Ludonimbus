@@ -14,6 +14,7 @@ use super::run::{fresh, sync};
 use super::session::Session;
 use super::{base_manifest, local_of, log, note_replaced, platform, remember_base, Ctx, Outcome, Resolution};
 use crate::cloud::decide::{self, Action};
+use crate::cloud::known::Known;
 use crate::cloud::saves;
 use crate::cloud::v2::{self, Manifest, Origin};
 use crate::cloud::{self, library, packs, Cloud};
@@ -75,6 +76,13 @@ impl StartOver {
             g.last_synced_id = None;
             g.last_synced_hash = None;
             g.last_synced_vv = Vv::new();
+            g.last_synced_by = String::new();
+            g.last_synced_knows = Known::default();
+            g.last_synced_line = Vv::new();
+            // None of its versions went up where it comes to.
+            g.published = Some(0);
+            g.watched = None;
+            g.was_steams = false;
             g.last_synced_device = None;
             g.last_sync_at = None;
             g.line = None;
@@ -115,7 +123,7 @@ pub(crate) fn resume(cloud: &Cloud, key: &str, left: Option<&str>) -> Result<()>
     let heads: Vec<_> = usable.head_entries().collect();
     if let [head] = heads[..] {
         if head.id == left {
-            super::mark_synced(key, &head.id, &head.vv, &head.content_hash, &head.device_name, cloud.device_id(), &[])?;
+            super::mark_synced(key, decide::Base::of(head, &usable), &head.device_name, cloud.device_id(), &[])?;
         }
     }
     Ok(())
@@ -331,7 +339,7 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
     }
     let local = s.local()?;
     let before = state::game(&game.key).last_synced_id;
-    let back = s.protect(&local, Trigger::PreRestore)?;
+    let (back, had) = s.put_away(&local)?;
     let manifest = saves::manifest(cloud.files(), &place, &view, id)?;
     let meta = SnapshotMeta::of(&manifest, &game.key, None);
     let all = meta.files.clone();
@@ -371,10 +379,11 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
         None => carrying_from(Some(cloud), game, Some((&place, &view)), &manifest, &left_out, &[], true, snapshot::local_state(game)?)?,
     };
     let loc = local_of(&after, &state::game(&game.key));
-    let Action::Push { bases, parent } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
+    let Action::Push { bases, parent, mut knows } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
+    knows.join(&had);
     let origin = Origin { game: place.game.clone(), line: place.line.clone(), snapshot: id.to_string(), how: "copy".to_string(), extra: v2::Extra::new() };
     let played = Played::Was(target.playtime());
-    let outcome = s.push(&after, Shot { bases, parent, trigger: Some(Trigger::Restore), origin: Some(origin), played, ..Shot::default() }, false)?;
+    let outcome = s.push(&after, Shot { bases, knows, parent, trigger: Some(Trigger::Restore), origin: Some(origin), played, ..Shot::default() }, false)?;
     if let Outcome::Uploaded { id: made } | Outcome::Queued { id: made, .. } = &outcome {
         note_replaced(&game.key, back, made, &target.device_name);
     }
@@ -478,9 +487,9 @@ pub fn use_line(ctx: &Ctx, game: &GameEntry, choice: LineChoice) -> Result<Outco
             let loc = local_of(&local, &state::game(key));
             match decide::decide(&loc, &s.line.view) {
                 Action::Push { .. } | Action::Conflict { .. } if !staying => match decide::settle(&loc, &s.line.view) {
-                    Action::Push { bases, parent } => {
+                    Action::Push { bases, parent, knows } => {
                         let (origin, base) = carried;
-                        let pushed = s.push(&local, Shot { bases, parent, trigger: Some(Trigger::SyncNow), origin, base, ..Shot::default() }, false)?;
+                        let pushed = s.push(&local, Shot { bases, knows, parent, trigger: Some(Trigger::SyncNow), origin, base, ..Shot::default() }, false)?;
                         best_effort_housekeeping(ctx, cloud, game);
                         pushed
                     }

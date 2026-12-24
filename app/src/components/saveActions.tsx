@@ -22,7 +22,7 @@ import { focusAnchor, type MenuItem, useUi } from "./ui";
 export function writeNotes(game: GameView, check: StatusReport): string[] {
   const t = msg();
   return [
-    game.xboxContainers ? t.saves.xboxNote : "",
+    game.xboxContainers ? (check.localFiles > 0 ? t.saves.xboxNote : t.saves.xboxNoteNone) : "",
     check.tooNew ? t.saves.tooNew(check.tooNew) : "",
     game.store && game.store.mode !== "managed" ? t.steamCloud.restoreNote : "",
   ].filter(Boolean);
