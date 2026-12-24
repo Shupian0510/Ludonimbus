@@ -12,20 +12,34 @@ use super::gate::{Gate, GaveUp, Phase, Watched};
 use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
 use super::publish::{flush, flush_ready, publish_aside, ready_to_write, May};
 use super::queue::{make_aside, queue_aside, sent_from_here, stage_local, with_queue, Played, Shot};
-use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, remember_base, Ctx, Outcome};
-use crate::cloud::decide::{self, Action, Local};
+use super::watched::local_in;
+use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, note_replacing, remember_base, Ctx, Outcome};
+use crate::cloud::decide::{self, Action, Base, Local};
+use crate::cloud::line::LineView;
 use crate::cloud::saves;
-use crate::cloud::v2::{self, Manifest, Origin};
+use crate::cloud::v2::{self, IndexEntry, Manifest, Origin};
 use crate::cloud::{packs, Cloud, OpenLine};
 use crate::config::GameEntry;
 use crate::moment;
 use crate::paths;
 use crate::snapshot::{self, FileEntry, LocalState, SnapshotMeta, SnapshotSummary, Trigger};
 use crate::state::{self, ConflictInfo};
+use crate::vv::Vv;
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+
+/// What the user is asked in a conflict ([`Action::Conflict`]).
+pub(super) struct Question {
+    /// The cloud's version shown against the saves here ([`super::offered`],
+    /// as `check` shows it).
+    pub(super) about: Option<String>,
+    pub(super) candidates: Vec<String>,
+    pub(super) local_is_candidate: bool,
+    /// [`decide::older_app`].
+    pub(super) older_app: Option<String>,
+}
 
 /// One game's save line, opened for a sync.
 pub(super) struct Session<'a> {
@@ -65,20 +79,20 @@ impl<'a> Session<'a> {
         local_here(Some(self.cloud), &self.game, Some((&self.line.place, &self.line.view)), true)
     }
 
-    /// The saves here, about to become the newest version over every head
-    /// (the user chose them in a conflict): the files this device doesn't
-    /// hold (another platform's, those a restore left out here, those of the
-    /// version it was at that are missing here) go along from the newest
-    /// version, not from the one this device was at. The user chose the
-    /// saves that are here; what isn't here stays as the line has it now.
-    /// Files of the newest version that this device never had are not among
-    /// them: the saves chosen are without them.
-    pub(super) fn over_all(&self, mut local: LocalState) -> Result<LocalState> {
+    /// The saves here, about to take the place of the newest version `shown`
+    /// (the user chose them over it): the files this device doesn't hold
+    /// (another platform's, those a restore left out here, those of the
+    /// version it was at that are missing here) go along from that one, not
+    /// from the one this device was at. The user chose the saves that are
+    /// here; what isn't here stays as the line has it now. Files of `shown`
+    /// that this device never had are not among them: the saves chosen are
+    /// without them.
+    pub(super) fn over_shown(&self, mut local: LocalState, shown: &str) -> Result<LocalState> {
         if crate::join::by_rule(&self.game).is_none() && local.left_out.is_empty() && local.unseen.is_empty() {
             return Ok(local);
         }
-        let Some(head) = self.line.view.head_entries().last() else { return Ok(local) };
-        // What a converted save has no place for is the newest version's, too.
+        let Some(head) = self.line.view.get(shown) else { return Ok(local) };
+        // What a converted save has no place for is that version's, too.
         if crate::converted::onto(self.cloud, &self.game, &self.line.place, &self.line.view, &head.id)? {
             let LocalState { files, entries, hash, total_size, roots, .. } = snapshot::local_state(&self.game)?;
             local = LocalState { files, entries, hash, total_size, roots, ..local };
@@ -201,8 +215,8 @@ impl<'a> Session<'a> {
         let (had, shown) = (std::cell::Cell::new(None), std::cell::Cell::new(false));
         let go = || {
             state::update_game(&key, |g| {
-                had.set(Some(g.counter));
-                g.counter = g.counter.max(count);
+                had.set(Some((g.counter, g.published)));
+                g.use_count(count);
             })?;
             may()
         };
@@ -221,7 +235,7 @@ impl<'a> Session<'a> {
                 } else if let Some(had) = had.get() {
                     let _ = state::update_game(&key, |g| {
                         if g.counter == count {
-                            g.counter = had;
+                            (g.counter, g.published) = had;
                         }
                     });
                 }
@@ -309,6 +323,9 @@ impl<'a> Session<'a> {
             }
         };
         self.gate.check()?;
+        // It is in `id`, or the user gave it up for that.
+        let was = local_in(&self.game, local, &state::game(self.key()), &self.line.view);
+        let replaced = decide::in_these(&was, &self.line.view);
         let back = self.protect(local, Trigger::PreRestore)?;
         self.gate.check()?;
         let game = placed.clone().unwrap_or_else(|| self.game.clone().into_owned());
@@ -322,7 +339,9 @@ impl<'a> Session<'a> {
         if state::game(self.key()).unplaced.is_some() {
             let _ = state::update_game(self.key(), |g| g.unplaced = None);
         }
-        mark_synced(self.key(), id, &target.vv, &target.content_hash, &target.device_name, self.ctx.device().0, &left_out)?;
+        let mut at = Base::of(&target, &self.line.view);
+        at.knows.join(&replaced);
+        mark_synced(self.key(), at, &target.device_name, self.ctx.device().0, &left_out)?;
         remember_base(self.key(), Some(&manifest));
         note_replaced(self.key(), back, id, &target.device_name);
         if !left_out.is_empty() {
@@ -351,6 +370,9 @@ impl<'a> Session<'a> {
         let result = saves::fetch(&store, &self.line.place, &self.line.view, manifest, only.as_deref(), &files, &work.join("packs"))
             // Whoever waited may have stopped while it downloaded.
             .and_then(|_| if self.gate.start_applying() { Ok(()) } else { Err(GaveUp.into()) })
+            // An older one is put here because the user restores it, and is
+            // to go over all the others.
+            .and_then(|_| if how.keep_places { note_replacing(self.key(), &manifest.content_hash) } else { Ok(()) })
             .and_then(|_| snapshot::apply_dir(&files, wanted, how, game));
         let _ = moment::remove_dir_all(&work);
         if let Some(missing) = result.as_ref().err().and_then(packs::missing_pack) {
@@ -408,6 +430,24 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// The saves here (`local`) are version `head` of `seen` already: this
+    /// device is at that one now. Nothing is transferred.
+    pub(super) fn adopt(&self, local: &LocalState, head: &IndexEntry, seen: &LineView) -> Result<()> {
+        // With what goes along they are that version: the files of it that
+        // are not among them are the same ones.
+        mark_synced(self.key(), Base::of(head, seen), &head.device_name, self.ctx.device().0, &local.left_out)?;
+        // Its manifest isn't on this device; the next upload of a large save
+        // is a complete one. With files of it that are not here it is
+        // fetched: a version made while the cloud can't be reached takes
+        // them from it.
+        let manifest = match local.left_out.is_empty() && local.unseen.is_empty() {
+            true => None,
+            false => saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, &head.id).ok(),
+        };
+        remember_base(self.key(), manifest.as_ref());
+        Ok(())
+    }
+
     /// After [`Session::pull`] of a version that is not the one newest
     /// version: upload the saves as they are now on top of every head, so
     /// the line has one newest version again and it is this one. Before
@@ -419,7 +459,38 @@ impl<'a> Session<'a> {
         }
         let local = self.local()?;
         let loc = local_of(&local, &state::game(self.key()));
-        let Action::Push { bases, .. } = decide::settle(&loc, &self.line.view) else { return Ok(None) };
+        let push = decide::settle(&loc, &self.line.view);
+        self.push_copy(from, &local, push, trigger, launching)
+    }
+
+    /// After the user took version `id` over the saves that were here
+    /// (`was`), and [`Session::pull`] brought it: when those stand for a
+    /// newest version themselves ([`decide::mine`]), `id` becomes the newest
+    /// over that one too, so that the other devices aren't asked the same
+    /// again. Any other newest version stays one: the user didn't see it. That
+    /// goes for the one this device was at as well when no saves were here: what
+    /// the user saw is that there are none.
+    pub(super) fn settle_on(&mut self, id: &str, was: &Local, over: &[Vv], launching: bool) -> Result<Option<Outcome>> {
+        if was.content_hash.is_none() {
+            return Ok(None);
+        }
+        let view = &self.line.view;
+        let stands_for = |line: &LineView| decide::mine(was, line).map(|h| h.id.clone());
+        // One that misses a pack isn't asked about, but counts again as soon
+        // as somebody puts that back.
+        let Some(mine) = stands_for(&view.usable()).or_else(|| stands_for(view)).filter(|mine| mine != id) else { return Ok(None) };
+        let local = self.local()?;
+        let loc = local_of(&local, &state::game(self.key()));
+        let mut push = decide::over(&loc, view, &mine);
+        if let Action::Push { bases, .. } = &mut push {
+            bases.extend(over.iter().cloned());
+        }
+        self.push_copy(id, &local, push, Trigger::Restore, launching)
+    }
+
+    /// Upload the saves here, a copy of version `from`, as `push` says.
+    fn push_copy(&mut self, from: &str, local: &LocalState, push: Action, trigger: Trigger, launching: bool) -> Result<Option<Outcome>> {
+        let Action::Push { bases, knows, .. } = push else { return Ok(None) };
         let origin = Origin {
             game: self.line.place.game.clone(),
             line: self.line.place.line.clone(),
@@ -429,8 +500,8 @@ impl<'a> Session<'a> {
         };
         // As far as the version it is a copy of was played.
         let played = Played::Was(self.line.view.get(from).and_then(|e| e.playtime()));
-        let shot = Shot { bases, parent: Some(from.to_string()), trigger: Some(trigger), origin: Some(origin), played, ..Shot::default() };
-        let outcome = self.push(&local, shot, launching)?;
+        let shot = Shot { bases, knows, parent: Some(from.to_string()), trigger: Some(trigger), origin: Some(origin), played, ..Shot::default() };
+        let outcome = self.push(local, shot, launching)?;
         if let Outcome::Uploaded { id } | Outcome::Queued { id, .. } = &outcome {
             let _ = state::update_game(self.key(), |g| {
                 if let Some(r) = g.replaced.as_mut().filter(|r| r.now == from) {
@@ -441,18 +512,17 @@ impl<'a> Session<'a> {
         Ok(Some(outcome))
     }
 
-    pub(super) fn conflict(&mut self, local: &LocalState, candidates: &[String], local_is_candidate: bool, trigger: Trigger) -> Result<Outcome> {
+    /// The saves here and the line went apart: note what the user has to
+    /// choose between, for whoever shows it.
+    pub(super) fn conflict(&mut self, local: &LocalState, question: Question, trigger: Trigger) -> Result<Outcome> {
+        let Question { about, candidates, local_is_candidate, older_app } = question;
         // After playing, make sure the new local saves reach the cloud right
         // away even though the user still has to choose.
         if local_is_candidate && matches!(trigger, Trigger::AutoExit | Trigger::Passive) {
             self.protect(local, Trigger::ConflictKeep)?;
         }
-        // The one the user is shown against the saves here: when those are
-        // one side of a fork already, the other side (as `check` shows it).
-        let newest = candidates
-            .iter()
-            .rev()
-            .find(|id| self.line.view.get(id).is_some_and(|s| s.content_hash != local.hash))
+        let newest = about
+            .as_ref()
             .or(candidates.last())
             .and_then(|id| self.summary(id))
             .ok_or_else(|| anyhow!(crate::tr!("云端找不到这个版本", "This version wasn't found in the cloud")))?;
@@ -463,7 +533,7 @@ impl<'a> Session<'a> {
                 cloud_created_at: newest.created_at,
                 local_hash: local.hash.clone(),
                 detected_at: Utc::now(),
-                candidates: candidates.to_vec(),
+                candidates,
                 local_is_candidate,
             });
         })?;
@@ -474,6 +544,7 @@ impl<'a> Session<'a> {
             local_hash: local.hash.clone(),
             local_at: local.modified(),
             cloud: newest,
+            older_app,
         })
     }
 }

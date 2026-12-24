@@ -14,4 +14,10 @@ localAt: string | null,
 /**
  * The cloud's side of the choice ([`Seen::cloud`]).
  */
-cloud: SnapshotSummary, } | { "kind": "skipped", why: Skip, cloud: SnapshotSummary, } | { "kind": "changed", cloud: SnapshotSummary | null, local: boolean, } | { "kind": "nothingToSave" } | { "kind": "noCloud" } | { "kind": "offline", message: string, };
+cloud: SnapshotSummary, 
+/**
+ * Asked only because the Ludonimbus of another device is too old to
+ * say whether its version went on from the saves here: that
+ * device's name. Once it is updated this isn't asked any more.
+ */
+olderApp: string | null, } | { "kind": "skipped", why: Skip, cloud: SnapshotSummary, } | { "kind": "changed", cloud: SnapshotSummary | null, local: boolean, } | { "kind": "nothingToSave" } | { "kind": "noCloud" } | { "kind": "offline", message: string, };

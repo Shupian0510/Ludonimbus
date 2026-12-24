@@ -946,8 +946,14 @@ function Game({
               // Both changed: the two saves with the same facts, as on the desktop; each choice carries them.
               <div className="hh-banner warn">
                 <p>
-                  <b>{t.game.conflictTitle}</b>
+                  <b>{check?.olderApp ? t.game.unsure.title : t.game.conflictTitle}</b>
                 </p>
+                {check?.olderApp && (
+                  <>
+                    <p>{t.game.unsure.why(check.olderApp)}</p>
+                    <p className="muted">{t.game.unsure.whyHint}</p>
+                  </>
+                )}
                 {check?.head && (
                   <SaveCompare
                     arrow={false}

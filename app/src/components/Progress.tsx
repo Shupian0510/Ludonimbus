@@ -17,7 +17,7 @@ import { sceneIs } from "../scene";
 import { ConvertChip, playedOf, SaveCompare, Side } from "./kit";
 import { currentOf, syncedOf } from "./Saves";
 import { convertedHow, useTakeHere } from "./SaveSources";
-import { Button, Hint, Icon } from "./ui";
+import { Alert, Button, Hint, Icon } from "./ui";
 
 export function Progress({
   game,
@@ -118,8 +118,9 @@ export function Progress({
     take(newer.source, newer.snapshot);
   }, [newer]);
 
-  // Both changed: the two saves with the same facts and weight, a button and
-  // what it does on each; the one written later carries the badge, nothing more.
+  // Both changed (or that isn't known, and which device to update for that):
+  // the two saves with the same facts and weight, a button and what it does
+  // on each; the one written later carries the badge, nothing more.
   if (conflict && check?.head) {
     const cloud = check.head;
     const later = check.localAt ? (Date.parse(cloud.createdAt) > Date.parse(check.localAt) ? "cloud" : "here") : null;
@@ -127,9 +128,10 @@ export function Progress({
       <section className="progress decide warn">
         <div className="progress-head">
           <Icon name="warn" />
-          <b>{g.conflictTitle}</b>
-          <Hint text={g.conflictHint} />
+          <b>{check.olderApp ? g.unsure.title : g.conflictTitle}</b>
+          <Hint text={check.olderApp ? g.unsure.hint : g.conflictHint} />
         </div>
+        {check.olderApp && <Alert hint={g.unsure.whyHint}>{g.unsure.why(check.olderApp)}</Alert>}
         <SaveCompare
           arrow={false}
           there={{

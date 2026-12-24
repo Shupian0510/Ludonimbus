@@ -234,6 +234,8 @@ pub struct Said {
     pub by_hand: Option<Here>,
     pub stopped: Option<Stop>,
     pub steam: Option<Steam>,
+    /// What the game left wasn't noted: something came right then.
+    pub unnoted: bool,
     /// The version restored.
     pub restored: Option<String>,
     pub error: Option<String>,
@@ -287,6 +289,8 @@ pub struct Device {
     /// What this device's Steam and Steam's cloud agreed on last.
     steam_base: Arc<Mutex<Option<String>>>,
     offline: Arc<AtomicBool>,
+    /// Since when the game runs that the launch wrapper started and watches.
+    since: Arc<Mutex<Option<DateTime<Utc>>>>,
     /// The program ended during the sync after playing: the background sees
     /// that and does it.
     cut_short: Arc<AtomicBool>,
@@ -378,6 +382,7 @@ impl Device {
             steam: steam.clone(),
             steam_base: Arc::default(),
             offline: Arc::default(),
+            since: Arc::default(),
             cut_short: Arc::default(),
             half_added: Arc::default(),
             page: Arc::default(),
@@ -533,6 +538,11 @@ impl Device {
             Act::AddAgain | Act::Import => self.half_added.store(said.ended || said.error.is_some(), Ordering::SeqCst),
             _ => {}
         }
+        // The launch wrapper is gone, and with it what only it saw.
+        if *act == Act::Exit || said.ended {
+            self.since.lock().unwrap().take();
+            self.here(|| sync::note_looked(std::iter::empty()));
+        }
         (said.seen, said.came) = (moments.seen(), moments.came());
         said
     }
@@ -586,6 +596,9 @@ impl Device {
                 // Steam brings the saves of a game it keeps; no sync before it.
                 if game.backup_only() {
                     said.borrow_mut().steam = self.steam_at_launch();
+                    let since = Utc::now();
+                    *self.since.lock().unwrap() = Some(since);
+                    sync::note_start(&game, since);
                     return Ok(());
                 }
                 if !game.auto_sync {
@@ -596,6 +609,9 @@ impl Device {
             Act::Exit => {
                 let (ctx, game) = open()?;
                 if game.backup_only() {
+                    let since = *self.since.lock().unwrap();
+                    since.into_iter().for_each(|since| sync::note_end(&game, since));
+                    said.borrow_mut().unnoted = moments.came().is_some();
                     self.steam_at_exit();
                 }
                 if !game.auto_sync {
@@ -982,27 +998,39 @@ impl World {
         World { cloud, devices, tidy: story.tidy, _dir: dir }
     }
 
-    /// So many days go by: every time in the cloud and in what the devices
-    /// remember is that much longer ago, and the copies of lists they keep are
-    /// made anew.
+    /// So many days go by, and the copies of lists that the cloud and the
+    /// devices keep are made anew.
     pub fn days(&self, days: i64) {
-        for path in self.cloud.paths().into_iter().filter(|p| p.ends_with(".json")) {
-            match path.ends_with("/index.json") {
-                true => self.cloud.remove(&path).unwrap(),
-                false => {
-                    let mut value: Value = serde_json::from_slice(&self.cloud.peek(&path).unwrap()).unwrap();
-                    earlier(&mut value, days);
-                    self.cloud.put(&path, &serde_json::to_vec(&value).unwrap());
-                }
-            }
+        self.pass(Duration::days(days));
+        for path in self.cloud.paths().into_iter().filter(|p| p.ends_with("/index.json")) {
+            self.cloud.remove(&path).unwrap();
         }
         for device in &self.devices {
-            let _ = fs::remove_dir_all(device.home.join("lines"));
-            let file = device.home.join("state.json");
-            if let Ok(bytes) = fs::read(&file) {
-                let mut value: Value = serde_json::from_slice(&bytes).unwrap();
-                earlier(&mut value, days);
-                fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+            // The version it is at is no copy of a list.
+            let lists = fs::read_dir(device.home.join("lines")).into_iter().flatten().flatten().map(|e| e.path());
+            lists.filter(|p| !p.to_string_lossy().ends_with(".base.json")).for_each(|p| fs::remove_file(p).unwrap());
+        }
+    }
+
+    /// So much time goes by: every time in the cloud, in what the devices
+    /// remember and of their files is that much longer ago.
+    pub fn pass(&self, time: Duration) {
+        for path in self.cloud.paths().into_iter().filter(|p| p.ends_with(".json")) {
+            if let Some(older) = earlier(&self.cloud.peek(&path).unwrap(), time) {
+                self.cloud.put(&path, &older);
+            }
+        }
+        let files = |dir: &Path| walkdir::WalkDir::new(dir).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.into_path());
+        for device in &self.devices {
+            for path in files(&device.home).filter(|p| p.extension().is_some_and(|ext| ext == "json")) {
+                if let Some(older) = earlier(&fs::read(&path).unwrap(), time) {
+                    fs::write(&path, older).unwrap();
+                }
+            }
+            for path in files(&device.dir) {
+                let file = fs::File::options().write(true).open(path).unwrap();
+                let written = file.metadata().unwrap().modified().unwrap();
+                file.set_modified(written - time.to_std().unwrap()).unwrap();
             }
         }
     }
@@ -1020,15 +1048,26 @@ impl World {
     }
 }
 
-fn earlier(value: &mut Value, days: i64) {
+/// These JSON bytes with every time in them so much earlier; `None` for
+/// others.
+fn earlier(bytes: &[u8], time: Duration) -> Option<Vec<u8>> {
+    let mut value: Value = serde_json::from_slice(bytes).ok()?;
+    set_back(&mut value, time);
+    serde_json::to_vec(&value).ok()
+}
+
+fn set_back(value: &mut Value, time: Duration) {
     match value {
         Value::String(text) => {
             if let Ok(at) = DateTime::parse_from_rfc3339(text) {
-                *text = (at.with_timezone(&Utc) - Duration::days(days)).to_rfc3339_opts(SecondsFormat::AutoSi, true);
+                *text = (at.with_timezone(&Utc) - time).to_rfc3339_opts(SecondsFormat::AutoSi, true);
             }
         }
-        Value::Array(all) => all.iter_mut().for_each(|v| earlier(v, days)),
-        Value::Object(all) => all.values_mut().for_each(|v| earlier(v, days)),
+        Value::Array(all) => all.iter_mut().for_each(|v| set_back(v, time)),
+        Value::Object(all) => all.iter_mut().for_each(|(name, value)| match value.as_i64().filter(|_| name == "mtime") {
+            Some(at) => *value = (at - time.num_seconds()).into(),
+            None => set_back(value, time),
+        }),
         _ => {}
     }
 }

@@ -171,8 +171,8 @@ export function DifferDialog({
           <b title={g.name}>{g.name}</b>
         </span>
         {isConflict ? (
-          <Pill tone="warn" icon="warn">
-            {t.game.conflictTitle}
+          <Pill tone="warn" icon="warn" title={check.olderApp ? t.game.unsure.why(check.olderApp) : undefined}>
+            {check.olderApp ? t.game.unsure.title : t.game.conflictTitle}
           </Pill>
         ) : missing ? (
           <Pill tone="warn" icon="warn" title={check.missing?.join("\n")}>

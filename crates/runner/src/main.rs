@@ -5,11 +5,14 @@
 //! ludonimbus-run --game <key> -- <cmd...>     # explicit command (e.g. Steam %command%)
 //! ludonimbus-run --finish <key>               # finish a sync after playing (no window)
 //! ```
-//! 1. sync before launch (pull newer cloud saves, ask on conflict), and ask
-//!    when another version of the game has newer progress (`core::elsewhere`;
-//!    only within the time the wrapper waits before launch). Not for a
-//!    game Steam installed whose saves Steam Cloud keeps (backup only; also
-//!    a managed one found with Steam Cloud on again, see `core::steamcloud`)
+//! 1. sync before launch (pull newer cloud saves; on conflict ask, until
+//!    nothing is left to ask about), and ask when another version of the
+//!    game has newer progress (`core::elsewhere`; only within the time the
+//!    wrapper waits before launch). Not for a game Steam installed whose
+//!    saves Steam Cloud keeps (backup only; also a managed one found with
+//!    Steam Cloud on again, see `core::steamcloud`): of that one only what
+//!    its saves are is noted, so that the version after playing can say what
+//!    it went on from
 //! 2. start the game and wait for the whole process tree to exit
 //! 3. sync after exit (upload new saves); without the tray app, also finish
 //!    the sessions of terminated wrappers and upload screenshots
@@ -274,13 +277,14 @@ struct BothChanged {
     local_hash: String,
     local_at: Option<chrono::DateTime<chrono::Utc>>,
     cloud: ludonimbus_core::snapshot::SnapshotSummary,
+    older_app: Option<String>,
 }
 
 impl BothChanged {
     fn of(out: Outcome) -> Result<BothChanged, Outcome> {
         match out {
-            Outcome::Conflict { local_files, local_size, local_hash, local_at, cloud } => {
-                Ok(BothChanged { local_files, local_size, local_hash, local_at, cloud })
+            Outcome::Conflict { local_files, local_size, local_hash, local_at, cloud, older_app } => {
+                Ok(BothChanged { local_files, local_size, local_hash, local_at, cloud, older_app })
             }
             other => Err(other),
         }
@@ -298,26 +302,123 @@ impl BothChanged {
     }
 }
 
+/// Why the user is asked which of the two saves to use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// They went apart.
+    Apart,
+    /// The saves changed while the user chose: nothing was written, and this
+    /// is how they are now.
+    ChangedMeanwhile,
+    /// What the user chose is done. The cloud has one more newest version,
+    /// which that question didn't show.
+    OneMore,
+}
+
+/// What the syncs before launch came to, once nothing is left to ask about
+/// the two saves.
+struct Compared {
+    /// How the last one ended. `None`: it wasn't waited for.
+    last: Option<Result<Outcome>>,
+    /// The user was asked about the two saves.
+    asked: bool,
+}
+
+/// Both changed: the user chooses, before the game starts, until nothing is
+/// left to choose. `first`: how the first sync ended (`None`: not waited
+/// for), `sync`: another one. `None`: the game isn't to be started.
+///
+/// - A choice is done only while the two saves are still the ones shown. When
+///   either changed meanwhile, nothing is written.
+/// - It settles these two only. The cloud may have another newest version,
+///   which the user hasn't seen; put off until after the game, this session
+///   would go another way than that one.
+///
+/// So the saves are compared again after every answer, unless the cloud can't
+/// be reached any more: the game starts then, as with any sync before launch.
+fn ask_until_settled(
+    key: &str,
+    first: Option<Result<Outcome>>,
+    ask: &mut dyn FnMut(&BothChanged, Why) -> Choice,
+    sync: &mut dyn FnMut(Resolution) -> Option<Result<Outcome>>,
+) -> Result<Option<Compared>> {
+    let (mut last, mut why, mut asked) = (first, Why::Apart, false);
+    loop {
+        let both = match last {
+            Some(Ok(out)) => match BothChanged::of(out) {
+                Ok(both) => both,
+                Err(out) => return Ok(Some(Compared { last: Some(Ok(out)), asked })),
+            },
+            last => return Ok(Some(Compared { last, asked })),
+        };
+        let Some(res) = both.resolution(&ask(&both, why)) else { return Ok(None) };
+        asked = true;
+        let Some(done) = sync(res) else { return Ok(Some(Compared { last: None, asked })) };
+        why = match done? {
+            Outcome::Changed { cloud, local } => {
+                log(format!(
+                    "{key}: the saves changed while the user chose (cloud now {:?}, saves here changed: {local}); comparing again",
+                    cloud.map(|c| c.id)
+                ));
+                Why::ChangedMeanwhile
+            }
+            out => {
+                log(format!("{key}: conflict resolved: {out:?}"));
+                if matches!(out, Outcome::Offline { .. } | Outcome::Queued { .. }) {
+                    return Ok(Some(Compared { last: Some(Ok(out)), asked }));
+                }
+                Why::OneMore
+            }
+        };
+        last = sync(Resolution::Auto);
+    }
+}
+
 /// When a time is shown in the system dialog's text.
 fn local_time(at: chrono::DateTime<chrono::Utc>) -> String {
     at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()
 }
 
+/// What the user is told besides the two saves: why they are asked again,
+/// and which device to update so that this isn't asked any more.
+fn why_asked(why: Why, older_app: Option<&str>) -> Vec<String> {
+    let again = match why {
+        Why::Apart => None,
+        Why::ChangedMeanwhile => Some(tr!(
+            "刚才选的时候存档变了（另一台设备刚上传，或者这里的存档变了），什么都没写入。这是现在的两份，请重新选。",
+            "The saves changed while you chose (another device just uploaded, or the saves here changed); nothing was written. These are the two as they are now; choose again."
+        )),
+        Why::OneMore => Some(tr!(
+            "刚才选的已经生效。云端还有一份刚才没列出来的，也要选一次。",
+            "Your last choice is done. The cloud has one more version that wasn't shown then, so choose once more."
+        )),
+    };
+    let update = older_app.map(|device| {
+        tr!(
+            "「{device}」传存档时用的是旧版本的 Ludonimbus，看不出云端这份是不是接着这台设备的进度玩的。更新「{device}」上的 Ludonimbus，以后就不会再因为这个问。",
+            "{device} uploaded saves with an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Once Ludonimbus is updated on {device}, you won't be asked for that reason again."
+        )
+    });
+    again.into_iter().chain(update).collect()
+}
+
 /// Ask which of the two saves to use. Both are shown with the same facts
 /// (when, which device, how far played, how big) and neither answer is
-/// stressed; the newer one only carries its badge. `again`: the saves
-/// changed while the user chose the first time, and this is how they are
-/// now.
-fn ask_conflict(game: &GameEntry, both: &BothChanged, again: bool) -> Choice {
-    let BothChanged { local_files, local_size, local_at, cloud, .. } = both;
+/// stressed; the newer one only carries its badge.
+fn ask_conflict(game: &GameEntry, both: &BothChanged, why: Why) -> Choice {
+    let BothChanged { local_files, local_size, local_at, cloud, older_app, .. } = both;
     let cfg = ludonimbus_core::config::load().ok();
     // How far the game is played here now (this device's record of every device).
     let played_here = cfg.as_ref().map(|c| playtime::summary(c, &game.key).total_secs).filter(|s| *s > 0);
     let unknown = || tr!("不知道", "unknown");
-    let mut text = ludonimbus_core::tr!(
-        "「{}」的存档在本机和云端都有新的改动。\n\n云端：{} 于 {} 保存（{} 个文件，{}）\n本机：最后写入 {}（{} 个文件，{}）\n\n请选择这次要使用哪一份。没选的那份也会留在「存档」里，随时可以设回去。",
-        "Both this PC and the cloud have new changes to the saves of \"{}\".\n\nCloud: saved by {} at {} ({} files, {})\nThis PC: last written {} ({} files, {})\n\nChoose which one to use this time. The other one stays under Saves and can be made current again at any time.",
-        game.name,
+    let mut text = match older_app {
+        None => tr!("「{}」的存档在本机和云端都有新的改动。", "Both this PC and the cloud have new changes to the saves of \"{}\".", game.name),
+        // Whether both changed isn't known.
+        Some(_) => tr!("「{}」的存档在本机和云端不一样。", "The saves of \"{}\" on this PC and in the cloud differ.", game.name),
+    };
+    text += &tr!(
+        "\n\n云端：{} 于 {} 保存（{} 个文件，{}）\n本机：最后写入 {}（{} 个文件，{}）\n\n请选择这次要使用哪一份。没选的那份也会留在「存档」里，随时可以设回去。",
+        "\n\nCloud: saved by {} at {} ({} files, {})\nThis PC: last written {} ({} files, {})\n\nChoose which one to use this time. The other one stays under Saves and can be made current again at any time.",
         cloud.device_name,
         local_time(cloud.created_at),
         cloud.file_count,
@@ -326,13 +427,7 @@ fn ask_conflict(game: &GameEntry, both: &BothChanged, again: bool) -> Choice {
         local_files,
         human(*local_size),
     );
-    let mut notes = Vec::new();
-    if again {
-        notes.push(tr!(
-            "刚才选的时候存档变了（另一台设备刚上传，或者这里的存档变了），什么都没写入。这是现在的两份，请重新选。",
-            "The saves changed while you chose (another device just uploaded, or the saves here changed); nothing was written. These are the two as they are now; choose again."
-        ));
-    }
+    let mut notes = why_asked(why, older_app.as_deref());
     // The cloud's go into the Xbox app's containers: experimental, so said
     // before the user chooses. The sync before may have just bound the game.
     let containers = cfg.as_ref().and_then(|c| c.game(&game.key).map(|g| ludonimbus_core::bind::has_wgs(&g.bind)));
@@ -1163,6 +1258,10 @@ fn recheck_steam_cloud(ctx: &Ctx, game: &mut GameEntry) {
     );
 }
 
+/// How long a game waits at most for its saves to be read before it writes
+/// any ([`sync::note_start`]).
+const LOOK_AT_MOST: Duration = Duration::from_secs(3);
+
 fn run(args: &[String]) -> Result<i32> {
     let (key, explicit) = parse_args(args)?;
     let ctx = Ctx::load()?;
@@ -1213,78 +1312,35 @@ fn run(args: &[String]) -> Result<i32> {
     if game.auto_sync && !game.backup_only() {
         let budget = Duration::from_secs(ctx.cfg.launch_wait_secs);
         let mut notice = |phase| download_notice(&game, phase);
-        let waiting = Instant::now();
-        let first = match wait_before_launch(start_sync(&ctx, &game, Resolution::Auto, Trigger::PreLaunch, true), budget, &mut notice) {
-            Waited::Finished(out) => Some(out),
-            Waited::Lost => Some(Err(anyhow!(tr!("启动前的同步意外中止了", "The sync before launch stopped unexpectedly")))),
-            Waited::GaveUp(w) => {
-                not_waited(&key, budget);
-                *before.borrow_mut() = Some(w);
-                None
-            }
-        };
-        // Asked to stop meanwhile: no questions either.
-        if stopped_before_launch(&key) {
-            return Ok(0);
-        }
-        // Both changed: the user chooses. The choice is done only while the
-        // two saves are still the ones shown; when either changed meanwhile,
-        // nothing is written, the saves are compared again and the user is
-        // asked again with what is so now.
-        let mut first = first;
-        let mut again = false;
-        loop {
-            let both = match first.take() {
-                Some(Ok(out)) => match BothChanged::of(out) {
-                    Ok(both) => both,
-                    Err(other) => {
-                        first = Some(Ok(other));
-                        break;
-                    }
-                },
-                other => {
-                    first = other;
-                    break;
-                }
-            };
-            let Some(res) = both.resolution(&ask_conflict(&game, &both, again)) else { return Ok(0) };
-            first = match wait_before_launch(start_sync(&ctx, &game, res, Trigger::PreLaunch, false), budget, &mut notice) {
-                Waited::Finished(Ok(Outcome::Changed { cloud, local })) => {
-                    log(format!(
-                        "{key}: the saves changed while the user chose (cloud now {:?}, saves here changed: {local}); comparing again",
-                        cloud.map(|c| c.id)
-                    ));
-                    again = true;
-                    match wait_before_launch(start_sync(&ctx, &game, Resolution::Auto, Trigger::PreLaunch, true), budget, &mut notice) {
-                        Waited::Finished(out) => Some(out),
-                        Waited::Lost => bail!(tr!("启动前的同步意外中止了", "The sync before launch stopped unexpectedly")),
-                        Waited::GaveUp(w) => {
-                            not_waited(&key, budget);
-                            *before.borrow_mut() = Some(w);
-                            None
-                        }
-                    }
-                }
-                Waited::Finished(out) => {
-                    log(format!("{key}: conflict resolved: {:?}", out?));
-                    None
-                }
-                Waited::Lost => bail!(tr!("启动前的同步意外中止了", "The sync before launch stopped unexpectedly")),
+        // One sync, as far as it is waited for.
+        let mut sync = |res: Resolution| {
+            let retry = res == Resolution::Auto;
+            match wait_before_launch(start_sync(&ctx, &game, res, Trigger::PreLaunch, retry), budget, &mut notice) {
+                Waited::Finished(out) => Some(out),
+                Waited::Lost => Some(Err(anyhow!(tr!("启动前的同步意外中止了", "The sync before launch stopped unexpectedly")))),
                 Waited::GaveUp(w) => {
                     not_waited(&key, budget);
                     *before.borrow_mut() = Some(w);
                     None
                 }
-            };
-            if stopped_before_launch(&key) {
-                return Ok(0);
             }
+        };
+        let waiting = Instant::now();
+        let first = sync(Resolution::Auto);
+        // Asked to stop meanwhile: no questions either.
+        let mut ask = |both: &BothChanged, why| match stopped_before_launch(&key) {
+            true => Choice::Cancel,
+            false => ask_conflict(&game, both, why),
+        };
+        let Some(Compared { last, asked }) = ask_until_settled(&key, first, &mut ask, &mut sync)? else { return Ok(0) };
+        if stopped_before_launch(&key) {
+            return Ok(0);
         }
-        match first {
+        match last {
             None => {}
             Some(Ok(out)) => {
                 log(format!("{key}: pre-launch {out:?}"));
-                if !matches!(out, Outcome::Offline { .. }) {
+                if !asked && !matches!(out, Outcome::Offline { .. }) {
                     offer_newer_elsewhere(&ctx, &game, budget.saturating_sub(waiting.elapsed()));
                 }
             }
@@ -1345,6 +1401,15 @@ fn run(args: &[String]) -> Result<i32> {
         log(format!("{key}: launching {} {:?} with {:?}", launch.exe.display(), launch.args, launch.envs));
     }
     lock.phase("playing");
+    let since = lock.sitting().map(|s| s.since);
+    // What Steam Cloud brought, before the game writes. The game doesn't wait
+    // long for that: what it writes while the saves are still read is no
+    // version of anybody's, and then nobody can tell what they went on from.
+    // Whether they are backed up by themselves or by hand is all the same.
+    if let (true, Some(since)) = (game.backup_only(), since) {
+        let g = game.clone();
+        Worker::start(move |_| sync::note_start(&g, since)).wait(LOOK_AT_MOST);
+    }
     let code =
         process::launch_and_wait(&launch.exe, &launch.args, &launch.envs, &launch.work_dir, &spec.wait_for, on_game_exit, &|m| log(format!("{key}: {m}")))?;
 
@@ -1353,6 +1418,15 @@ fn run(args: &[String]) -> Result<i32> {
             Ok(_) => lock.session_recorded(),
             Err(e) => log(format!("{key}: playtime: {e:#}")),
         }
+    }
+    if game.auto_sync {
+        lock.phase("uploading");
+    }
+    if game.auto_sync || game.backup_only() {
+        settle();
+    }
+    if let Some(since) = since {
+        sync::note_end(&game, since);
     }
     // Without auto-sync there is no save sync to carry the playtime upload.
     if !game.auto_sync {
@@ -1363,8 +1437,6 @@ fn run(args: &[String]) -> Result<i32> {
     // here, is done by the tray app or the process started for it.
     let mut handed_over = false;
     if game.auto_sync {
-        lock.phase("uploading");
-        settle();
         // Never two syncs of one game at once.
         join_before();
         log(format!("{key}: uploading saves"));
@@ -1754,19 +1826,123 @@ mod tests {
         assert!(start.elapsed() < ms(1000));
     }
 
-    #[test]
-    fn a_launch_choice_carries_the_two_saves_it_showed() {
-        let cloud: ludonimbus_core::snapshot::SnapshotSummary = serde_json::from_value(serde_json::json!({
-            "id": "01CLOUD", "parent": null, "deviceId": "d", "deviceName": "LAPTOP", "createdAt": "2026-11-28T10:00:00Z",
+    /// The question about the saves here ("here") and version `id`.
+    fn conflict(id: &str) -> Outcome {
+        let cloud = serde_json::from_value(serde_json::json!({
+            "id": id, "parent": null, "deviceId": "d", "deviceName": "LAPTOP", "createdAt": "2026-11-28T10:00:00Z",
             "trigger": "auto-exit", "contentHash": "c", "totalSize": 1, "fileCount": 1
         }))
         .unwrap();
-        let out = Outcome::Conflict { local_files: 1, local_size: 1, local_hash: "here".into(), local_at: None, cloud };
-        let Ok(both) = BothChanged::of(out) else { panic!("a conflict") };
+        Outcome::Conflict { local_files: 1, local_size: 1, local_hash: "here".into(), local_at: None, cloud, older_app: None }
+    }
+
+    #[test]
+    fn a_launch_choice_carries_the_two_saves_it_showed() {
+        let Ok(both) = BothChanged::of(conflict("01CLOUD")) else { panic!("a conflict") };
         let seen = Some(sync::Seen { cloud: "01CLOUD".into(), local: "here".into() });
         assert_eq!(both.resolution(&Choice::Cloud), Some(Resolution::UseCloud(seen.clone())));
         assert_eq!(both.resolution(&Choice::Local), Some(Resolution::UseLocal(seen)));
         assert_eq!(both.resolution(&Choice::Cancel), None);
         assert!(BothChanged::of(Outcome::UpToDate).is_err());
+    }
+
+    /// What was asked and synced before launch, one word each, and how it
+    /// ended: `first` is what the first sync says, `then` what the ones after
+    /// it do (`None`: not waited for), `answers` what the user picks.
+    fn asked_until_settled(first: Outcome, answers: &[Choice], then: Vec<Option<Result<Outcome>>>) -> (Vec<String>, String) {
+        let story = std::cell::RefCell::new(Vec::new());
+        let (mut answers, mut then) = (answers.iter(), then.into_iter());
+        let mut ask = |both: &BothChanged, why| {
+            story.borrow_mut().push(format!("ask about {} ({why:?})", both.cloud.id));
+            match answers.next().expect("one question too many") {
+                Choice::Cloud => Choice::Cloud,
+                Choice::Local => Choice::Local,
+                Choice::Cancel => Choice::Cancel,
+            }
+        };
+        let mut sync = |res: Resolution| {
+            story.borrow_mut().push(match res {
+                Resolution::Auto => "compare".to_string(),
+                Resolution::UseCloud(seen) => format!("take {}", seen.unwrap().cloud),
+                Resolution::UseLocal(seen) => format!("keep these over {}", seen.unwrap().cloud),
+            });
+            then.next().expect("one sync too many")
+        };
+        let end = match ask_until_settled("g", Some(Ok(first)), &mut ask, &mut sync) {
+            Ok(None) => "not started".to_string(),
+            Ok(Some(Compared { last: None, .. })) => "started, not waited for".to_string(),
+            Ok(Some(Compared { last: Some(Ok(out)), asked })) => format!("started, asked: {asked}, {out:?}"),
+            Ok(Some(Compared { last: Some(Err(e)), .. })) => format!("says {e}"),
+            Err(e) => format!("fatal {e}"),
+        };
+        assert!(answers.next().is_none() && then.next().is_none(), "{end}");
+        (story.into_inner(), end)
+    }
+
+    fn pulled(id: &str) -> Outcome {
+        Outcome::Pulled { id: id.into(), device: "LAPTOP".into(), created_at: chrono::Utc::now() }
+    }
+
+    #[test]
+    fn every_newest_version_is_asked_about_before_the_game_starts() {
+        let done = |out| Some(Ok(out));
+        // Nothing to ask.
+        assert_eq!(asked_until_settled(Outcome::UpToDate, &[], vec![]), (vec![], "started, asked: false, UpToDate".into()));
+        // The one picked was one of two: the other one is asked about too.
+        let (story, end) = asked_until_settled(
+            conflict("A"),
+            &[Choice::Cloud, Choice::Local],
+            vec![done(pulled("A")), done(conflict("B")), done(Outcome::Uploaded { id: "C".into() }), done(Outcome::UpToDate)],
+        );
+        assert_eq!(story, ["ask about A (Apart)", "take A", "compare", "ask about B (OneMore)", "keep these over B", "compare"]);
+        assert_eq!(end, "started, asked: true, UpToDate");
+        // Not started once the user says so, with what they picked before done.
+        let (story, end) = asked_until_settled(conflict("A"), &[Choice::Cloud, Choice::Cancel], vec![done(pulled("A")), done(conflict("B"))]);
+        assert_eq!((story.len(), end.as_str()), (4, "not started"));
+        // Another device uploaded while the user chose: nothing was done.
+        let changed = Outcome::Changed { cloud: None, local: false };
+        let (story, _) = asked_until_settled(
+            conflict("A"),
+            &[Choice::Cloud, Choice::Cloud],
+            vec![done(changed), done(conflict("B")), done(pulled("B")), done(Outcome::UpToDate)],
+        );
+        assert_eq!(story[2..4], ["compare", "ask about B (ChangedMeanwhile)"]);
+    }
+
+    #[test]
+    fn a_cloud_that_goes_away_between_two_questions_keeps_no_game_from_starting() {
+        let done = |out| Some(Ok(out));
+        // It can't be reached any more: there is nothing to compare with.
+        for out in [Outcome::Offline { message: "gone".into() }, Outcome::Queued { id: "A2".into(), reason: "gone".into() }] {
+            let (story, end) = asked_until_settled(conflict("A"), &[Choice::Local], vec![done(out)]);
+            assert_eq!((story.len(), end.starts_with("started")), (2, true), "{end}");
+        }
+        let gone = Outcome::Offline { message: "gone".into() };
+        let (story, end) = asked_until_settled(conflict("A"), &[Choice::Cloud], vec![done(pulled("A")), done(gone)]);
+        assert_eq!((story.len(), end.starts_with("started")), (3, true), "{end}");
+        // Too slow, for what was picked or for the comparison after it.
+        let (story, end) = asked_until_settled(conflict("A"), &[Choice::Local], vec![None]);
+        assert_eq!((story.len(), end.as_str()), (2, "started, not waited for"));
+        let (story, end) = asked_until_settled(conflict("A"), &[Choice::Cloud], vec![done(pulled("A")), None]);
+        assert_eq!((story.len(), end.as_str()), (3, "started, not waited for"));
+        // An error is told, as that of the first sync is; one while doing
+        // what the user picked ends the launch.
+        let (_, end) = asked_until_settled(conflict("A"), &[Choice::Cloud], vec![done(pulled("A")), Some(Err(anyhow!("broken")))]);
+        assert_eq!(end, "says broken");
+        let (_, end) = asked_until_settled(conflict("A"), &[Choice::Cloud], vec![Some(Err(anyhow!("broken")))]);
+        assert_eq!(end, "fatal broken");
+    }
+
+    #[test]
+    fn a_question_says_why_it_is_asked() {
+        assert!(why_asked(Why::Apart, None).is_empty());
+        for why in [Why::ChangedMeanwhile, Why::OneMore] {
+            assert_eq!(why_asked(why, None).len(), 1);
+        }
+        assert_ne!(why_asked(Why::ChangedMeanwhile, None), why_asked(Why::OneMore, None));
+        // Which device to update, by the name the user gave it.
+        let notes = why_asked(Why::OneMore, Some("Deck"));
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[1].matches("Deck").count(), 2, "{notes:?}");
     }
 }

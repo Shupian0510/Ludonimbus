@@ -150,7 +150,8 @@ fn publish_queued(
     if seen.is_none() {
         ahead_of_its_base(&key, m, &line.view, cloud.device_id())?;
         let was_side = m.is_side();
-        let settled = settle_in_turn(m, aside, |m| settle_queued(m, &line.place, &line.view, cloud.device_id()));
+        let went_up = state::game(&key).went_up();
+        let settled = settle_in_turn(m, aside, |m| settle_queued(m, &line.place, &line.view, cloud.device_id(), went_up));
         if settled || from_06 {
             // Those made on it follow it beside the history: marked before
             // it is, so that a program that ends in between still finds
@@ -164,6 +165,7 @@ fn publish_queued(
                 let _ = state::update_game(&key, |g| {
                     if g.last_synced_id.as_deref() == Some(m.id.as_str()) {
                         g.last_synced_vv = m.vv.clone();
+                        g.last_synced_knows = m.knows().cloned().unwrap_or_default();
                     }
                 });
             }
@@ -226,6 +228,9 @@ fn publish_queued(
         line::write_pin(cloud.files(), line.place.dir(), &m.id, &pin)?;
     }
     add_to_view(&mut line.view, [m.summary()]);
+    if !m.is_side() && m.device_id == cloud.device_id() {
+        state::update_game(&key, |g| g.note_went_up(m.vv.get(&m.device_id)))?;
+    }
     log(format!("{key}: uploaded {} ({})", m.id, m.trigger));
     // A Switch that reaches the cloud itself may take this version (an
     // emulator's, another platform's through a rule): its outbox is worked

@@ -1,8 +1,8 @@
 # Conflicts
 
-A conflict happens when **both** devices changed the saves since they last synced, so Ludonimbus can't know which one you want. It doesn't decide for you: it keeps both and asks.
+A conflict happens when **both** devices changed the saves since they last synced, or when nothing says whether the cloud's went on from this device's progress, so Ludonimbus can't know which one you want. It doesn't decide for you: it keeps both and asks.
 
-It tells this from what every save records (how far it includes each device's changes), not from the clock: one PC's later time never quietly overwrites the other's progress.
+It tells this from what every save records (which ones it went on from), not from the clock: one PC's later time never quietly overwrites the other's progress.
 
 ## Starting from Steam
 
@@ -16,9 +16,13 @@ Ludonimbus shows "Save conflict" with both sides: which device saved the cloud's
 
 **The side you don't choose stays under [Saves](./versions.md)** (source "Kept in a conflict"), so you can restore it at any time.
 
+When three or more devices have new progress, you are shown one at a time: after each choice comes the next, and the game starts once all are settled.
+
 ## In Ludonimbus
 
 The game page shows "Both changed", with one card for the cloud and one for this PC saying which device saved each and when, and the same "Use cloud saves" and "Use this PC's saves" choices. "Sync" is unavailable until the conflict is resolved.
+
+Sometimes it says "The saves differ" instead, with a line naming the device to update: that device still has an older Ludonimbus, whose saves don't say which ones they went on from, so whether this device's progress is in them can't be told. Once it is updated, you aren't asked for that reason again.
 
 A game with a conflict is marked "Save conflict" in the game library, and the "Needs you" filter lists it too.
 
@@ -30,12 +34,16 @@ A game with a conflict is marked "Save conflict" in the game library, and the "N
 - **Another device uploaded while you were playing.** For example, the same game was open on two devices at once. When you quit, Ludonimbus tells you that the other device also uploaded new saves: both are in the cloud, and you're asked which to use at the next launch (or you can sort it out in Ludonimbus).
 - **You chose "Play with this PC's saves" at launch.** The cloud had newer saves and you started before they were downloaded, see [How long it waits](./how-it-works.md#waiting).
 - **A new device that already has saves.** At its first sync, the saves on it differ from the newest in the cloud.
+- **The same Steam game is set to "Back up" on one device and "Sync" on another.** The one that backs up never takes another device's progress, so you are asked whenever both have been played, see [Games Steam installed](../steam/steam-cloud.md#backup).
+- **One device still has 1.1.1 or older.** See "The saves differ" above.
 - **You turn on sync between two versions** and each has progress of its own, see [Several versions of one game](./game-versions.md#sync-row).
 
 When both sides hold exactly the same saves, it isn't a conflict.
 
 ## Avoiding conflicts
 
+- Update Ludonimbus on all your devices together.
+- For the same Steam game, choose the same on every device: "Sync" on all of them, or "Back up" on all of them.
 - Before switching devices, let the game exit normally and finish uploading. "Synced" in the game library, or the status on the game's Steam page, tells you it's done.
 - On a device you shut down or put to sleep right after playing, turn on Settings → "General & sync" → "Always wait until it's done".
 - Keep Ludonimbus in the tray, so games started outside Steam are uploaded when they exit and unfinished uploads are completed in the background.

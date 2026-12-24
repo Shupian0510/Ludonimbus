@@ -124,7 +124,9 @@ use std::time::{Duration, Instant};
 /// them (`own`, `favoriteOff`, `off`, `gone`, `renamed`) for plugins that
 /// say they can leave single ones out (`collectionSwitches`); these say which
 /// were deleted in Steam (`gone`), and ask before they take a library's
-/// collection they don't know out of Steam (`stray`).
+/// collection they don't know out of Steam (`stray`). A conflict that is
+/// asked only because another device's Ludonimbus is too old names that
+/// device (`olderApp`).
 pub const API_VERSION: u32 = 13;
 
 fn log(msg: impl AsRef<str>) {

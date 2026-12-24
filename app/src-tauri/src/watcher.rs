@@ -165,6 +165,9 @@ fn background_sync(app: &AppHandle, cfg: &config::AppConfig, g: &config::GameEnt
         let ctx = Ctx::from_config(cfg);
         let result = sync::sync(&ctx, &g, Resolution::Auto, Trigger::Passive);
         logger::log("watcher", format!("{}: background sync {:?}", g.key, result.as_ref().map_err(|e| e.to_string())));
+        if let Ok(out) = &result {
+            crate::notify::after_sync(&app, ctx.cfg.cloud_newer_notifications, &g, out);
+        }
         let _ = app.emit(
             "sync-finished",
             SyncEvent { key: g.key.clone(), name: g.name.clone(), outcome: result.as_ref().ok().cloned(), error: result.err().map(|e| format!("{e:#}")) },
@@ -292,6 +295,7 @@ fn backlog_pass(app: &AppHandle, cfg: &config::AppConfig, owed: &[String], pendi
                     // What the wrapper would have done after it.
                     if let Some(g) = cfg.game(key) {
                         ludonimbus_core::achievements::after_exit(&ctx, g);
+                        crate::notify::after_sync(app, cfg.cloud_newer_notifications, g, &out);
                     }
                     let _ = app.emit("sync-finished", SyncEvent { key: key.clone(), name: name(key), outcome: Some(out), error: None });
                 } else {
@@ -408,6 +412,7 @@ impl Unwrapped {
                         if !out.is_final() {
                             ok = false;
                         }
+                        crate::notify::after_sync(&app, ctx.cfg.cloud_newer_notifications, g, &out);
                         let _ = app.emit("sync-finished", SyncEvent { key: g.key.clone(), name: g.name.clone(), outcome: Some(out), error: None });
                     }
                     Err(e) => {
@@ -470,11 +475,7 @@ fn hear(app: &AppHandle, notify: bool, told: Told) {
         Told::Synced(g, Ok(out)) => {
             match out {
                 Outcome::Pulled { device, .. } => crate::notify::auto_pulled(app, notify, g, device),
-                Outcome::Conflict { .. } => {
-                    let cloud_id = ludonimbus_core::state::game(&g.key).conflict.map(|c| c.cloud_id).unwrap_or_default();
-                    crate::notify::auto_conflict(app, notify, g, &cloud_id);
-                }
-                _ => {}
+                _ => crate::notify::after_sync(app, notify, g, out),
             }
             if !matches!(out, Outcome::UpToDate | Outcome::NothingToSave) {
                 let _ = app.emit("sync-finished", SyncEvent { key: g.key.clone(), name: g.name.clone(), outcome: Some(out.clone()), error: None });
@@ -590,9 +591,7 @@ pub fn spawn(app: AppHandle) {
                         changed = true;
                     }
                     let started = !running.contains_key(&g.key);
-                    if started {
-                        seen_at.insert(g.key.clone(), Sitting::new(Utc::now()));
-                    }
+                    let since = seen_at.entry(g.key.clone()).or_insert_with(|| Sitting::new(Utc::now())).since;
                     if playing.by_steam(g) {
                         by_steam.insert(g.key.clone());
                     }
@@ -604,6 +603,9 @@ pub fn spawn(app: AppHandle) {
                         changed = true;
                         if !*wrapped {
                             logger::log("watcher", format!("{}: started outside the Steam wrapper", g.key));
+                            // What Steam Cloud brought, before the game writes.
+                            let g = g.clone();
+                            std::thread::spawn(move || sync::note_start(&g, since));
                         }
                     }
                     continue;
@@ -612,6 +614,8 @@ pub fn spawn(app: AppHandle) {
                 let was = running.remove(&g.key);
                 let first_seen = seen_at.remove(&g.key);
                 let via = if by_steam.remove(&g.key) { Via::Steam } else { Via::Direct };
+                // It ran at the last look, and that was a moment ago.
+                let just_ended = was.is_some() && slept.is_zero();
                 if let Wrapper::Gone { sitting, until } = runner {
                     changed = true;
                     // Claimed by renaming it first, as `catchup::stale_runners`
@@ -624,6 +628,9 @@ pub fn spawn(app: AppHandle) {
                         continue;
                     }
                     if let Some(s) = sitting {
+                        if just_ended {
+                            sync::note_end_soon(g, s.since);
+                        }
                         record_playtime(&cfg, g, &s, until, Via::Steam);
                     }
                     let _ = std::fs::remove_file(&claimed);
@@ -634,6 +641,9 @@ pub fn spawn(app: AppHandle) {
                 } else if let Some(wrapped) = was {
                     changed = true;
                     if let (false, Some(s)) = (wrapped, first_seen) {
+                        if just_ended {
+                            sync::note_end_soon(g, s.since);
+                        }
                         record_playtime(&cfg, g, &s, Utc::now(), via);
                     }
                     if !wrapped && g.auto_sync {
@@ -643,6 +653,9 @@ pub fn spawn(app: AppHandle) {
                     sync_screenshots_later(&app, &g.key);
                 }
             }
+
+            let outside = |k: &String| running.get(k) == Some(&false);
+            sync::note_looked(seen_at.iter().filter(|(k, _)| outside(k)).map(|(k, s)| (k.as_str(), s.since)));
 
             // Uploads while a game is played, where that is done (Linux).
             let up = cfg.games.iter().filter_map(|g| Some((g.clone(), catchup::runner_sitting(&g.key).or_else(|| seen_at.get(&g.key).copied())?)));

@@ -232,13 +232,20 @@ fn a_mark_holds_a_version_back_and_costs_one_read_to_learn() {
     // It is no newest version for any decision: a device at the first one
     // stays there, one with nothing gets the first one.
     assert_eq!(seen.usable().head().unwrap().id, v1.id);
-    let at_v1 =
-        Local { content_hash: Some(v1.content_hash.clone()), base: Some(Base { id: v1.id.clone(), vv: v1.vv.clone(), content_hash: v1.content_hash.clone() }) };
+    let at_v1 = Local {
+        content_hash: Some(v1.content_hash.clone()),
+        base: Some(Base { id: v1.id.clone(), vv: v1.vv.clone(), content_hash: v1.content_hash.clone(), ..Default::default() }),
+        ..Default::default()
+    };
     assert_eq!(decide(&at_v1, &seen), Action::Nothing);
     assert_eq!(decide(&Local::default(), &seen), Action::Pull { id: v1.id.clone() });
     // The device whose saves grew from it builds on it: its new version
     // contains it, and nothing is asked.
-    let grew = Local { content_hash: Some("newer".into()), base: Some(Base { id: v2.id.clone(), vv: v2.vv.clone(), content_hash: v2.content_hash.clone() }) };
+    let grew = Local {
+        content_hash: Some("newer".into()),
+        base: Some(Base { id: v2.id.clone(), vv: v2.vv.clone(), content_hash: v2.content_hash.clone(), ..Default::default() }),
+        ..Default::default()
+    };
     match decide(&grew, &seen) {
         Action::Push { bases, .. } => assert!(bases.contains(&v2.vv)),
         other => panic!("expected a push, got {other:?}"),

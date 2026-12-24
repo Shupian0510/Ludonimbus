@@ -7,6 +7,11 @@
 //! on from all there was. Nothing else makes one save go on from another.
 //! What Ludonimbus says about it (versions, their counts, what a device
 //! remembers) is only looked at to see whether it agrees.
+//!
+//! Where Steam keeps the saves, it changes them between two sessions and
+//! doesn't say so. So there are cases in which nobody can tell what a save
+//! went on from ([`Model::unseen`]). Then the devices may ask, and nothing
+//! more.
 
 use super::story::{Act, Group, Kind, Side, When, Who};
 use super::world::{files_of, hash, text_of, Asked, Device, Here, Said, Steam, Stop, World};
@@ -48,7 +53,8 @@ pub enum Rule {
     /// Devices that can go on from each other's saves don't, and it isn't the
     /// user's doing.
     Apart,
-    /// What the user chose wasn't done, or was changed.
+    /// What the user chose wasn't done, or was changed. Or they are asked the
+    /// same again.
     Choice,
     /// The page says something that isn't so, or a sync does of what it did.
     Page,
@@ -153,6 +159,21 @@ struct On {
     /// It keeps the saves of the game to itself: the game was new to it when
     /// it kept games apart.
     own: bool,
+    /// The launch wrapper watches the game since it started.
+    watched: bool,
+    /// The save the game wrote last since then, or since it was left last.
+    playing: Option<Node>,
+    /// The saves its user chose an older one over. Back on a line where one of
+    /// them is the newest, what it has comes after that.
+    gave_up: BTreeSet<Node>,
+    /// The versions its user gave up for what it has, without making another of
+    /// it. The rest hear of that with what is played here next.
+    passed_over: BTreeSet<Node>,
+    /// The save its user was asked about last, and didn't say.
+    open: Option<Node>,
+    /// What its user said when they were asked: a save, and a version they
+    /// gave up for it. Since then it only synced and looked.
+    answered: BTreeSet<(String, String)>,
 }
 
 /// An act that was done, and by whom.
@@ -167,6 +188,12 @@ impl Done<'_> {
     fn picked(&self) -> bool {
         matches!(self.act, Act::Pick(_))
     }
+
+    /// The game was added to the library again. From the cloud's list it isn't
+    /// when it has another id there.
+    fn added(&self) -> bool {
+        matches!(self.act, Act::AddAgain | Act::Import) && !self.said.idle
+    }
 }
 
 pub struct Model {
@@ -175,6 +202,15 @@ pub struct Model {
     files: HashMap<String, (String, String)>,
     /// What each save goes on from.
     from: BTreeMap<Node, BTreeSet<Node>>,
+    /// The ones among these that Ludonimbus can't know of. Where Steam keeps
+    /// the saves: nobody watched the game from its start to its end, or there
+    /// were no saves when it began; or the user chose in Steam's own window; or
+    /// the older one wasn't in the cloud when the newer one came there. Where it
+    /// doesn't: the device had forgotten what its saves were when the game wrote
+    /// the newer one ([`On::forgot`]). The game was added again before
+    /// anything was made of the newer one; or the user had chosen, and the
+    /// program ended or the cloud couldn't be reached before that was done.
+    unseen: BTreeMap<Node, BTreeSet<Node>>,
     /// Which save every version is, by its id: one that waits, one in the
     /// cloud, and one that was there.
     versions: BTreeMap<String, Node>,
@@ -185,8 +221,14 @@ pub struct Model {
     kept: BTreeSet<String>,
     /// The saves a user went back from, to the newest there was.
     went_back: BTreeSet<Node>,
+    /// The saves that Steam put others in the place of, which don't go on from
+    /// them: it hadn't heard of what the user restored. The device's next
+    /// version takes their place all the same.
+    put_back: BTreeSet<Node>,
     /// The versions of the devices that keep their saves to themselves.
     own: BTreeSet<String>,
+    /// The saves that were in the cloud, whether they still are or not.
+    been_there: BTreeSet<String>,
     /// The user had a device keep its games to itself: devices need not go on
     /// from each other's saves.
     keep_apart: bool,
@@ -211,6 +253,19 @@ pub fn mode(device: &Device) -> Option<StoreMode> {
     device.now().entry.as_ref().and_then(|g| g.store.as_ref()).map(|s| s.mode)
 }
 
+/// The versions that can be the newest on each line, oldest first, with the
+/// numbers of those Ludonimbus takes for the newest.
+fn lines_in(cloud: &BTreeMap<String, Version>) -> Vec<(Vec<&Version>, Vec<usize>)> {
+    let mut lines: BTreeMap<&str, Vec<&Version>> = BTreeMap::new();
+    for version in cloud.values().filter(|v| !v.entry.is_side() && !v.entry.is_incomplete()) {
+        lines.entry(&version.line).or_default().push(version);
+    }
+    let mut lines: Vec<Vec<&Version>> = lines.into_values().collect();
+    lines.iter_mut().for_each(|all| all.sort_by(|a, b| (a.entry.created_at, &a.entry.id).cmp(&(b.entry.created_at, &b.entry.id))));
+    let heads = |all: &[&Version]| heads_of(&all.iter().map(|v| v.entry.clone()).collect::<Vec<_>>());
+    lines.into_iter().map(|all| (heads(&all), all)).map(|(heads, all)| (all, heads)).collect()
+}
+
 impl Model {
     pub fn new<'a>(world: &World, saves: impl Iterator<Item = &'a str>) -> Model {
         let files = saves.flat_map(|s| files_of(s).iter().map(move |f| (hash(&text_of(s, f)), (s.to_string(), f.to_string())))).collect();
@@ -218,12 +273,15 @@ impl Model {
             devices: world.devices.iter().map(|d| d.who.clone()).collect(),
             files,
             from: BTreeMap::new(),
+            unseen: BTreeMap::new(),
             versions: BTreeMap::new(),
             on: world.devices.iter().map(|d| On { mode: mode(d), ..On::default() }).collect(),
             cloud: BTreeMap::new(),
             kept: BTreeSet::new(),
             went_back: BTreeSet::new(),
+            put_back: BTreeSet::new(),
             own: BTreeSet::new(),
+            been_there: BTreeSet::new(),
             keep_apart: false,
             versions_apart: false,
             waits: None,
@@ -238,19 +296,50 @@ impl Model {
 
     /// Whether `newer` goes on from `older`, or is it.
     fn goes_on(&self, newer: &str, older: &str) -> bool {
-        let (mut seen, mut next) = (BTreeSet::from([newer]), vec![newer]);
+        self.comes_to(newer, |node| node == older, |_, _| true)
+    }
+
+    /// Whether Ludonimbus can know that it does.
+    fn can_know(&self, newer: &str, older: &str) -> bool {
+        self.comes_to(newer, |node| node == older, |node, from| !self.unseen.get(node).is_some_and(|unseen| unseen.contains(from)))
+    }
+
+    /// Whether `newer` goes on from what is in `older`, which was made again:
+    /// from another making of it, and it is nothing, nor goes on from
+    /// anything, that this one took the place of, as far as that can be known.
+    fn goes_on_from_the_same(&self, newer: &str, older: &str) -> bool {
+        let same = |node: &str| save_of(node) == save_of(older);
+        let may = |node: &str| same(node) || !self.can_know(older, node);
+        !same(newer) && may(newer) && self.comes_to(newer, same, |_, from| may(from))
+    }
+
+    /// Whether what `newer` goes on from, as far as the steps `may` be gone,
+    /// comes to one that `is` it.
+    fn comes_to(&self, newer: &str, is: impl Fn(&str) -> bool, may: impl Fn(&str, &str) -> bool) -> bool {
+        let (mut been, mut next) = (BTreeSet::from([newer]), vec![newer]);
         while let Some(node) = next.pop() {
-            if node == older {
+            if is(node) {
                 return true;
             }
-            next.extend(self.from.get(node).into_iter().flatten().map(String::as_str).filter(|n| seen.insert(n)));
+            let from = self.from.get(node).into_iter().flatten().map(String::as_str);
+            next.extend(from.filter(|from| may(node, from) && been.insert(from)));
         }
         false
     }
 
     fn note(&mut self, newer: &str, older: impl IntoIterator<Item = Node>) {
-        let older = older.into_iter().filter(|n| n != newer);
-        self.from.entry(newer.to_string()).or_default().extend(older);
+        let from = self.from.entry(newer.to_string()).or_default();
+        let unseen = self.unseen.entry(newer.to_string()).or_default();
+        for older in older.into_iter().filter(|n| n != newer) {
+            unseen.remove(&older);
+            from.insert(older);
+        }
+    }
+
+    /// Nobody can tell what `newer` goes on from.
+    fn nobody_saw(&mut self, newer: &Node) {
+        let from = self.from.get(newer).cloned().unwrap_or_default();
+        self.unseen.entry(newer.clone()).or_default().extend(from);
     }
 
     /// The last making of a save: Steam only knows what is in it.
@@ -266,6 +355,14 @@ impl Model {
         }
         self.note(&node, older.into_iter().chain([save.to_string()]));
         node
+    }
+
+    /// Nothing came of this making of a save: it isn't what Steam brings.
+    fn never_was(&mut self, node: &Node) {
+        if !self.versions.values().chain(self.from.values().flatten()).any(|n| n == node) {
+            self.from.remove(node);
+            self.unseen.remove(node);
+        }
     }
 
     /// What the files with these hashes are together.
@@ -323,11 +420,13 @@ impl Model {
     }
 
     /// Whether device `n` may ask about this version though one of the two
-    /// saves goes on from the other.
+    /// saves goes on from the other. It may when its user hasn't said yet what
+    /// they want with what it has: that stays open, also when somebody took it
+    /// for the newest elsewhere and played on.
     fn may_ask(&self, n: usize, version: &str) -> bool {
         let on = &self.on[n];
         let own = on.waiting.contains_key(version) || self.cloud.values().any(|v| v.entry.id == version && v.entry.device_name == self.devices[n].name);
-        on.forgot || (on.came && !own)
+        on.forgot || (on.came && !own) || (on.open.is_some() && on.open == on.last)
     }
 
     /// This version is another device's, and that one or device `n` keeps its
@@ -349,7 +448,7 @@ impl Model {
             }
         }
         all.iter().for_each(|d| self.excuse(d));
-        for d in all.iter().filter(|d| matches!(d.act, Act::AddAgain | Act::Import)) {
+        for d in all.iter().filter(|d| d.added()) {
             self.on[d.who].own = world.devices[d.who].now().config.independent_saves;
         }
         let was = self.on.clone();
@@ -379,10 +478,13 @@ impl Model {
             on.came |= on.line.replace(line).is_some_and(|was| Some(was) != on.line);
         }
         let (old, new) = self.take_in(world, &had);
+        self.what_was_seen(world, done, between, &new);
         self.came_to_be_restored(world, done, &new);
         for d in &all {
             self.chose(world, d, &had[d.who], &new)?;
         }
+        self.came_back(&new);
+        self.went_over(&old);
         let paused = |n: usize| was[n].paused && !all.iter().any(|d| d.who == n && *d.act == Act::Pause(false));
         for (n, had) in had.iter().enumerate() {
             let now = world.devices[n].now().saves.clone();
@@ -466,7 +568,7 @@ impl Model {
         // again.
         let on = &mut self.on[done.who];
         on.elsewhere |= done.picked();
-        let is_new = !on.synced || matches!(done.act, Act::AddAgain | Act::Import);
+        let is_new = !on.synced || done.added();
         let elsewhere = on.elsewhere && is_new && self.devices.iter().any(|w| w.key != self.devices[done.who].key);
         self.keep_apart |= *done.act == Act::KeepApart(true) || elsewhere;
         // The console has a line of its own. A version that had its saves in
@@ -500,16 +602,75 @@ impl Model {
                 // What was being put there may be one that was made again.
                 Here::Mix(saves) => saves.iter().map(|save| self.newest_of(save)).collect(),
             };
-            self.note(save, on);
+            // Of those that were in the history everybody can hear then.
+            let there = |node: &&Node| self.cloud.values().any(|v| !v.entry.is_side() && self.versions.get(&v.entry.id) == Some(*node));
+            let over: Vec<Node> = self.on[done.who].passed_over.iter().filter(there).cloned().collect();
+            self.note(save, on.into_iter().chain(over));
             self.on[done.who].played = Some(save.clone());
             had.push((Here::One(save.clone()), Some(save.clone())));
         }
         match (&done.said.steam, &last) {
-            (Some(Steam::Brought(save)), _) => self.on[done.who].last = Some(self.newest_of(save)),
+            (Some(Steam::Brought(save)), _) => {
+                let theirs = self.newest_of(save);
+                self.put_back.extend(last.filter(|mine| !self.goes_on(&theirs, mine)));
+                self.on[done.who].last = Some(theirs);
+            }
             // Ludonimbus doesn't know of that: only what it makes of these saves
             // from now on goes on from both.
-            (Some(Steam::Asked(theirs)), Some(mine)) => self.on[done.who].last = Some(self.again(save_of(mine), [mine.clone(), self.newest_of(theirs)])),
+            (Some(Steam::Asked(theirs)), Some(mine)) => {
+                let theirs = self.newest_of(theirs);
+                let node = self.again(save_of(mine), [mine.clone(), theirs.clone()]);
+                self.unseen.entry(node.clone()).or_default().insert(theirs);
+                self.on[done.who].last = Some(node);
+            }
             _ => {}
+        }
+    }
+
+    /// Of a game Steam keeps, what a save goes on from is known when the game
+    /// was watched from its start to its end. A version that was made of it
+    /// before that says it as well. Of any other it is what the device
+    /// remembers its saves to be, unless there was a reason to forget.
+    fn what_was_seen(&mut self, world: &World, done: &Done, between: Option<&Done>, new: &[New]) {
+        for d in between.into_iter().chain([done]) {
+            let n = d.who;
+            // What the game writes while its start or its end is noted can be
+            // from before that or after.
+            let at_the_edge = between.is_some_and(|b| b.who == done.who) && matches!(done.act, Act::Launch(_) | Act::Exit);
+            if let Some((save, was)) = d.said.played.as_ref() {
+                self.on[n].playing = Some(save.clone());
+                let at = world.devices[n].now().state.last_synced_id.as_ref().and_then(|id| self.versions.get(id));
+                let seen = match self.on[n].mode {
+                    Some(StoreMode::Backup) => self.on[n].watched && !at_the_edge && *was != Here::Nothing,
+                    _ => !(self.on[n].forgot || self.on[n].came) || at == self.on[n].last.as_ref(),
+                };
+                if !seen {
+                    self.nobody_saw(save);
+                }
+            }
+            // Something can have been in the way of the note.
+            let undisturbed = d.said.error.is_none() && (d.said.came.is_none() || between.is_some_and(|b| b.who != n));
+            // A game that is started again was left, and nobody saw that.
+            let again = matches!(d.act, Act::Launch(_)) && self.on[n].watched;
+            let anew = d.added();
+            let leaves = *d.act == Act::Exit || again || anew || d.said.ended;
+            if leaves {
+                let playing = self.on[n].playing.take().filter(|_| *d.act != Act::Exit || !undisturbed);
+                let lost = match anew {
+                    true => self.on[n].last.clone(),
+                    false => playing.filter(|_| self.on[n].mode == Some(StoreMode::Backup)),
+                };
+                // One that is made after the note was missed doesn't say it.
+                let missed = |id: &str| d.said.unnoted && !undisturbed && new.iter().any(|v| v.id == id);
+                if let Some(node) = lost.filter(|node| !self.versions.iter().any(|(id, v)| v == node && !missed(id))) {
+                    self.nobody_saw(&node);
+                }
+            }
+            match d.act {
+                Act::Launch(_) => self.on[n].watched = undisturbed && !d.said.ended && self.on[n].mode == Some(StoreMode::Backup),
+                _ if leaves => self.on[n].watched = false,
+                _ => {}
+            }
         }
     }
 
@@ -522,11 +683,13 @@ impl Model {
             return;
         }
         let last = had.last().and_then(|(_, node)| node.clone());
+        // What waits here comes first, and what is restored over it.
+        let waits = self.on[done.who].waiting.keys().filter_map(|id| self.versions.get(id)).any(|node| Some(node) == last.as_ref());
         let newest = self.lines().into_iter().filter_map(|(all, heads)| match heads[..] {
             [head] if all[head].here == Here::One(save.clone()) => self.versions.get(&all[head].entry.id).cloned(),
             _ => None,
         });
-        let node = match newest.collect::<Vec<_>>().pop() {
+        let node = match newest.collect::<Vec<_>>().pop().filter(|node| !waits || last.as_ref() == Some(node)) {
             // The newest is taken as it is, like when they are asked. When
             // they went back to it, what they had is an old version now.
             Some(node) => {
@@ -550,12 +713,14 @@ impl Model {
     /// meanwhile is gone over like all the rest: who restores a save wants it
     /// everywhere.
     fn came_to_be_restored(&mut self, world: &World, done: &Done, new: &[New]) {
-        let (Some(save), Some(node)) = (&done.said.restored, self.on[done.who].last.clone()) else { return };
+        let last = self.on[done.who].last.clone();
+        let Some((save, node)) = done.said.restored.as_ref().zip(last).filter(|(save, node)| save_of(node) == *save) else { return };
         let is_made = new.iter().any(|v| v.by == Some(done.who) && self.versions.get(&v.id) == Some(&node));
         if done.said.outcome.is_none() && !is_made {
             let at = world.devices[done.who].now().state.last_synced_id.as_ref().and_then(|id| self.versions.get(id).cloned());
             if let Some(at) = at.filter(|at| save_of(at) == save) {
                 self.on[done.who].last = Some(at);
+                self.never_was(&node);
             }
             return;
         }
@@ -564,8 +729,8 @@ impl Model {
             let gone = all.iter().enumerate().filter(|(n, v)| !heads.contains(n) && theirs(&v.entry.id));
             gone.filter_map(|(_, v)| self.versions.get(&v.entry.id).cloned()).collect::<Vec<_>>()
         });
-        let over: Vec<Node> = over.filter(|_| save_of(&node) == save).collect();
-        let node = over.iter().fold(node, |node, theirs| self.goes_with(done.who, &node, theirs, new));
+        let over: Vec<Node> = over.collect();
+        let node = over.iter().fold(node, |node, theirs| self.goes_with(done.who, &node, theirs, false, new));
         self.on[done.who].last = Some(node);
     }
 
@@ -596,8 +761,12 @@ impl Model {
                 true => !is_whole(&version.manifest),
                 false => !version.manifest.packs().iter().all(|pack| packs.contains_key(pack.as_str())),
             };
+            if let (Here::One(save), false) = (&version.here, version.broken) {
+                self.been_there.insert(save.clone());
+            }
             cloud.insert(path.clone(), version);
         }
+        let came: Vec<(String, usize)> = new.iter().filter_map(|v| Some((v.id.clone(), v.by?))).collect();
         for (n, device) in world.devices.iter().enumerate() {
             let waiting: BTreeMap<String, Here> = device.now().waiting.iter().map(|(id, hashes)| (id.clone(), self.whose(hashes.clone()))).collect();
             new.extend(waiting.iter().map(|(id, here)| New { id: id.clone(), here: here.clone(), by: Some(n) }));
@@ -614,13 +783,68 @@ impl Model {
                 self.own.insert(id.clone());
             }
         }
-        (std::mem::replace(&mut self.cloud, cloud), new)
+        let old = std::mem::replace(&mut self.cloud, cloud);
+        for (id, n) in came {
+            self.came_to_the_cloud(&old, &id, n);
+        }
+        (old, new)
+    }
+
+    /// To Ludonimbus a save that is made again is the same save: what was
+    /// played on from the one goes over the other when that is the newest
+    /// now, and so goes on from all that the user had it go over.
+    fn went_over(&mut self, old: &BTreeMap<String, Version>) {
+        let lines = self.lines();
+        let is_newest = |id: &String| lines.iter().any(|(all, heads)| heads.iter().any(|&h| all[h].entry.id == *id));
+        let came = || self.cloud.iter().filter(|(path, v)| !old.contains_key(*path) && !v.entry.is_side()).map(|(_, v)| v);
+        let were = lines_in(old).into_iter().flat_map(|(all, heads)| heads.into_iter().map(move |h| all[h]));
+        let gone: Vec<&Version> = were.chain(came()).filter(|v| !is_newest(&v.entry.id)).collect();
+        let mut over: Vec<(Node, Node)> = Vec::new();
+        for (new, node) in came().filter_map(|v| Some((v, self.versions.get(&v.entry.id)?))) {
+            let gone = gone.iter().filter(|v| v.line == new.line).filter_map(|v| self.versions.get(&v.entry.id));
+            let gone = gone.filter(|other| !self.goes_on(node, other) && self.goes_on_from_the_same(node, other));
+            over.extend(gone.map(|other| (node.clone(), other.clone())));
+        }
+        over.into_iter().for_each(|(node, other)| self.note(&node, [other]));
+    }
+
+    /// Device `n` uploaded this version. Of a game Steam keeps, what the save
+    /// goes on from is known by what is in it: when a version with that is in
+    /// the cloud, or this device has made one. Of a save that Steam brought
+    /// from another device it isn't known at all, as long as that one hasn't
+    /// uploaded it. Of any other game a device can't know that what it played
+    /// on goes on from a version somebody else made of its files.
+    fn came_to_the_cloud(&mut self, old: &BTreeMap<String, Version>, id: &str, n: usize) {
+        let Some(node) = self.versions.get(id).filter(|node| save_of(node) == *node).cloned() else { return };
+        let Some(line) = self.cloud.values().find(|v| v.entry.id == id).map(|v| v.line.clone()) else { return };
+        let was_there = |save: &str| old.values().any(|v| v.line == line && !v.entry.is_side() && v.here == Here::One(save.to_string()));
+        let brought = !self.devices[n].name.to_lowercase().starts_with(&node[..1]);
+        let is_first = !self.versions.iter().any(|(other, what)| other != id && *what == node);
+        let maker = self.devices.iter().position(|w| w.name.to_lowercase().starts_with(&node[..1]));
+        if brought && is_first && maker.is_some_and(|m| self.on[m].mode != Some(StoreMode::Backup)) {
+            let on_it = self.from.iter().filter(|(newer, from)| newer[..1] == node[..1] && from.contains(&node));
+            for newer in on_it.map(|(newer, _)| newer.clone()).collect::<Vec<_>>() {
+                self.unseen.entry(newer).or_default().insert(node.clone());
+            }
+        }
+        if self.on[n].mode != Some(StoreMode::Backup) || was_there(&node) {
+            return;
+        }
+        let name = &self.devices[n].name;
+        let mine = |save: &str| {
+            let there = self.cloud.values().filter(|v| v.entry.device_name == *name).map(|v| &v.here);
+            there.chain(self.on[n].waiting.values()).any(|here| *here == Here::One(save.to_string()))
+        };
+        let from = self.from.get(&node).into_iter().flatten();
+        let unseen: Vec<Node> = from.filter(|from| brought || !(was_there(save_of(from)) || mine(save_of(from)))).cloned().collect();
+        self.unseen.entry(node).or_default().extend(unseen);
     }
 
     /// The user of device `n` saw both and went on with `one`: it goes on from
     /// the `other` now. An older one that they had is made again. What the
-    /// device made of it in this step is that.
-    fn goes_with(&mut self, n: usize, one: &Node, other: &Node, new: &[New]) -> Node {
+    /// device made of it in this step is that. `cut_short`: before that was
+    /// done, or right after.
+    fn goes_with(&mut self, n: usize, one: &Node, other: &Node, cut_short: bool, new: &[New]) -> Node {
         let node = match self.goes_on(other, one) {
             true => self.again(save_of(one), [one.clone(), other.clone()]),
             false => {
@@ -630,6 +854,9 @@ impl Model {
         };
         for version in new.iter().filter(|v| v.by == Some(n) && v.here == Here::One(save_of(one).to_string())) {
             self.versions.insert(version.id.clone(), node.clone());
+        }
+        if cut_short {
+            self.unseen.entry(node.clone()).or_default().insert(other.clone());
         }
         node
     }
@@ -650,8 +877,11 @@ impl Model {
             if self.is_apart(n, shown) {
                 return wrong(Rule::Choice, format!("{name} is asked about {theirs}, and the two devices keep their saves apart"));
             }
+            if self.on[n].answered.contains(&(save_of(&mine).to_string(), shown.clone())) && !before {
+                return wrong(Rule::Choice, format!("{name} chose {mine} over {theirs}, and is asked about them again"));
+            }
             // Cut short, it may have come to nothing. Then they are asked again.
-            if came.is_none() && took.is_some_and(|side| !self.is_done(n, side, &mine, new)) {
+            if came.is_none() && took.is_some_and(|side| !self.is_done(world, n, side, (&mine, &theirs), new)) {
                 continue;
             }
             // What the game wrote in between may be newer than the question,
@@ -667,12 +897,25 @@ impl Model {
             if save_of(&mine) == save_of(&theirs) && !before {
                 return wrong(Rule::Question, format!("{name} is asked to choose between {mine} and {theirs}, which are the same"));
             }
-            let one_way = [(&mine, &theirs), (&theirs, &mine)].into_iter().find(|(newer, older)| self.goes_on(newer, older));
+            let one_way = [(&mine, &theirs), (&theirs, &mine)].into_iter().find(|(newer, older)| self.can_know(newer, older));
             if let Some((newer, older)) = one_way.filter(|_| !self.may_ask(n, shown) && !before) {
                 return wrong(Rule::Question, format!("{name} is asked to choose between {mine} and {theirs}, and {newer} goes on from {older}"));
             }
-            // They are told when nothing came of it.
-            match took.filter(|_| !matches!(came, Some(Outcome::Changed { .. } | Outcome::Offline { .. }))) {
+            // They are told when nothing came of it: the cloud's can't come
+            // while what is here waits for the cloud. When the program ended or
+            // theirs waits, it may be done or not, and they can be asked again.
+            let waits = matches!(came, Some(Outcome::Queued { .. }));
+            let cut_short = came.is_none() || waits;
+            let nothing = matches!(came, Some(Outcome::Changed { .. } | Outcome::Offline { .. })) || (waits && *took == Some(Side::Cloud));
+            let gave_up: Vec<(String, String)> = match took.filter(|_| came.is_some() && !nothing) {
+                Some(Side::Cloud) => {
+                    self.versions.iter().filter(|(_, node)| **node == mine).map(|(id, _)| (save_of(&theirs).to_string(), id.clone())).collect()
+                }
+                Some(Side::Own) => vec![(save_of(&mine).to_string(), shown.clone())],
+                None => Vec::new(),
+            };
+            self.on[n].answered.extend(gave_up);
+            match took.filter(|_| !nothing) {
                 Some(Side::Cloud) => {
                     // What the game wrote over it since goes on from it.
                     let now = world.devices[n].now().saves.clone();
@@ -681,10 +924,18 @@ impl Model {
                         return wrong(Rule::Lost, format!("{name} took {theirs}, and {mine} wasn't kept"));
                     }
                     // The newest is taken as it is: what they had is only
-                    // kept beside when they went back to it.
-                    let theirs = match self.goes_on(&mine, &theirs) {
-                        true => theirs,
-                        false => self.goes_with(n, &theirs, &mine, new),
+                    // kept beside when they went back to it. Nobody else hears
+                    // of the choice, unless another version was made of it.
+                    let made = new.iter().any(|v| v.by == Some(n) && v.here == Here::One(save_of(&theirs).to_string()));
+                    let theirs = match self.can_know(&mine, &theirs) {
+                        true => {
+                            self.on[n].gave_up.insert(mine.clone());
+                            theirs
+                        }
+                        false => {
+                            self.on[n].passed_over.insert(mine.clone());
+                            self.goes_with(n, &theirs, &mine, cut_short || !made, new)
+                        }
                     };
                     // The game may have written again since.
                     let written = had.len() > 1 && had.last().is_some_and(|(here, _)| *here == now);
@@ -694,9 +945,10 @@ impl Model {
                         return wrong(Rule::Choice, format!("{name} took {theirs} and has {now}"));
                     }
                 }
-                Some(Side::Own) => self.on[n].last = Some(self.goes_with(n, &mine, &theirs, new)),
+                Some(Side::Own) => self.on[n].last = Some(self.goes_with(n, &mine, &theirs, cut_short, new)),
                 None => {}
             }
+            self.on[n].open = (took.is_none() || nothing).then_some(mine);
         }
         if done.said.asked.len() > 2 {
             return wrong(Rule::Choice, format!("{name} was asked {} times and got nowhere", done.said.asked.len()));
@@ -704,14 +956,31 @@ impl Model {
         Ok(())
     }
 
+    /// A device is back on a line it left, and puts what it has over what its
+    /// user gave up for that on another one.
+    fn came_back(&mut self, new: &[New]) {
+        for (id, n) in new.iter().filter_map(|v| Some((&v.id, v.by?))) {
+            let Some(node) = self.versions.get(id).cloned() else { continue };
+            let Some(line) = self.cloud.values().find(|v| v.entry.id == *id && !v.entry.is_side()).map(|v| &v.line) else { continue };
+            let there = self.cloud.values().filter(|v| v.line == *line && !v.entry.is_side()).filter_map(|v| self.versions.get(&v.entry.id));
+            let over: Vec<Node> = there.filter(|other| self.on[n].gave_up.contains(*other) && !self.goes_on(&node, other)).cloned().collect();
+            let now = over.iter().fold(node.clone(), |node, other| self.goes_with(n, &node, other, false, new));
+            if self.on[n].last.as_ref() == Some(&node) {
+                self.on[n].last = Some(now);
+            }
+        }
+    }
+
     /// Whether anything was done about the user's choice on device `n`: what
-    /// they had isn't the newest any more, nor waits to be, or was made that.
-    fn is_done(&self, n: usize, took: Side, mine: &Node, new: &[New]) -> bool {
+    /// they had isn't the newest any more, nor waits to be, or was made that;
+    /// or the cloud's is here.
+    fn is_done(&self, world: &World, n: usize, took: Side, (mine, theirs): (&Node, &Node), new: &[New]) -> bool {
         let is_mine = |id: &String| self.versions.get(id) == Some(mine);
         match took {
             Side::Cloud => {
                 let newest = self.lines().iter().any(|(all, heads)| heads.iter().any(|&h| is_mine(&all[h].entry.id)));
-                !newest && !self.on[n].waiting.keys().any(is_mine)
+                let is_here = world.devices[n].now().saves == Here::One(save_of(theirs).to_string());
+                is_here || (!newest && !self.on[n].waiting.keys().any(is_mine))
             }
             Side::Own => new.iter().any(|v| v.by == Some(n) && v.here == Here::One(save_of(mine).to_string())),
         }
@@ -721,6 +990,13 @@ impl Model {
     /// uploads them.
     fn only_uploads(act: &Act) -> bool {
         matches!(act, Act::Look | Act::Learn | Act::SyncAll | Act::Keep | Act::Checkpoint)
+    }
+
+    /// Whether an act only looks at the saves on the device and syncs them:
+    /// nobody does anything else with them, or with the game.
+    fn only_syncs(act: &Act) -> bool {
+        let syncs = matches!(act, Act::Launch(_) | Act::Exit | Act::Sync(_) | Act::Background | Act::Answer(_) | Act::StopWaiting);
+        syncs || Self::only_uploads(act) || matches!(act, Act::Offline | Act::Online | Act::Pause(_))
     }
 
     /// The saves on device `n` were the first and are the second.
@@ -740,7 +1016,10 @@ impl Model {
                 // The user went back to it: restored it, or chose it over this.
                 let chose = |a: &Asked| a.took == Some(Side::Cloud) && a.mine == *was && self.versions.get(&a.shown).is_some_and(|s| save_of(s) == save);
                 let back = done.who == n && (done.said.restored.as_deref() == Some(save) || done.said.asked.iter().any(chose));
-                let newer = |of: &str| self.from.keys().chain([save]).filter(|k| save_of(k) == save).any(|s| self.goes_on(s, of));
+                let newer = |of: &str| {
+                    let all = self.from.keys().chain([save]).filter(|k| save_of(k) == save);
+                    all.into_iter().any(|s| self.goes_on(s, of) || self.goes_on_from_the_same(s, of))
+                };
                 if let Some(mine) = mine.iter().find(|m| !back && !newer(m)) {
                     return wrong(Rule::Replaced, format!("{name} had {mine} and has {now}, which doesn't go on from it"));
                 }
@@ -821,17 +1100,8 @@ impl Model {
         parts.join("; ")
     }
 
-    /// The versions that can be the newest on each line, oldest first, with
-    /// the numbers of those Ludonimbus takes for the newest.
     fn lines(&self) -> Vec<(Vec<&Version>, Vec<usize>)> {
-        let mut lines: BTreeMap<&str, Vec<&Version>> = BTreeMap::new();
-        for version in self.cloud.values().filter(|v| !v.entry.is_side() && !v.entry.is_incomplete()) {
-            lines.entry(&version.line).or_default().push(version);
-        }
-        let mut lines: Vec<Vec<&Version>> = lines.into_values().collect();
-        lines.iter_mut().for_each(|all| all.sort_by(|a, b| (a.entry.created_at, &a.entry.id).cmp(&(b.entry.created_at, &b.entry.id))));
-        let heads = |all: &[&Version]| heads_of(&all.iter().map(|v| v.entry.clone()).collect::<Vec<_>>());
-        lines.into_iter().map(|all| (heads(&all), all)).map(|(heads, all)| (all, heads)).collect()
+        lines_in(&self.cloud)
     }
 
     /// The versions in the cloud, and the ones that wait.
@@ -859,23 +1129,27 @@ impl Model {
         let ids = old.values().map(|v| &v.entry.id).chain(was.iter().flat_map(|on| on.waiting.keys()));
         let has = |node: &str| self.on.iter().filter(|on| on.here != Here::Nothing).filter_map(|on| on.last.as_ref()).any(|n| self.goes_on(n, node));
         for node in ids.filter_map(|id| self.versions.get(id)).collect::<BTreeSet<_>>() {
-            if !self.is_kept(node) && !has(node) && !self.went_back.contains(node) {
+            if !self.is_kept(node) && !has(node) && !self.went_back.contains(node) && !self.put_back.contains(node) {
                 return wrong(Rule::Lost, format!("{node} was in the cloud or waited for it, and is nowhere"));
             }
         }
         let waits = |node: &str| self.on.iter().flat_map(|on| on.waiting.keys()).filter_map(|id| self.versions.get(id)).any(|n| n == node);
         for (all, heads) in self.lines() {
             let node = |n: usize| self.versions.get(&all[n].entry.id).map(String::as_str).unwrap_or_default();
+            let again = |n: usize, m: usize| (0..all.len()).any(|k| save_of(node(k)) == save_of(node(n)) && self.goes_on(node(k), node(m)));
+            let by = |n: usize| &all[n].entry.device_name;
             for n in 0..all.len() {
                 let newer = (0..all.len()).find(|&m| node(m) != node(n) && self.goes_on(node(m), node(n)));
                 let counts = heads.iter().any(|&h| save_of(node(h)) == save_of(node(n)));
+                let put_back = self.put_back.contains(node(n)) && (n + 1..all.len()).any(|m| by(m) == by(n));
                 match newer {
-                    None if !counts => {
+                    None if !counts && !put_back && !(0..all.len()).any(|m| self.goes_on_from_the_same(node(m), node(n))) => {
                         let over: Vec<&str> = heads.iter().map(|&h| node(h)).collect();
                         return wrong(Rule::GoneOver, format!("{} was gone over by {}, which doesn't go on from it", node(n), over.join(" and ")));
                     }
-                    // What the user chose can be on its way.
-                    Some(m) if heads.last() == Some(&n) && !waits(node(m)) => {
+                    // What the user chose can be on its way. The same save
+                    // can have been made again since.
+                    Some(m) if heads.last() == Some(&n) && !waits(node(m)) && self.can_know(node(m), node(n)) && !again(n, m) => {
                         return wrong(Rule::Older, format!("{} is taken for the newest, and {} goes on from it", node(n), node(m)));
                     }
                     _ => {}
@@ -965,7 +1239,7 @@ impl Model {
         }
         match done.act {
             Act::Exit => on.left = mine.clone().filter(|mine| !done.said.idle && done.said.error.is_none() && was.last.as_ref() == Some(mine)),
-            Act::AddAgain | Act::Import => (on.left, on.synced, on.begun) = (None, false, false),
+            _ if done.added() => (on.left, on.synced, on.begun) = (None, false, false),
             Act::Keep => {
                 let made = done.said.outcome.as_ref().and_then(|outcome| match outcome {
                     Outcome::Uploaded { id } | Outcome::Queued { id, .. } => self.versions.get(id),
@@ -978,6 +1252,9 @@ impl Model {
             Act::Turn(..) | Act::KeepApart(_) | Act::ByItself(_) => on.left = None,
             Act::Pause(paused) => on.paused = *paused,
             _ => {}
+        }
+        if !Self::only_syncs(done.act) {
+            on.answered.clear();
         }
         on.synced |= mine.is_some() && matches!(done.said.outcome, Some(Outcome::UpToDate | Outcome::Uploaded { .. } | Outcome::Pulled { .. }));
         let now = world.devices[n].now();
@@ -992,7 +1269,7 @@ impl Model {
         let replaced = self.on[n].here != was.here || !now.beside.is_empty();
         let left = matches!(done.act, Act::Turn(..));
         let cut_short = (done.said.ended || done.said.error.is_some()) && (replaced || left || !was.synced);
-        if steams || cut_short || matches!(done.act, Act::AddAgain | Act::Import | Act::CardIn | Act::Pick(_)) {
+        if steams || cut_short || done.added() || matches!(done.act, Act::CardIn | Act::Pick(_)) {
             self.on[n].forgot = true;
         } else if at.is_some()
             && at == self.on[n].last
@@ -1036,6 +1313,9 @@ impl Model {
             (Some(Outcome::Queued { id, .. }), ..) if !in_cloud(id) && !on.waiting.contains_key(id) => {
                 wrong(Rule::Page, format!("{name} is told that something waits, and nothing does"))
             }
+            (Some(Outcome::Conflict { older_app: Some(who), .. }), ..) => {
+                wrong(Rule::Page, format!("{name} is told that {who} has an older Ludonimbus, and they all have the same"))
+            }
             // The user is to choose after playing: what was played is safe by then.
             (Some(Outcome::Conflict { .. }), Here::One(_), Some(mine), _) if matches!(done.act, Act::Exit | Act::Background) && !self.is_kept(mine) => {
                 wrong(Rule::Waits, format!("{name} has to choose, and {mine} isn't in the cloud and doesn't wait for it either"))
@@ -1057,6 +1337,9 @@ impl Model {
         let says = |what: String| wrong(Rule::Page, format!("{name}'s page says {:?} and shows {}: {what}", page.status, shown.map_or("nothing", |s| s)));
         let in_cloud = |id: &String| self.cloud.values().any(|v| v.entry.id == *id);
         let may_ask = page.head.as_ref().is_some_and(|h| self.may_ask(n, &h.id));
+        if let Some(who) = &page.older_app {
+            return says(format!("{who} has an older Ludonimbus, and they all have the same"));
+        }
         match (page.status, mine, shown) {
             (Status::Conflict, ..) if on.mode == Some(StoreMode::Backup) => {
                 wrong(Rule::Choice, format!("{name} left the saves to Steam, and the page has a question about them"))
@@ -1068,11 +1351,22 @@ impl Model {
             }
             (Status::CloudNewer | Status::LocalChanged, Some(mine), Some(shown)) if save_of(mine) == save_of(shown) => says("it has the same".into()),
             (Status::CloudNewer, Some(mine), Some(shown)) if !self.goes_on(shown, mine) => says(format!("it has {mine}, which that doesn't go on from")),
-            (Status::LocalChanged, Some(mine), Some(shown)) if !self.goes_on(mine, shown) => says(format!("it has {mine}, which doesn't go on from that")),
+            // Of a game Steam keeps it only says what isn't in the cloud yet:
+            // there is no question here, whoever else has played.
+            (Status::LocalChanged, Some(mine), Some(_)) if on.mode == Some(StoreMode::Backup) => {
+                let has = |node: &Node| save_of(node) == save_of(mine) || self.can_know(node, mine);
+                match self.cloud.values().filter(|v| !v.broken).filter_map(|v| self.versions.get(&v.entry.id)).any(has) {
+                    true => says(format!("it has {mine}, which is in the cloud")),
+                    false => Ok(()),
+                }
+            }
+            (Status::LocalChanged, Some(mine), Some(shown)) if !self.goes_on(mine, shown) && !self.goes_on_from_the_same(mine, shown) => {
+                says(format!("it has {mine}, which doesn't go on from that"))
+            }
             (Status::Conflict, Some(mine), Some(shown)) if save_of(mine) == save_of(shown) => {
                 wrong(Rule::Question, format!("{name}'s page sets {mine} against {shown}, which are the same"))
             }
-            (Status::Conflict, Some(mine), Some(shown)) if !may_ask && (self.goes_on(mine, shown) || self.goes_on(shown, mine)) => {
+            (Status::Conflict, Some(mine), Some(shown)) if !may_ask && (self.can_know(mine, shown) || self.can_know(shown, mine)) => {
                 wrong(Rule::Question, format!("{name}'s page sets {mine} against {shown}, and one goes on from the other"))
             }
             (Status::CanRestore | Status::Empty | Status::SavesMissing, Some(mine), _) => says(format!("it has {mine}")),
@@ -1092,7 +1386,9 @@ impl Model {
             let on = &self.on[n];
             let all: Vec<String> = on.waiting.values().map(Here::to_string).collect();
             let has = |left: &&Node| matches!(on.here, Here::One(_)) && on.last.as_ref() == Some(left);
-            match on.left.as_ref().filter(has).filter(|left| !self.is_in_cloud(left)) {
+            // What Steam brings back is nothing new.
+            let old = |left: &Node| on.mode == Some(StoreMode::Backup) && self.been_there.contains(save_of(left));
+            match on.left.as_ref().filter(has).filter(|left| !self.is_in_cloud(left) && !old(left)) {
                 _ if world.devices[n].now().state.conflict.is_some() => None,
                 _ if !all.is_empty() => Some(format!("{} still waits on {}, which is online", all.join(", "), self.name(n))),
                 left => left.map(|left| format!("{} is online and has {left}, which isn't in the cloud and doesn't wait for it either", self.name(n))),
@@ -1120,7 +1416,11 @@ impl Model {
             }
         }
         for (n, on) in self.on.iter().enumerate() {
-            if let Some(node) = on.last.as_ref().filter(|node| on.here == Here::One(save_of(node).to_string()) && !self.is_in_cloud(node)) {
+            // What Steam keeps was there, and went when the others had chosen
+            // over it.
+            let passed_over = |node: &Node| on.mode == Some(StoreMode::Backup) && self.been_there.contains(save_of(node));
+            let has = |node: &&Node| on.here == Here::One(save_of(node).to_string());
+            if let Some(node) = on.last.as_ref().filter(has).filter(|node| !self.is_in_cloud(node) && !passed_over(node)) {
                 return wrong(Rule::Stuck, format!("{} has {node}, which isn't in the cloud", self.name(n)));
             }
         }

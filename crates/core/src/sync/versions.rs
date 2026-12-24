@@ -11,8 +11,9 @@ use super::housekeeping::{best_effort_housekeeping, ring, tell_base};
 use super::lock::lock_game;
 use super::publish::{flush, flush_while, ready_to_write, May};
 use super::queue::{stage_local, Played, Shot};
-use super::run::fresh;
+use super::run::{backup_only, fresh};
 use super::session::Session;
+use super::watched::{local_in, wait_for_note};
 use super::{local_of, note_replaced, Ctx, Outcome};
 use crate::cloud;
 use crate::cloud::decide::{self, Action};
@@ -33,6 +34,12 @@ use chrono::Utc;
 /// anyway, and beside the history when not (the cloud has something newer,
 /// or there is a conflict to settle), so that keeping a save never decides
 /// anything for the user.
+///
+/// The saves of a game Steam Cloud keeps go up as they do by themselves
+/// ([`backup_only`]): nothing is ever asked on this device, so for want of
+/// what they went on from they become one more newest version, for the other
+/// devices to ask about. Beside the history nobody would hear of them, and
+/// the page would go on saying that they aren't backed up.
 pub fn backup_now(ctx: &Ctx, game: &GameEntry, comment: &str) -> Result<Outcome> {
     back_up(ctx, game, comment, None)
 }
@@ -47,6 +54,9 @@ pub fn backup_now(ctx: &Ctx, game: &GameEntry, comment: &str) -> Result<Outcome>
 ///
 /// The version is in the cloud, or this fails and as a rule it was never
 /// made: it doesn't wait for the cloud ([`Session::push_while`]).
+///
+/// After a hand-over this device asks by itself, so where there is something
+/// to ask the version stays beside the history, whoever keeps the saves now.
 pub fn backup_while(ctx: &Ctx, game: &GameEntry, comment: &str, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
     back_up(ctx, game, comment, Some(may))
 }
@@ -56,6 +66,7 @@ fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, may: Option<May>) -> Resu
     let _lock = lock_game(&game.key, &Gate::default())?;
     go_on()?;
     let game = &fresh(ctx, game);
+    wait_for_note(game);
     let local = snapshot::local_state(game)?;
     if local.is_empty() {
         bail!(crate::tr!("没有找到「{}」的存档文件", "No save files of \"{}\" found", game.name));
@@ -72,14 +83,7 @@ fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, may: Option<May>) -> Resu
                 Some(l) => Place { game: l.game.clone(), line: l.line.clone(), folders: l.folders.clone(), dirs: l.dirs.clone() },
                 None => Place::of_key(&game.key),
             };
-            let shot = Shot {
-                bases: vec![st.last_synced_vv.clone()],
-                parent: st.last_synced_id.clone(),
-                trigger: Some(Trigger::Manual),
-                comment: comment.to_string(),
-                blind: true,
-                ..Shot::default()
-            };
+            let shot = Shot { trigger: Some(Trigger::Manual), comment: comment.to_string(), ..Shot::unread(game, &st, &local) };
             let manifest = stage_local(ctx, game, &place, &LineView::default(), &local, &shot)?;
             return Ok(Outcome::Queued { id: manifest.id, reason: format!("{e:#}") });
         }
@@ -94,9 +98,13 @@ fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, may: Option<May>) -> Resu
         saves::keep(cloud.files(), &s.line.place, &s.line.view, &id, comment, cloud.device_id(), Utc::now())?;
         Outcome::Uploaded { id }
     } else {
-        let loc = local_of(&local, &state::game(&game.key));
-        let shot = match decide::decide(&loc, &s.line.view) {
-            Action::Push { bases, parent } => Shot { bases, parent, ..Shot::default() },
+        let loc = local_in(game, &local, &state::game(&game.key), &s.line.view);
+        let action = match decide::decide(&loc, &s.line.view) {
+            action if may.is_none() && game.backup_only() => backup_only(game, action, &loc, &s.line.view),
+            action => action,
+        };
+        let shot = match action {
+            Action::Push { bases, parent, knows } => Shot { bases, knows, parent, ..Shot::default() },
             _ => Shot { parent: loc.base.as_ref().map(|b| b.id.clone()), side: true, ..Shot::default() },
         };
         let shot = Shot { trigger: Some(Trigger::Manual), comment: comment.to_string(), ..shot };
@@ -166,12 +174,12 @@ pub fn apply_external(ctx: &Ctx, game: &GameEntry, comment: &str, copy_of: Optio
         bail!(crate::tr!("应用后没有找到「{}」的存档文件", "No save files of \"{}\" found after applying", game.name));
     }
     let loc = local_of(&after, &state::game(&game.key));
-    let Action::Push { bases, parent } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
+    let Action::Push { bases, parent, knows } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
     let (origin, played, device) = match copy_of {
         Some(c) => (c.origin, Played::Was(c.playtime), c.device),
         None => (None, Played::Now, String::new()),
     };
-    let shot = Shot { bases, parent, trigger: Some(Trigger::Restore), comment: comment.to_string(), origin, played, ..Shot::default() };
+    let shot = Shot { bases, knows, parent, trigger: Some(Trigger::Restore), comment: comment.to_string(), origin, played, ..Shot::default() };
     let outcome = s.push(&after, shot, false)?;
     // Taken back like any other time saves from elsewhere replaced these.
     if let Outcome::Uploaded { id } | Outcome::Queued { id, .. } = &outcome {

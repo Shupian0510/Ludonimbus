@@ -165,9 +165,10 @@ pub fn newer_elsewhere(g: &GameEntry, report: &StatusReport) -> Option<(String, 
             "{device} 上有更新的进度（{when}）。先退出游戏，在 Ludonimbus 里取回，再启动。",
             "{device} has newer progress ({when}). Quit the game, get it in Ludonimbus, then start the game again."
         ),
+        // Not that there is new progress here too: [`StatusReport::older_app`].
         Status::Conflict => tr!(
-            "{device} 上也有新的进度（{when}），和这里的不一样。退出游戏后选用哪一份。",
-            "{device} has new progress too ({when}), which differs from what is here. Choose which to use after you quit."
+            "{device} 上有新的进度（{when}），和这里的不一样。退出游戏后选用哪一份。",
+            "{device} has new progress ({when}), which differs from what is here. Choose which to use after you quit."
         ),
         _ => return None,
     };
@@ -224,8 +225,8 @@ impl Watch {
             }
             let device = state.games.get(key).and_then(|g| g.conflict.as_ref()).map(|c| c.cloud_device.clone()).unwrap_or_default();
             let text = tr!(
-                "{device} 和这里都有新的进度，两份都在。在 Ludonimbus 里选用哪一份。",
-                "There is new progress on {device} and here; both are kept. Choose which to use in Ludonimbus."
+                "{device} 上有新的进度，和这里的不一样，两份都在。在 Ludonimbus 里选用哪一份。",
+                "There is new progress on {device}, which differs from what is here; both are kept. Choose which to use in Ludonimbus."
             );
             out.push((Kind::Conflict, key.clone(), text));
         }

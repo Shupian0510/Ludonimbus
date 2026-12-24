@@ -112,7 +112,7 @@ export function outcomeText(o: Outcome, name?: string): string {
     case "pulled":
       return f.pulled(name, o.device);
     case "conflict":
-      return f.conflict(name);
+      return o.olderApp ? f.unsure(name) : f.conflict(name);
     case "nothingToSave":
       return f.nothingToSave(name);
     case "noCloud":

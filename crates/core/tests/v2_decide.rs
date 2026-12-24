@@ -4,11 +4,12 @@
 
 use chrono::{TimeZone, Utc};
 use ludonimbus_core::cloud::decide::{beside, decide, next_vv, settle, Action, Base, Local, Status};
+use ludonimbus_core::cloud::known::Known;
 use ludonimbus_core::cloud::line::{self, LineCache, LineView};
 use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::Store;
 use ludonimbus_core::cloud::v2::{self, FileRef, IndexEntry, Manifest};
-use ludonimbus_core::vv::Vv;
+use ludonimbus_core::vv::{self, Vv};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
@@ -25,7 +26,16 @@ fn vv(pairs: &[(&str, u64)]) -> Vv {
 }
 
 fn base_of(s: &IndexEntry) -> Base {
-    Base { id: s.id.clone(), vv: s.vv.clone(), content_hash: s.content_hash.clone() }
+    Base { id: s.id.clone(), vv: s.vv.clone(), content_hash: s.content_hash.clone(), by: s.device_id.clone(), knows: s.knows().cloned().unwrap_or_default() }
+}
+
+/// `action` without what a push says it knows: the rows of the table are
+/// about the rest.
+fn plain(action: Action) -> Action {
+    match action {
+        Action::Push { bases, parent, .. } => Action::Push { bases, parent, knows: Known::default() },
+        other => other,
+    }
 }
 
 fn conflict(candidates: &[&str], local_is_candidate: bool) -> Action {
@@ -118,11 +128,13 @@ struct Device<'a> {
     counter: u64,
     clock: i64,
     waiting: Vec<Manifest>,
+    /// It runs 1.1.1 or older, which don't write what a version knows.
+    old: bool,
 }
 
 impl<'a> Device<'a> {
     fn new(cloud: &'a Cloud, id: &'static str) -> Self {
-        Device { cloud, id, saves: None, base: None, counter: 0, clock: 0, waiting: Vec::new() }
+        Device { cloud, id, saves: None, base: None, counter: 0, clock: 0, waiting: Vec::new(), old: false }
     }
 
     /// A device that has these saves and remembers this base.
@@ -131,7 +143,7 @@ impl<'a> Device<'a> {
     }
 
     fn local(&self) -> Local {
-        Local { content_hash: self.saves.clone(), base: self.base.clone() }
+        Local { content_hash: self.saves.clone(), base: self.base.clone(), may_be_others: false }
     }
 
     fn saves(&self) -> &str {
@@ -148,7 +160,7 @@ impl<'a> Device<'a> {
 
     /// Look, change nothing.
     fn decide(&self) -> Action {
-        decide(&self.local(), &self.cloud.view())
+        plain(decide(&self.local(), &self.cloud.view()))
     }
 
     fn status(&self) -> Status {
@@ -163,7 +175,7 @@ impl<'a> Device<'a> {
         let view = self.cloud.view();
         let action = decide(&self.local(), &view);
         self.perform(&action, &view);
-        action
+        plain(action)
     }
 
     fn perform(&mut self, action: &Action, view: &LineView) {
@@ -175,20 +187,25 @@ impl<'a> Device<'a> {
                 self.saves = Some(s.content_hash.clone());
                 self.base = Some(base_of(s));
             }
-            Action::Push { bases, parent } => {
+            Action::Push { bases, parent, knows } => {
                 let vv = next_vv(bases, view, self.id, self.counter);
-                let m = self.snapshot(vv, parent.clone());
+                let m = self.snapshot(vv, parent.clone(), knows);
                 self.cloud.upload(&m);
             }
         }
     }
 
     /// The saves here as a snapshot, which becomes the base.
-    fn snapshot(&mut self, vv: Vv, parent: Option<String>) -> Manifest {
+    fn snapshot(&mut self, vv: Vv, parent: Option<String>, knows: &Known) -> Manifest {
         let mut m = self.cloud.snapshot(self.id, vv, self.saves(), self.clock);
         m.parent = parent;
+        if !self.old {
+            // Every version made here goes up.
+            let last = vv::max_count(self.cloud.view().snapshots.iter().map(|s| &s.vv), self.id).max(self.counter);
+            m.set_knows(Some(knows.clone().go_on(self.id, m.vv.get(self.id), last)));
+        }
         self.counter = m.vv.get(self.id);
-        self.base = Some(Base { id: m.id.clone(), vv: m.vv.clone(), content_hash: m.content_hash.clone() });
+        self.base = Some(base_of(&m.summary()));
         m
     }
 
@@ -197,7 +214,8 @@ impl<'a> Device<'a> {
     fn save_offline(&mut self) -> Manifest {
         let vv = Vv::next(self.base.iter().map(|b| &b.vv), self.id, self.counter);
         let parent = self.base.as_ref().map(|b| b.id.clone());
-        let m = self.snapshot(vv, parent);
+        let knows = self.base.as_ref().map(|b| b.knows.clone()).unwrap_or_default();
+        let m = self.snapshot(vv, parent, &knows);
         self.waiting.push(m.clone());
         m
     }
@@ -265,7 +283,7 @@ fn the_head_is_what_was_synced_last() {
 
     // Changed: push, built on the base.
     a.play("v2");
-    assert_eq!(a.decide(), Action::Push { bases: vec![vv(&[("d-a", 1)])], parent: Some(id(1)) });
+    assert_eq!(a.decide(), Action::Push { bases: vec![vv(&[("d-a", 1)])], parent: Some(id(1)), knows: Known::default() });
     assert_eq!(a.status(), Status::LocalChanged);
     a.sync();
     let head = cloud.view().head().unwrap().clone();
@@ -328,7 +346,7 @@ fn saves_beside_the_head_leave_the_choice_to_the_other_device() {
         a.play(saves);
         let view = cloud.view();
         let action = beside(&a.local(), &view);
-        assert_eq!(action, Action::Push { bases: vec![vv(&[("d-a", 1 + made as u64)])], parent: Some(a.base_id()) });
+        assert_eq!(plain(action.clone()), Action::Push { bases: vec![vv(&[("d-a", 1 + made as u64)])], parent: Some(a.base_id()), knows: Known::default() });
         a.perform(&action, &view);
         assert_eq!(beside(&a.local(), &cloud.view()), Action::Nothing, "{saves} is there now");
     }
@@ -337,12 +355,14 @@ fn saves_beside_the_head_leave_the_choice_to_the_other_device() {
     assert_eq!(b.decide(), conflict(&[&b.base_id(), &a.base_id()], false));
     assert_eq!(b.saves(), "b2");
 
-    // Without a base: an older version of the line is one it has, anything
-    // else is new to it. Without saves there is nothing.
+    // Without a base: an older version of the line is one it has, and is what
+    // this device is at; anything else is new to it. Without saves there is
+    // nothing.
     let older = Device::with(&cloud, "d-c", "v1", None);
-    assert_eq!(beside(&older.local(), &cloud.view()), Action::Nothing);
+    let first = cloud.view().snapshots[0].id.clone();
+    assert_eq!(beside(&older.local(), &cloud.view()), adopt(&first));
     let new = Device::with(&cloud, "d-c", "c1", None);
-    assert_eq!(beside(&new.local(), &cloud.view()), Action::Push { bases: vec![], parent: None });
+    assert_eq!(plain(beside(&new.local(), &cloud.view())), Action::Push { bases: vec![], parent: None, knows: Known::default() });
     assert_eq!(beside(&Device::new(&cloud, "d-c").local(), &cloud.view()), Action::Nothing);
 }
 
@@ -374,7 +394,10 @@ fn a_head_that_lacks_what_was_synced_last_is_never_pulled_silently() {
     // The user keeps the saves here: the new head contains both sides, the
     // deleted one included.
     let theirs = b.base.clone().unwrap().vv;
-    assert_eq!(settle(&a.local(), &cloud.view()), Action::Push { bases: vec![theirs, waiting.vv.clone()], parent: Some(waiting.id.clone()) });
+    assert_eq!(
+        plain(settle(&a.local(), &cloud.view())),
+        Action::Push { bases: vec![theirs, waiting.vv.clone()], parent: Some(waiting.id.clone()), knows: Known::default() }
+    );
     a.keep_local();
     let head = cloud.view().head().unwrap().clone();
     assert_eq!(head.content_hash, "a2");
@@ -434,7 +457,7 @@ fn no_saves_here() {
 fn an_empty_line_takes_the_first_upload() {
     let cloud = Cloud::new();
     let mut a = Device::with(&cloud, "d-a", "v1", None);
-    assert_eq!(a.decide(), Action::Push { bases: vec![], parent: None });
+    assert_eq!(a.decide(), Action::Push { bases: vec![], parent: None, knows: Known::default() });
     assert_eq!(a.status(), Status::NotUploaded);
     a.sync();
     assert_eq!(cloud.view().head().unwrap().vv, vv(&[("d-a", 1)]));
@@ -445,7 +468,7 @@ fn an_empty_line_takes_the_first_upload() {
     let cloud = Cloud::new();
     cloud.keep_on_the_side("d-a", vv(&[("d-a", 3), ("d-b", 2)]), "old");
     let mut a = Device::with(&cloud, "d-a", "v1", None);
-    assert_eq!(a.decide(), Action::Push { bases: vec![], parent: None });
+    assert_eq!(a.decide(), Action::Push { bases: vec![], parent: None, knows: Known::default() });
     assert_eq!(a.status(), Status::NotUploaded);
     a.sync();
     assert_eq!(cloud.view().head().unwrap().vv, vv(&[("d-a", 4)]));
@@ -460,7 +483,7 @@ fn an_empty_line_takes_the_first_upload() {
     cloud.remove(&id(1));
     cloud.remove(&b.base_id());
     let was = a.base.clone().unwrap();
-    assert_eq!(a.decide(), Action::Push { bases: vec![was.vv.clone()], parent: Some(was.id.clone()) });
+    assert_eq!(a.decide(), Action::Push { bases: vec![was.vv.clone()], parent: Some(was.id.clone()), knows: Known::default() });
     assert_eq!(a.status(), Status::NotUploaded);
     a.sync();
     assert_eq!(cloud.view().head().unwrap().vv, vv(&[("d-a", 2), ("d-b", 1)]));
@@ -739,7 +762,7 @@ fn a_restored_older_version_reaches_the_other_device() {
 
     // A puts the first version back: a new head built on the current one.
     a.play("v1");
-    assert_eq!(a.decide(), Action::Push { bases: vec![vv(&[("d-a", 3)])], parent: Some(newest) });
+    assert_eq!(a.decide(), Action::Push { bases: vec![vv(&[("d-a", 3)])], parent: Some(newest), knows: Known::default() });
     a.sync();
     let restored = a.base_id();
     assert_eq!(cloud.view().head().unwrap().id, restored);
@@ -769,7 +792,7 @@ fn a_line_from_0_6_carries_on() {
     // Upgraded devices know the id and the hash of what they synced last,
     // and no vector.
     let upgraded = |device, saves: &str, n: u64| {
-        let base = Base { id: id(n), vv: Vv::new(), content_hash: saves.into() };
+        let base = Base { id: id(n), vv: Vv::new(), content_hash: saves.into(), by: String::new(), knows: Known::default() };
         Device::with(&cloud, device, saves, Some(base))
     };
     let mut a = upgraded("d-a", "v3", 4);
@@ -785,14 +808,14 @@ fn a_line_from_0_6_carries_on() {
 
     // While the snapshot is still there, the view says where it stands,
     // whatever the device remembers.
-    let stale = Base { id: id(1), vv: Vv::legacy(DIR, u64::MAX), content_hash: "v1".into() };
+    let stale = Base { id: id(1), vv: Vv::legacy(DIR, u64::MAX), content_hash: "v1".into(), by: String::new(), knows: Known::default() };
     assert_eq!(Device::with(&cloud, "d-g", "v1", Some(stale)).decide(), pull(&newest));
 
     // What a device synced last was cleaned up by 0.6: the cloud moved on,
     // as 0.6 would say. An upgraded device remembers no vector; one that
     // has read the line since remembers the snapshot's own.
     for remembered in [Vv::new(), line::legacy_vv(DIR, first.created_at)] {
-        let base = Base { id: id(90), vv: remembered, content_hash: "v0".into() };
+        let base = Base { id: id(90), vv: remembered, content_hash: "v0".into(), by: String::new(), knows: Known::default() };
         let mut gone = Device::with(&cloud, "d-e", "v0", Some(base));
         assert_eq!(gone.decide(), pull(&newest));
         gone.play("e1");
@@ -801,7 +824,7 @@ fn a_line_from_0_6_carries_on() {
 
     // The first snapshot of the new kind is built on the newest old one.
     a.play("v4");
-    assert_eq!(a.decide(), Action::Push { bases: vec![old.clone()], parent: Some(newest.clone()) });
+    assert_eq!(a.decide(), Action::Push { bases: vec![old.clone()], parent: Some(newest.clone()), knows: Known::default() });
     a.sync();
     let head = cloud.view().head().unwrap().clone();
     assert_eq!(head.vv, vv(&[("d-a", 1), (old_device.as_str(), old_count)]));
@@ -811,7 +834,7 @@ fn a_line_from_0_6_carries_on() {
 
     // From here on it is a line like any other.
     b.play("v5");
-    assert_eq!(b.decide(), Action::Push { bases: vec![head.vv.clone()], parent: Some(head.id.clone()) });
+    assert_eq!(b.decide(), Action::Push { bases: vec![head.vv.clone()], parent: Some(head.id.clone()), knows: Known::default() });
     b.sync();
     assert_eq!(cloud.view().head().unwrap().vv, vv(&[("d-a", 1), ("d-b", 1), (old_device.as_str(), old_count)]));
     assert_eq!(a.sync(), pull(&b.base_id()));
@@ -852,7 +875,7 @@ fn the_same_saves_uploaded_offline_by_two_devices_ask_nothing() {
 
     // The next upload is built on both and closes the fork.
     a.play("a3");
-    assert_eq!(a.decide(), Action::Push { bases: vec![s_a.vv.clone(), s_b.vv.clone()], parent: Some(s_a.id.clone()) });
+    assert_eq!(a.decide(), Action::Push { bases: vec![s_a.vv.clone(), s_b.vv.clone()], parent: Some(s_a.id.clone()), knows: Known::default() });
     a.sync();
     let view = cloud.view();
     assert!(!view.is_forked());

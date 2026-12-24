@@ -289,7 +289,7 @@ const UPLOADING: [(&str, usize); 5] = [("read a.sav", 1), ("read b.sav", 1), ("p
 
 /// What a walk has to come by, each with whether a story does: earlier checks
 /// left these out, and missed what goes wrong there (#356).
-pub const COMES_BY: [(&str, fn(&Ran) -> bool); 8] = [
+pub const COMES_BY: [(&str, fn(&Ran) -> bool); 9] = [
     ("three devices or more that sync", |ran| syncing(ran, 0).len() > 2),
     ("a sync after old versions were let go", |ran| {
         let gone = |seen: &Vec<(Group, When)>| seen.iter().any(|(_, when)| matches!(when, When::Named(name, _) if name == "remove version"));
@@ -314,6 +314,13 @@ pub const COMES_BY: [(&str, fn(&Ran) -> bool); 8] = [
         let steams = |n: &usize| ran.story.devices[*n].kind == Kind::Steam && !ran.story.devices[*n].synced;
         let all = syncing(ran, 0);
         all.len() > 2 && all[..2].iter().all(steams)
+    }),
+    ("Steam brings what another device played, and it is played on", |ran| {
+        let brought = ran.log.iter().enumerate().filter(|(_, line)| line.contains("Steam brings "));
+        brought.filter_map(|(at, line)| Some((at, line.split_once(' ')?.0))).any(|(at, who)| {
+            let next = ran.log[at + 1..].iter().find_map(|line| line.strip_prefix(who));
+            next.is_some_and(|line| line.starts_with(" plays "))
+        })
     }),
 ];
 

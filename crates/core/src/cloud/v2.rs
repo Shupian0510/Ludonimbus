@@ -11,6 +11,7 @@
 //!   `deviceId`, `createdAt`, `requires`) keep their meaning forever: a build
 //!   that can't restore a snapshot can still tell which one is newest.
 
+use super::known::Known;
 use super::store::{is_safe_name, join, Store};
 use crate::vv::Vv;
 use anyhow::{bail, Context, Result};
@@ -422,7 +423,8 @@ pub struct Manifest {
     pub line: String,
     #[serde(default, skip_serializing_if = "Vv::is_empty")]
     pub vv: Vv,
-    /// For display only; what is newest comes from `vv`.
+    /// The version these saves went on from, where that is known. What is
+    /// newest comes from `vv`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     pub device_id: String,
@@ -472,17 +474,45 @@ pub struct FileRef {
     pub extra: Extra,
 }
 
-/// What the saves say about themselves, where a rule knows how to read it.
+/// What there is to say about a snapshot's saves.
+///
+/// What every device has to find in a line's index goes in here: 1.1.1 and
+/// older write a snapshot into it from the manifest where they are the first
+/// to see it, and leave out every field they don't know, but for those in
+/// here.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Info {
+    /// What the saves say about themselves, where a rule knows how to read
+    /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The versions that are in this one, as far as is known: itself, those
+    /// its saves went on from, and those the user passed over for them after
+    /// seeing both. `vv` says which ones it takes the place of, and that can
+    /// be more ([`super::lineage`]). A version without it was made by 1.1.1 or
+    /// older, or is kept beside the history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knows: Option<Known>,
+    /// [`SAW`] is here.
     #[serde(flatten)]
     pub extra: Extra,
 }
+
+impl Info {
+    /// `info` with this said of what is in the saves.
+    pub(crate) fn that_knows(info: Option<Info>, knows: Option<Known>) -> Option<Info> {
+        Some(Info { knows, ..info.unwrap_or_default() }).filter(|info| *info != Info::default())
+    }
+}
+
+/// In [`Info`] of a version that names none it went on from
+/// ([`Manifest::parent`]): the content its saves were seen to go on from. No
+/// version its device knew had that: the line couldn't be read, or Steam
+/// Cloud was faster than the other device's upload.
+const SAW: &str = "saw";
 
 /// Where a snapshot made by restoring, copying or converting came from.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -542,6 +572,29 @@ impl Manifest {
     /// [`PLAYTIME`], where it is known.
     pub fn playtime(&self) -> Option<u64> {
         playtime_of(&self.extra)
+    }
+
+    /// [`Info::knows`].
+    pub fn knows(&self) -> Option<&Known> {
+        self.info.as_ref()?.knows.as_ref()
+    }
+
+    pub fn set_knows(&mut self, knows: Option<Known>) {
+        self.info = Info::that_knows(self.info.take(), knows);
+    }
+
+    /// [`SAW`].
+    pub fn saw(&self) -> Option<&str> {
+        self.info.as_ref()?.extra.get(SAW)?.as_str()
+    }
+
+    pub fn set_saw(&mut self, content_hash: Option<&str>) {
+        let mut info = self.info.take().unwrap_or_default();
+        match content_hash {
+            Some(hash) => info.extra.insert(SAW.to_string(), hash.into()),
+            None => info.extra.remove(SAW),
+        };
+        self.info = Some(info).filter(|info| *info != Info::default());
     }
 
     /// The manifest without its file list, as kept in a line's index.
@@ -725,8 +778,28 @@ impl IndexEntry {
         self.side || side_trigger(&self.trigger)
     }
 
+    /// Its own place in the counts: which device made it, and as that
+    /// device's how many-th. A snapshot of 0.6 has the place its folder
+    /// gives it ([`super::line::legacy_vv`]).
+    pub fn own(&self) -> (&str, u64) {
+        match self.vv.iter().next() {
+            Some((folder, n)) if self.is_legacy() => (folder, n),
+            _ => (&self.device_id, self.vv.get(&self.device_id)),
+        }
+    }
+
+    /// A snapshot of the 0.6 layout: ordered by time alone.
+    pub fn is_legacy(&self) -> bool {
+        !self.vv.is_empty() && self.vv.iter().all(|(d, _)| crate::vv::is_legacy(d))
+    }
+
     pub fn unsupported(&self) -> Vec<String> {
         unknown(&self.requires)
+    }
+
+    /// [`Info::knows`].
+    pub fn knows(&self) -> Option<&Known> {
+        self.info.as_ref()?.knows.as_ref()
     }
 
     /// Marked as missing a pack: no device takes it until the pack is back.
@@ -925,6 +998,42 @@ mod tests {
             "contentHash": "c", "totalSize": 1, "fileCount": 1, "packs": ["01J"], "pin": { "name": "kept", "tag": "t" }, "newer": "entry"
         });
         assert_eq!(round_trip::<IndexEntry>(&entry), entry);
+    }
+
+    /// 1.1.1 is the first to see a snapshot, writes it into the line's index
+    /// from the manifest, and the index of every other device follows it.
+    #[test]
+    fn what_a_snapshot_knows_comes_through_an_index_of_1_1_1() {
+        let knows = serde_json::from_value(json!({ "d-a": [[1, 3]], "d-b": [[7, 7]] })).unwrap();
+        let mut m = Manifest { id: "01J".into(), device_id: "d-a".into(), vv: Vv::next([], "d-a", 2), content_hash: "c".into(), ..Manifest::default() };
+        m.set_knows(Some(knows));
+        m.set_saw(Some("s"));
+        assert_eq!(m.summary().info, m.info);
+
+        let mut entry = serde_json::to_value(&m).unwrap();
+        let of_1_1_1 =
+            "id vv parent deviceId deviceName platform createdAt trigger side contentHash totalSize gameVersion installedVersion info origin requires";
+        entry.as_object_mut().unwrap().retain(|field, _| of_1_1_1.split(' ').any(|known| known == field));
+        let entry: IndexEntry = serde_json::from_value(entry).unwrap();
+        assert!(entry.knows().is_some() && entry.knows() == m.knows());
+        assert!(entry.info.is_some() && entry.info == m.info);
+        // What another version wrote there keeps nobody from reading the rest.
+        let mut odd = serde_json::to_value(&m).unwrap();
+        odd["info"]["saw"] = json!(7);
+        let odd: Manifest = serde_json::from_value(odd).unwrap();
+        assert_eq!((odd.saw(), odd.knows()), (None, m.knows()));
+
+        // One beside the history says nothing of it, and what the saves say
+        // about themselves stays.
+        assert_eq!(m.saw(), Some("s"));
+        m.set_saw(None);
+        let farm = Info { title: Some("Farm".into()), ..Info::default() };
+        m.info.as_mut().unwrap().title = farm.title.clone();
+        m.set_knows(None);
+        assert_eq!(m.info, Some(farm));
+        m.info = None;
+        m.set_knows(None);
+        assert_eq!(m.info, None);
     }
 
     #[test]

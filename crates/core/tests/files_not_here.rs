@@ -9,6 +9,9 @@
 //!   someone removed) or can't be read: they are missing here, which the
 //!   game shows, and never uploaded as deleted. Only a file that isn't in a
 //!   folder that is there was deleted.
+//! - Saves that come back with a folder like that weren't played on from what
+//!   was here meanwhile, and don't pass for it.
+//! - A restore that was cut short may have put its files here all the same.
 //!
 //! The data directory is chosen through an environment variable, so the
 //! tests take turns.
@@ -18,13 +21,16 @@ use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::{v2, Cloud, Unavailable};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
+use ludonimbus_core::moment::{self, What};
 use ludonimbus_core::snapshot::{Scanned, Trigger};
-use ludonimbus_core::state;
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
+use ludonimbus_core::{games, state};
 use std::fs;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
 
 static ENV: Mutex<()> = Mutex::new(());
 
@@ -155,6 +161,14 @@ impl Device {
         fs::write(path, content).unwrap();
     }
 
+    /// The files were all written that long ago.
+    fn written_before(&self, ago: Duration) {
+        for file in ["save/slot1.sav", "profile/user.dat"] {
+            let file = fs::File::options().write(true).open(self.game.join(file)).unwrap();
+            file.set_modified(SystemTime::now() - ago).unwrap();
+        }
+    }
+
     fn read(&self, file: &str) -> Option<String> {
         fs::read_to_string(self.game.join(file)).ok()
     }
@@ -261,6 +275,20 @@ impl Device {
             Ok(())
         })
         .unwrap();
+    }
+
+    /// The user takes the game out of the library and adds it again, with
+    /// its saves in `saves`.
+    fn add_again(&self, saves: &[&str]) {
+        self.activate();
+        let entry = config::load().unwrap().game(KEY).unwrap().clone();
+        games::remove(KEY).unwrap();
+        config::update(|c| {
+            c.games.push(GameEntry { folders_here: Vec::new(), ..entry });
+            Ok(())
+        })
+        .unwrap();
+        self.set_saves(saves);
     }
 }
 
@@ -394,6 +422,20 @@ fn keeping_the_saves_here_leaves_what_is_not_here_as_the_line_has_it() {
     assert_eq!(a.read("save/slot1.sav").as_deref(), Some("b2"));
     assert_eq!(a.read("profile/user.dat").as_deref(), Some("p2"), "A's own newer file, which B never held");
     assert_ne!(second, third);
+
+    // The same when what B played offline went up beside A's: it comes from
+    // the version the user was shown, not from the one these saves are.
+    a.write("save/slot1.sav", "a4");
+    a.write("profile/user.dat", "p4");
+    let fourth = uploaded(a.sync());
+    store.down(true);
+    b.write("save/slot1.sav", "b4");
+    assert!(matches!(b.background(), Outcome::Queued { .. }));
+    store.down(false);
+    assert!(matches!(b.sync(), Outcome::Conflict { cloud, .. } if cloud.id == fourth));
+    let fifth = uploaded(b.keep());
+    assert_eq!(pulled(a.sync()), fifth);
+    assert_eq!((a.read("save/slot1.sav").as_deref(), a.read("profile/user.dat").as_deref()), (Some("b4"), Some("p4")));
 }
 
 /// The saves here are the same as a newer version's (the user copied them
@@ -1132,4 +1174,139 @@ fn a_folder_that_cant_be_read_deletes_nothing() {
     assert_eq!(a.status(), Status::Synced);
     assert_eq!(pulled(b.sync()), second);
     assert_eq!(b.read("profile/user.dat").as_deref(), Some("p1"));
+}
+
+/// A memory card with saves of its own is back in A, which synced others since,
+/// and on B the user chose those once more, over what B had. The cloud hasn't
+/// the saves on the card: only the times of the files tell that they weren't
+/// played on from what A synced. They don't go over the choice made on B
+/// without a question, and neither do they when the cloud can't be reached at
+/// first.
+#[test]
+fn saves_that_are_back_dont_go_over_what_another_device_chose() {
+    let _turn = take_turn();
+    for (played_on, offline) in [(false, false), (false, true), (true, false), (true, true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let (a, b, _first) = two_alike(tmp.path(), &store);
+        a.write("save/slot1.sav", "a2");
+        let second = uploaded(a.sync());
+        store.down(true);
+        b.write("save/slot1.sav", "b2");
+        assert!(matches!(b.background(), Outcome::Queued { .. }));
+        store.down(false);
+        assert!(matches!(b.before_launch(), Outcome::Conflict { .. }));
+        b.take().unwrap();
+        assert_eq!((b.read("save/slot1.sav").as_deref(), b.at() == second), (Some("a2"), false), "the same saves under a newer name");
+
+        // A memory card keeps the time of what was written just now to two
+        // seconds.
+        a.write("save/slot1.sav", "something else");
+        a.written_before(Duration::from_secs(if played_on { 2 } else { 60 }));
+        store.down(offline);
+        let outcome = a.background();
+        store.down(false);
+        match (offline, played_on) {
+            (true, _) => assert!(matches!(outcome, Outcome::Queued { .. }), "{outcome:?}"),
+            (false, true) => assert!(matches!(outcome, Outcome::Uploaded { .. }), "{outcome:?}"),
+            (false, false) => assert!(matches!(outcome, Outcome::Conflict { .. }), "{outcome:?}"),
+        }
+        a.background();
+        let on_b = b.before_launch();
+        match (played_on, offline) {
+            (true, _) => assert!(matches!(on_b, Outcome::Pulled { .. }), "{on_b:?}"),
+            // Both are newest there, and it is asked wherever the game starts.
+            (false, true) => assert!(matches!(on_b, Outcome::Conflict { .. }), "{on_b:?}"),
+            (false, false) => assert!(matches!(on_b, Outcome::UpToDate), "{on_b:?}"),
+        }
+        assert_eq!(b.read("save/slot1.sav").as_deref(), Some(if played_on { "something else" } else { "a2" }));
+    }
+}
+
+/// The user restores an older version, and the program ends when its files are
+/// in place, before that is noted. They restored it to go over the newest one,
+/// so what they play on does, whether the cloud can be reached then or not, and
+/// nobody is asked.
+#[test]
+fn a_restore_cut_short_goes_over_the_newest_all_the_same() {
+    let _turn = take_turn();
+    for offline in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let (a, b, first) = two_alike(tmp.path(), &store);
+        a.write("save/slot1.sav", "a2");
+        let second = uploaded(a.sync());
+        assert_eq!(pulled(b.sync()), second);
+
+        let ctx = a.ctx();
+        let slot = a.game.join("save/slot1.sav");
+        // What was there is let go once every file is in place.
+        let ends = move |what: What, _: &Path| match what == What::Remove && fs::read(&slot).is_ok_and(|text| text == b"a1") {
+            true => resume_unwind(Box::new("the program ends")),
+            false => Ok(()),
+        };
+        let restore = || sync::restore(&ctx, &ctx.game(KEY).unwrap(), &first);
+        assert!(catch_unwind(AssertUnwindSafe(|| moment::watch(ends, restore))).is_err());
+        assert_eq!((a.read("save/slot1.sav").as_deref(), a.at()), (Some("a1"), second));
+
+        a.write("save/slot1.sav", "a1 played on");
+        store.down(offline);
+        assert_eq!(matches!(a.background(), Outcome::Queued { .. }), offline);
+        store.down(false);
+        assert!(matches!(a.background(), Outcome::UpToDate));
+        assert_eq!(pulled(b.before_launch()), a.at());
+        assert_eq!(b.read("save/slot1.sav").as_deref(), Some("a1 played on"));
+    }
+}
+
+/// Two devices that keep the saves in folders of different names each made
+/// the first version while apart, so the line has two newest ones that name
+/// their files differently. B took the game out of its library since and
+/// added it again: its saves are the version it made, wherever they are now,
+/// and the user chooses between them and A's, once.
+#[test]
+fn a_game_added_again_knows_its_own_version_by_the_folders_of_that_one() {
+    let _turn = take_turn();
+    let folders = [("profile", "{install}/profile/**"), ("moved", "{install}/moved/**")];
+    for (now, takes) in folders.into_iter().flat_map(|now| [(now, false), (now, true)]) {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let a = Device::new(tmp.path(), &store, "A", &["{install}/save/**"]);
+        let b = Device::new(tmp.path(), &store, "B", &["{install}/profile/**"]);
+        b.write("profile/slot1.sav", "b1");
+        let first = uploaded(b.sync());
+        assert_eq!(b.files_of(&first), ["install/profile/slot1.sav"]);
+        store.down(true);
+        a.write("save/slot1.sav", "a1");
+        assert!(matches!(a.background(), Outcome::Queued { .. }));
+        store.down(false);
+        assert!(matches!(a.background(), Outcome::Conflict { .. }));
+
+        if now.0 != "profile" {
+            fs::rename(b.game.join("profile"), b.game.join(now.0)).unwrap();
+        }
+        b.add_again(&[now.1]);
+        let ctx = b.ctx();
+        let page = sync::check(&ctx, &ctx.game(KEY).unwrap());
+        let theirs = match b.before_launch() {
+            Outcome::Conflict { cloud, .. } => cloud,
+            other => panic!("expected a question, got {other:?}"),
+        };
+        assert_eq!((page.status, page.head.map(|h| h.id)), (Status::Conflict, Some(theirs.id.clone())), "{now:?}: the page asks the same");
+        assert_eq!((theirs.device_name.as_str(), theirs.id != first), ("A", true), "{now:?}: its own version against itself");
+        match takes {
+            true => assert_eq!(pulled(b.take().unwrap()), theirs.id),
+            false => drop(uploaded(b.keep())),
+        }
+        let chosen = Some(if takes { "a1" } else { "b1" });
+        assert_eq!(b.read(&format!("{}/slot1.sav", now.0)).as_deref(), chosen);
+        assert!(matches!(b.before_launch(), Outcome::UpToDate), "{now:?}: asked once");
+        // A has what was chosen, in its own folder, and isn't asked either.
+        let on_a = a.before_launch();
+        match takes {
+            true => assert!(matches!(on_a, Outcome::UpToDate), "{on_a:?}"),
+            false => assert_eq!(pulled(on_a), b.at()),
+        }
+        assert_eq!(a.read("save/slot1.sav").as_deref(), chosen);
+    }
 }

@@ -86,7 +86,7 @@ function CloudStep({ check, onTake, onCompare }: { check?: StatusReport; onTake:
           </Button>
         }
       >
-        <span>{s.cloudBoth}</span>
+        <span>{check.olderApp ? t.game.unsure.title : s.cloudBoth}</span>
         <Hint text={s.cloudBothHint} />
         {from}
       </Step>

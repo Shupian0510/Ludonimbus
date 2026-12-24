@@ -93,6 +93,8 @@ export const format = {
     queued: (name?: string) => `${q(name)}云端暂时无法访问，存档已保存在本机，稍后自动上传`,
     pulled: (name: string | undefined, device: string) => `${q(name)}已同步 ${device} 的存档`,
     conflict: (name?: string) => `${q(name)}本机和云端都有新改动，请选择要保留哪一份`,
+    /** As `game.unsure`: not known whether both changed. */
+    unsure: (name?: string) => `${q(name)}本机和云端的存档不一样，请选择要保留哪一份`,
     nothingToSave: (name?: string) => `${q(name)}没有找到存档文件`,
     noCloud: "还没有连接云盘",
     offline: (message: string) => `云端暂时无法访问：${message}`,
@@ -1783,6 +1785,13 @@ export const game = {
   },
   conflictTitle: "两边都改过",
   conflictHint: "这台设备和别的设备各玩过，存档各不相同。选一份接着玩；没选的那份也会留在「存档」里，随时可以恢复。",
+  /** Asked only because another device's Ludonimbus is too old to say what its saves went on from (`StatusReport.olderApp`): whether both changed isn't known. */
+  unsure: {
+    title: "两边不一样",
+    hint: "选一份接着玩；没选的那份也会留在「存档」里，随时可以恢复。",
+    why: (device: string) => `「${device}」传存档时用的是旧版本的 Ludonimbus，更新它以后就不会再因为这个问`,
+    whyHint: "旧版本传的存档没有写明是接着哪一份玩的，看不出里面有没有这台设备的进度，所以要你选。",
+  },
   cloudSide: "云端",
   localSide: "本机",
   useCloud: "使用云端存档",
@@ -2203,7 +2212,7 @@ export const onboarding = {
     from: "以后这样同步",
     joinedTitle: "这台设备接上了",
     joined: (n: number) => `恢复了 ${n} 个游戏的进度`,
-    conflicts: (n: number) => `${n} 个游戏两边都改过，在游戏页里选用哪一份`,
+    conflicts: (n: number) => `${n} 个游戏和云端不一样，在游戏页里选用哪一份`,
     readyTitle: "设置完成",
     ready: "随时在游戏库里点「添加游戏」。",
     noCloudTitle: "还没有连接云盘",

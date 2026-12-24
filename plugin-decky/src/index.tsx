@@ -95,6 +95,8 @@ interface Shown {
   local?: LocalSaves | null;
   /** What matters for writing the cloud's saves here, said before it is done (API 7). */
   writeNotes?: string[];
+  /** A conflict asked only because this device's Ludonimbus is too old to say what its saves went on from (API 13): whether both changed isn't known. */
+  olderApp?: string | null;
 }
 
 interface Status extends Shown {
@@ -252,6 +254,8 @@ const TEXT = {
     syncing: "正在同步…",
     playing: "正在玩",
     conflict: "本机和云端都有新的改动，选一份使用：",
+    unsure: (device: string) =>
+      `本机和云端的存档不一样，选一份使用。「${device}」传存档时用的是旧版本的 Ludonimbus，看不出云端这份是不是接着这台设备的进度玩的。更新「${device}」上的 Ludonimbus，以后就不会再因为这个问。`,
     useCloud: "使用云端存档",
     useLocal: "使用本机存档",
     // The same words as the app's conflict cards.
@@ -389,6 +393,8 @@ const TEXT = {
     syncing: "Syncing…",
     playing: "Playing",
     conflict: "Both this device and the cloud have new changes. Choose one:",
+    unsure: (device: string) =>
+      `The saves on this device and in the cloud differ. Choose one. ${device} uploaded saves with an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Once Ludonimbus is updated on ${device}, you won't be asked for that reason again.`,
     useCloud: "Use cloud saves",
     useLocal: "Use this PC's saves",
     cloudSide: (device: string, at: string) => `Cloud: ${device} · ${at}`,
@@ -648,6 +654,9 @@ function takeBackPath(key: string, s: Shown): string {
   return s.cloudHead?.id && s.local?.hash ? choicePath(key, "cloud", s) : `/v1/games/${key}/sync`;
 }
 
+/** What a conflict is about: both changed, or that can't be told because of another device's older Ludonimbus. */
+const conflictLead = (t: Text, s: Shown) => (s.olderApp ? t.unsure(s.olderApp) : t.conflict);
+
 /** The two saves of a conflict, one line each: the same facts for both. */
 function sides(t: Text, s: Shown): string[] {
   const out: string[] = [];
@@ -662,7 +671,7 @@ function askConflict(t: Text, g: Shown, run: (path: string) => void) {
   ask(
     <ConfirmModal
       strTitle={g.name}
-      strDescription={lines([t.conflict, ...sides(t, g), `${t.useCloud}: ${t.useCloudNote}`, ...notes, `${t.useLocal}: ${t.useLocalNote}`].join("\n"))}
+      strDescription={lines([conflictLead(t, g), ...sides(t, g), `${t.useCloud}: ${t.useCloudNote}`, ...notes, `${t.useLocal}: ${t.useLocalNote}`].join("\n"))}
       strOKButtonText={t.useCloud}
       strMiddleButtonText={t.useLocal}
       strCancelButtonText={t.cancel}
@@ -855,7 +864,7 @@ function Current({ appid, listed, paused, full }: { appid: number; listed: Liste
   // Both changed: the two saves with the same facts, each choice carrying what was shown.
   const main = inConflict(status) ? (
     <>
-      <PanelSectionRow>{t.conflict}</PanelSectionRow>
+      <PanelSectionRow>{conflictLead(t, status)}</PanelSectionRow>
       {sides(t, status).map((line) => (
         <PanelSectionRow key={line}>{line}</PanelSectionRow>
       ))}

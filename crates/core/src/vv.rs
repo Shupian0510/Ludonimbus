@@ -22,6 +22,11 @@ pub fn legacy_device(folder: &str) -> String {
     format!("{LEGACY}:{folder}")
 }
 
+/// Whether `device` is one of the pseudo devices ([`legacy_device`]).
+pub fn is_legacy(device: &str) -> bool {
+    device.strip_prefix(LEGACY).is_some_and(|rest| rest.starts_with(':'))
+}
+
 /// `{device id: how many of that device's changes are included}`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]

@@ -11,6 +11,7 @@ use super::moments::Happens;
 use super::rules::{self, Done, Model, Rule, Wrong};
 use super::story::{told, Act, Group, Kind, Same, Side, Step, Story, Trouble, When, Who};
 use super::world::{Said, World};
+use chrono::Duration;
 use ludonimbus_core::config::StoreMode;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
@@ -42,6 +43,19 @@ pub struct Ran {
     pub asked: Vec<bool>,
 }
 
+impl Ran {
+    /// The steps that something happened in the middle of, each with the
+    /// moments up to that.
+    fn troubles(&self) -> Vec<(&Step, &[(Group, When)])> {
+        let steps = self.story.steps.iter().zip(&self.seen);
+        let all = steps.filter_map(|(step, seen)| match step {
+            Step::Do { trouble: Some((when, _)), .. } => Some((step, &seen[..seen.iter().position(|(_, w)| w == when)?])),
+            _ => None,
+        });
+        all.collect()
+    }
+}
+
 struct Run {
     world: World,
     model: Model,
@@ -64,9 +78,12 @@ pub fn run(story: &Story) -> Ran {
     if other.wrong.is_some() {
         return other;
     }
-    // Where a moment doesn't come, what was to happen at it doesn't either:
-    // that isn't the same story.
-    let Some((this, that)) = ran.ending.iter().zip(&other.ending).find(|(a, b)| a != b).filter(|_| other.story == changed) else { return ran };
+    // Where a moment doesn't come, what was to happen at it doesn't either,
+    // and with more of its name before it it is another one: that isn't the
+    // same story.
+    let mut troubles = ran.troubles().into_iter();
+    let is_same = other.story == changed && other.troubles().iter().all(|one| troubles.any(|this| this == *one));
+    let Some((this, that)) = ran.ending.iter().zip(&other.ending).find(|(a, b)| a != b).filter(|_| is_same) else { return ran };
     let wrong = Wrong { rule: Rule::Differs, what: format!("{this}; told the other way {that}") };
     let mut log = ran.log.clone();
     log.push(format!("-- told the other way\n{changed}"));
@@ -214,10 +231,17 @@ impl Run {
             };
             (when.clone(), happens)
         });
+        let out = |world: &World| world.devices.iter().filter(|d| d.is_out()).count();
+        let cards = out(&self.world);
         let said = device.act(act, plan);
         steams.extend(self.steams());
         self.steams.push(steams);
         let first = first.lock().unwrap().take();
+        // A card is out for a while: the saves on it are older than what is
+        // done meanwhile.
+        if out(&self.world) > cards {
+            self.world.pass(Duration::minutes(10));
+        }
         let trouble = trouble.as_ref().and_then(|(_, t)| said.came.clone().map(|when| (when, t.clone())));
         let step = Step::Do { who: *who, act: act.clone(), trouble: trouble.clone() };
         self.seen.push(said.seen.clone());

@@ -367,6 +367,8 @@ struct GameStatus {
     write_notes: Vec<String>,
     pending: usize,
     conflict: bool,
+    /// [`StatusReport::older_app`] (API 13).
+    older_app: Option<String>,
     last_error: Option<String>,
     checked_at: Option<DateTime<Utc>>,
     /// Interface language picked in Ludonimbus ("zh-CN" or "en"), for the plugin's texts.
@@ -561,6 +563,7 @@ fn game_status(host: &dyn Host, cfg: AppConfig, g: GameEntry, refresh: bool) -> 
         write_notes: write_notes(&g, report.as_ref()),
         pending: st.pending.len(),
         conflict: st.conflict.is_some(),
+        older_app: report.as_ref().and_then(|r| r.older_app.clone()),
         last_error: st.last_error.clone(),
         checked_at: report.as_ref().map(|r| r.checked_at),
         lang: crate::i18n::current().code(),
@@ -597,6 +600,8 @@ struct ListedGame {
     write_notes: Vec<String>,
     pending: usize,
     conflict: bool,
+    /// [`StatusReport::older_app`] (API 13).
+    older_app: Option<String>,
     last_error: Option<String>,
     checked_at: Option<DateTime<Utc>>,
     /// Whether there is a cover / wide capsule, as the image file's time
@@ -663,6 +668,7 @@ fn games_list(host: &Arc<dyn Host>, refresh: bool) -> ApiResult {
                 write_notes: write_notes(g, report.as_ref()),
                 pending: st.pending.len(),
                 conflict: st.conflict.is_some(),
+                older_app: report.as_ref().and_then(|r| r.older_app.clone()),
                 last_error: st.last_error.clone(),
                 checked_at: report.as_ref().map(|r| r.checked_at),
                 cover: artsync::shown(&cfg, g, "cover").map(|p| file_time(&p)),

@@ -238,6 +238,7 @@ fn versions_that_miss_a_pack() {
     from_local_backups(&tmp.path().join("backups"));
     nowhere(&tmp.path().join("nowhere"));
     broken_newest(&tmp.path().join("broken"));
+    broken_and_given_up(&tmp.path().join("given-up"));
     let_go(&tmp.path().join("let-go"));
     kept_before_replaced(&tmp.path().join("kept"));
     kept_by_hand(&tmp.path().join("by-hand"));
@@ -450,6 +451,49 @@ fn broken_newest(root: &Path) {
     c.activate();
     assert_eq!(pulled(run(&store, Trigger::PreLaunch)), v2);
     assert_eq!(c.saves(), a.saves());
+}
+
+/// A newest version that misses a pack, and whose user took another device's
+/// over it: whole again, it isn't asked about once more, on either device.
+fn broken_and_given_up(root: &Path) {
+    let store = Net::default();
+    let choose = |side| {
+        let ctx = ctx(&store);
+        let game = ctx.game(KEY).unwrap();
+        sync::sync(&ctx, &game, side, Trigger::PreLaunch)
+    };
+    let a = Device::new(root, "PC-A");
+    a.small("one");
+    uploaded(run(&store, Trigger::AutoExit));
+    let b = Device::new(root, "PC-B");
+    run(&store, Trigger::PreLaunch);
+    b.small("two of b");
+    store.cut.store(true, Ordering::SeqCst);
+    let broken = queued(run(&store, Trigger::AutoExit));
+    store.cut.store(false, Ordering::SeqCst);
+    a.activate();
+    a.small("two of a");
+    uploaded(run(&store, Trigger::AutoExit));
+    b.activate();
+    assert!(matches!(run(&store, Trigger::PreLaunch), Outcome::Conflict { .. }));
+    store.remove_all(&format!("{broken}.zip"));
+
+    // The other device wants it and can't have it: it is marked.
+    a.activate();
+    assert!(matches!(run(&store, Trigger::PreLaunch), Outcome::Conflict { .. }));
+    choose(Resolution::UseCloud(None)).unwrap_err();
+    assert_eq!(store.marks(), BTreeSet::from([broken]));
+
+    // The one that made it takes the other's, and makes it whole after playing.
+    b.activate();
+    assert!(matches!(run(&store, Trigger::PreLaunch), Outcome::Conflict { .. }));
+    pulled(choose(Resolution::UseCloud(None)).unwrap());
+    assert_eq!(b.saves(), a.saves());
+    assert!(matches!(run(&store, Trigger::AutoExit), Outcome::UpToDate));
+    assert!(store.marks().is_empty());
+    assert_eq!(heads(&store).len(), 1);
+    a.activate();
+    assert!(matches!(run(&store, Trigger::PreLaunch), Outcome::UpToDate));
 }
 
 /// A version nobody can repair: its writer lets it go to "recently deleted"

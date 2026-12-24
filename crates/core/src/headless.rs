@@ -185,6 +185,13 @@ fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool)
                 log(format!("{key}: can't note the sync for later ({e:#})"));
             }
         }
+        // What Steam Cloud brought, before the game writes.
+        if let (Some(g), Some(sitting)) = (cfg.game(key).cloned(), played.sitting(key)) {
+            std::thread::spawn(move || sync::note_start(&g, sitting.since));
+        }
+    }
+    for (g, since) in look.just_ended().filter_map(|(key, since)| Some((cfg.game(key)?, since))) {
+        sync::note_end_soon(g, since);
     }
     for (key, sitting, via) in &look.ended {
         log(format!("{key}: ended, after {}s", sitting.played(Utc::now()).num_seconds()));
@@ -194,6 +201,7 @@ fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool)
             }
         }
     }
+    sync::note_looked(played.unwrapped());
     if !(look.started.is_empty() && look.ended.is_empty()) {
         localapi::changes::notify();
     }
@@ -456,5 +464,79 @@ pub fn run(once: bool, parent: Option<u32>) {
             next_backlog = next_backlog.min(Instant::now() + AFTER_WAKING);
             news.wake(AFTER_WAKING);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{CloudConfig, StoreLink};
+    use crate::snapshot::Trigger;
+    use crate::sync::{Outcome, Resolution};
+
+    /// Steam starts a game whose saves it keeps itself, without the launch
+    /// wrapper. What they were then and what the game left is noted here, and
+    /// the version made after it names the one before. Not when the end wasn't
+    /// seen as it came: Steam may have brought other saves since.
+    #[test]
+    fn what_a_session_went_on_from() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path().join("home"));
+        let folder = |name: &str| {
+            let path = tmp.path().join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            path
+        };
+        let (saves, cloud) = (folder("saves"), folder("cloud"));
+        config::update(|c| {
+            c.cloud = CloudConfig::LocalFolder { path: cloud };
+            c.games.push(GameEntry {
+                key: "g".into(),
+                name: "G".into(),
+                saves: vec!["{data}/**".into()],
+                roots: [("data".to_string(), saves.to_string_lossy().into_owned())].into(),
+                auto_sync: true,
+                store: Some(StoreLink { account: "1".into(), appid: 7, ..Default::default() }),
+                ..Default::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+        let ctx = Ctx::load().unwrap();
+        // The version the saves here become, and the one it names.
+        let sync = || match sync::sync(&ctx, &ctx.game("g").unwrap(), Resolution::Auto, Trigger::Passive).unwrap() {
+            Outcome::Uploaded { id } => {
+                let all = Ctx::load().unwrap().cloud().unwrap().list_snapshots("g").unwrap();
+                (all.into_iter().find(|v| v.id == id).unwrap().parent, id)
+            }
+            other => panic!("expected an upload, got {other:?}"),
+        };
+        let save = |text: &str| std::fs::write(saves.join("slot1.sav"), text).unwrap();
+        save("1");
+        let (_, first) = sync();
+
+        let mut played = Played::default();
+        let mut session = |text: &str, slept: bool| {
+            // A wrapper may come after the first look.
+            for _ in 0..2 {
+                follow(&mut played, &ctx.cfg, &Running::said("1", &[7]), false);
+            }
+            let (began, since) = (Instant::now(), played.sitting("g").unwrap().since);
+            while !state::game("g").watched.is_some_and(|w| w.since == since && w.before.is_some()) {
+                assert!(began.elapsed() < Duration::from_secs(20), "not noted what the saves were");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            save(text);
+            if slept {
+                played.slept(Duration::from_secs(1));
+            }
+            follow(&mut played, &ctx.cfg, &Running::said("1", &[]), false);
+            sync()
+        };
+        assert_eq!(session("2", false).0, Some(first));
+        let (on, third) = session("3", true);
+        assert_eq!(on, None);
+        assert_eq!(session("4", false).0, Some(third));
     }
 }

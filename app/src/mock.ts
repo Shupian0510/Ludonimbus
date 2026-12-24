@@ -642,6 +642,8 @@ const checks: Record<string, StatusReport> = {
   "ryujinx-0100e65002bb8000": { ...report("ryujinx-0100e65002bb8000", "cloudNewer", 4, 398000), tooNew: "1.6.15" },
 };
 if (!mockScene) checks["slay-the-spire"] = { ...report("slay-the-spire", "synced", 6, 48200), incomplete: true };
+// Asked only because the other device's Ludonimbus is too old to say what its saves went on from.
+if (mockScene === "game-detail-conflict-older") checks["bloodborne-lantern"] = { ...report("bloodborne-lantern", "conflict", 16, 15309618), olderApp: "GPD-Win-Mini" };
 // One of the folders the game keeps its saves in is gone: the others are here.
 if (mockScene === "game-detail-missing") checks["zelda-oot-longshot"] = { ...report("zelda-oot-longshot", "savesMissing", 11, 1048576), missing: ["E:\\Games\\Longshot\\save"] };
 
@@ -1943,7 +1945,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       syncedId[key] = own.id;
       const now = { ...report(key, "conflict", own.fileCount, own.totalSize), head: cloud };
       checks[key] = now;
-      return delay<Outcome>({ kind: "conflict", localFiles: now.localFiles, localSize: now.localSize, localHash: now.localHash ?? "", localAt: now.localAt ?? null, cloud }, 900);
+      return delay<Outcome>({ kind: "conflict", localFiles: now.localFiles, localSize: now.localSize, localHash: now.localHash ?? "", localAt: now.localAt ?? null, cloud, olderApp: null }, 900);
     }
     case "set_auto_sync": {
       const g = overview.games.find((x) => x.key === key);

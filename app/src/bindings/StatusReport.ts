@@ -20,6 +20,10 @@ localAt?: string,
  */
 head: SnapshotSummary | null, snapshotCount: number, lastSyncedId: string | null, lastSyncAt: string | null, pending: number, checkedAt: string, 
 /**
+ * At [`Status::Conflict`]: see [`Outcome::Conflict`].
+ */
+olderApp?: string, 
+/**
  * The game version that saved `head` on another platform, when that is
  * newer than the one that wrote the saves here and the game's rule says
  * an older game can't load it ([`too_new`]): a sync nobody chose

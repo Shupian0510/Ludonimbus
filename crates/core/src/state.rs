@@ -1,6 +1,7 @@
 //! Per-device sync state (`%APPDATA%\Ludonimbus\state.json`).
 
 use crate::cloud::decide::Base;
+use crate::cloud::known::Known;
 use crate::vv::Vv;
 use crate::{lockfile::FileLock, moment, paths, util};
 use anyhow::Result;
@@ -133,10 +134,35 @@ pub struct GameState {
     /// save line is then asked, by id.
     #[serde(skip_serializing_if = "Vv::is_empty")]
     pub last_synced_vv: Vv,
+    /// The device that made that snapshot, by id, and what was in it and in
+    /// the saves it replaced here ([`Base`]): once it has left the line nobody
+    /// else says so. Empty in a state written by 1.1.1 or older.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub last_synced_by: String,
+    #[serde(skip_serializing_if = "Known::is_empty")]
+    pub last_synced_knows: Known,
+    /// What was seen of the last session, for a game whose saves Steam Cloud
+    /// keeps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watched: Option<Watched>,
+    /// Steam Cloud kept the saves until Ludonimbus took them over, they
+    /// weren't what was synced last then, and nothing was synced since: what
+    /// was synced last says nothing about them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub was_steams: bool,
+    /// The line's newest version was being put in the place of the saves here,
+    /// and nothing was synced since: the program ended, or couldn't note what
+    /// came of that. They may be that version, or go on from it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub replacing: bool,
     /// The highest count this device used for itself on the game's save
-    /// lines. Lost counts are found again in the line's snapshots.
+    /// lines ([`GameState::use_count`]). Lost counts are found again in the
+    /// line's snapshots.
     #[serde(skip_serializing_if = "is_zero")]
     pub counter: u64,
+    /// The highest one whose version went up ([`GameState::went_up`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published: Option<u64>,
     /// The game's save line in the cloud.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<LineRef>,
@@ -242,6 +268,23 @@ pub struct Unplaced {
     pub files: usize,
 }
 
+/// What was seen of a session of a game whose saves Steam Cloud keeps
+/// (`sync::watched`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Watched {
+    /// When it began: which session this is about.
+    pub since: DateTime<Utc>,
+    /// The content of the saves as it began, or what this device uploaded
+    /// or downloaded since. `None`: there were none, or they couldn't be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// The content it left. `None` while it goes on, and for good when nobody
+    /// saw it end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
 /// When artwork was last picked automatically for a game.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -278,7 +321,34 @@ fn is_zero(n: &u64) -> bool {
 impl GameState {
     /// What this device synced last, for [`crate::cloud::decide`].
     pub fn base(&self) -> Option<Base> {
-        Some(Base { id: self.last_synced_id.clone()?, vv: self.last_synced_vv.clone(), content_hash: self.last_synced_hash.clone().unwrap_or_default() })
+        Some(Base {
+            id: self.last_synced_id.clone()?,
+            vv: self.last_synced_vv.clone(),
+            content_hash: self.last_synced_hash.clone().unwrap_or_default(),
+            by: self.last_synced_by.clone(),
+            knows: self.last_synced_knows.clone(),
+        })
+    }
+
+    /// `n` is one of this device's counts from now on: no other version gets
+    /// it.
+    pub fn use_count(&mut self, n: u64) {
+        self.published.get_or_insert(self.counter);
+        self.counter = self.counter.max(n);
+    }
+
+    /// The highest count of this device whose version went up. The others may
+    /// be nobody's: a version can be put aside before it goes up. 1.1.1 and
+    /// older didn't tell the two apart; from a state of theirs every one used
+    /// so far counts as gone up, so that a new version doesn't claim to have
+    /// more of this device's in it than it does.
+    pub fn went_up(&self) -> u64 {
+        self.published.unwrap_or(self.counter)
+    }
+
+    /// The version with the count `n` went up.
+    pub fn note_went_up(&mut self, n: u64) {
+        self.published = Some(self.went_up().max(n));
     }
 
     /// The files of the version this device is at that are not among the
@@ -388,6 +458,27 @@ mod tests {
         assert_eq!(game("a").last_synced_id.as_deref(), Some("01JA"));
         update_game("b", |g| g.last_synced_id = Some("01JB".into())).unwrap();
         assert_eq!(game("a").last_synced_id.as_deref(), Some("01JA"));
+    }
+
+    /// Which of this device's counts went up. From a state of 1.1.1 or older
+    /// every one it used may have, and an empty note isn't "none".
+    #[test]
+    fn which_counts_went_up() {
+        let mut g: GameState = serde_json::from_str(r#"{ "counter": 5 }"#).unwrap();
+        assert_eq!((g.published, g.went_up()), (None, 5));
+        g.use_count(6);
+        assert_eq!((g.counter, g.went_up()), (6, 5), "the 6th is only made");
+        g.use_count(4);
+        g.note_went_up(3);
+        assert_eq!((g.counter, g.went_up()), (6, 5));
+        g.note_went_up(6);
+        assert_eq!((g.counter, g.went_up()), (6, 6));
+
+        let mut new = GameState::default();
+        new.use_count(1);
+        assert_eq!((new.published, new.went_up()), (Some(0), 0));
+        let read: GameState = serde_json::from_value(serde_json::to_value(&new).unwrap()).unwrap();
+        assert_eq!((read.counter, read.published), (1, Some(0)));
     }
 
     #[test]

@@ -18,6 +18,8 @@ export const SCENE_GAME: Record<string, string> = {
   "game-detail": "zelda-oot-longshot",
   "game-detail-steam": "zelda-oot-longshot",
   "game-detail-conflict": "bloodborne-lantern",
+  // The same, asked only because the other device's Ludonimbus is too old.
+  "game-detail-conflict-older": "bloodborne-lantern",
   // A folder the game keeps saves in is gone, the others are here.
   "game-detail-missing": "zelda-oot-longshot",
   "game-detail-pending": "zelda-oot-longshot",

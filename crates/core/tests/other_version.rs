@@ -11,7 +11,7 @@ use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::discover::Found;
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status};
-use ludonimbus_core::{games, savelib};
+use ludonimbus_core::{games, pause, savelib};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -219,15 +219,20 @@ fn versions_of_one_game_are_kept_apart() {
     assert_eq!(line(STEAMS), (vec![steam1.clone()], vec![steam1.clone()]));
 
     // Ludonimbus 1.0 uploaded it: it didn't look what kind of line it was.
-    let home = tmp.join("home-new");
-    let list = fs::read(home.join("cloud-games.json")).unwrap();
-    let mut old: serde_json::Value = serde_json::from_slice(&list).unwrap();
-    old.as_object_mut().unwrap().remove("lineKinds").expect("kept in the list");
-    fs::write(home.join("cloud-games.json"), old.to_string()).unwrap();
-    let _ = run(STEAMS, Resolution::UseLocal(None)).unwrap();
-    let mistaken = line(STEAMS).1.last().cloned().unwrap();
-    assert_ne!(mistaken, steam1);
-    fs::write(home.join("cloud-games.json"), list).unwrap();
+    let uploaded_by_1_0 = |before: &str| {
+        device(tmp, "new");
+        let list_file = tmp.join("home-new").join("cloud-games.json");
+        let list = fs::read(&list_file).unwrap();
+        let mut old: serde_json::Value = serde_json::from_slice(&list).unwrap();
+        old.as_object_mut().unwrap().remove("lineKinds").expect("kept in the list");
+        fs::write(&list_file, old.to_string()).unwrap();
+        let _ = run(STEAMS, Resolution::UseLocal(None)).unwrap();
+        let mistaken = line(STEAMS).1.last().cloned().unwrap();
+        assert_ne!(mistaken, before);
+        fs::write(&list_file, list).unwrap();
+        mistaken
+    };
+    let mistaken = uploaded_by_1_0(&steam1);
 
     // The Steam version goes on from its own newest version.
     device(tmp, "old");
@@ -246,6 +251,30 @@ fn versions_of_one_game_are_kept_apart() {
     assert_eq!(check(STEAMS).status, Status::LocalChanged);
     let steam2 = uploaded(STEAMS);
     assert_eq!(line(STEAMS).1, [steam2.as_str()]);
+
+    // Once more, while two PCs with the Steam version are played without the
+    // cloud. The side the user takes goes over it as well.
+    device(tmp, "beside");
+    add(entry(tmp, "beside", STEAMS, steam_exe(tmp, "beside"), false));
+    read_list();
+    assert!(matches!(run(STEAMS, Resolution::Auto).unwrap(), Outcome::Pulled { id, .. } if id == steam2));
+    uploaded_by_1_0(&steam2);
+    for name in ["beside", "old"] {
+        device(tmp, name);
+        write(&steam_save(tmp, name), name.as_bytes());
+        pause::pause().unwrap();
+        let ctx = Ctx::load().unwrap();
+        let out = sync::sync(&ctx, &ctx.game(STEAMS).unwrap(), Resolution::Auto, Trigger::Passive).unwrap();
+        assert!(matches!(out, Outcome::Queued { .. }), "{out:?}");
+        pause::resume().unwrap();
+    }
+    device(tmp, "beside");
+    assert!(matches!(run(STEAMS, Resolution::Auto).unwrap(), Outcome::UpToDate));
+    device(tmp, "old");
+    assert!(matches!(run(STEAMS, Resolution::Auto).unwrap(), Outcome::Conflict { .. }));
+    assert_eq!(line(STEAMS).1.len(), 3);
+    assert!(matches!(run(STEAMS, Resolution::UseCloud(None)).unwrap(), Outcome::Pulled { .. }));
+    assert_eq!((fs::read(steam_save(tmp, "old")).unwrap().as_slice(), line(STEAMS).1.len()), (b"beside".as_slice(), 1));
 
     // The Xbox version's own line was never touched.
     assert_eq!(line(XBOXS), (vec![xbox1.clone()], vec![xbox1]));
@@ -270,6 +299,6 @@ fn versions_of_one_game_are_kept_apart() {
         .unwrap();
         assert!(matches!(run(key, Resolution::Auto).unwrap(), Outcome::Pulled { .. }), "{key}");
     }
-    assert_eq!(fs::read(steam_save(tmp, "third")).unwrap(), b"steam 2");
+    assert_eq!(fs::read(steam_save(tmp, "third")).unwrap(), b"beside");
     assert_eq!(fs::read(xbox_save(tmp, "third")).unwrap(), b"xbox 2");
 }

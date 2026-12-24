@@ -13,13 +13,15 @@
 //! the library. The watcher's round of online auto-sync (`sync::auto`) checks
 //! the games another device just uploaded, so this works with the window
 //! hidden too; it also says when auto-sync brought saves here
-//! ([`auto_pulled`]), when it found a conflict ([`auto_conflict`]), and when
-//! another device moved on a game that is open here ([`while_open`]).
+//! ([`auto_pulled`]) and when another device moved on a game that is open
+//! here ([`while_open`]). Whether a check or a sync in the background finds
+//! that the saves here and the cloud's differ, the user is told that they
+//! have to choose ([`conflict`]).
 
 use crate::commands::overview::auto_pull;
 use chrono::{DateTime, Utc};
 use ludonimbus_core::config::GameEntry;
-use ludonimbus_core::sync::{Status, StatusReport};
+use ludonimbus_core::sync::{Outcome, Status, StatusReport};
 use ludonimbus_core::{logger, notices, tr};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -55,12 +57,15 @@ fn looking(app: &AppHandle) -> bool {
 }
 
 /// After a check of game `g`: tell the user when its own line has a newer
-/// version that won't come by itself, once per version.
+/// version that won't come by itself, or one they have to choose about, once
+/// per version.
 pub fn after_check(app: &AppHandle, enabled: bool, g: &GameEntry, report: &StatusReport) {
-    if report.status != Status::CloudNewer || auto_pull(g) {
-        return;
+    let Some(head) = report.head.as_ref().filter(|_| !auto_pull(g)) else { return };
+    match report.status {
+        Status::CloudNewer => {}
+        Status::Conflict => return conflict(app, enabled, g, &head.id),
+        _ => return,
     }
-    let Some(head) = &report.head else { return };
     let newer = Newer { key: g.key.clone(), name: g.name.clone(), id: head.id.clone(), device: head.device_name.clone(), at: head.created_at };
     if !enabled || looking(app) {
         // Shown in the app (or not wanted): not told again later.
@@ -118,15 +123,24 @@ fn tell(app: &AppHandle, items: Vec<Newer>) {
     }
 }
 
-/// Online auto-sync (`sync::auto`) found the saves here and the cloud's
-/// both changed: nothing was written, and the game waits for the user's
-/// choice. Told while the app sits in the tray, once per cloud version.
-pub fn auto_conflict(app: &AppHandle, enabled: bool, g: &GameEntry, cloud_id: &str) {
-    if !enabled || looking(app) || !notices::once(format!("conflict:{}", g.key), cloud_id) {
+/// After a sync of game `g` in the background: tell the user when they have
+/// to choose.
+pub fn after_sync(app: &AppHandle, enabled: bool, g: &GameEntry, out: &Outcome) {
+    if let Outcome::Conflict { cloud, .. } = out {
+        conflict(app, enabled, g, &cloud.id);
+    }
+}
+
+/// The saves here and the cloud's version `cloud_id` differ: nothing was
+/// written, and the game waits for the user's choice. Told while the app sits
+/// in the tray, once per cloud version.
+fn conflict(app: &AppHandle, enabled: bool, g: &GameEntry, cloud_id: &str) {
+    // Shown in the app (or not wanted): not told again later.
+    if !notices::once(format!("conflict:{}", g.key), cloud_id) || !enabled || looking(app) {
         return;
     }
-    let title = tr!("《{}》在两台设备上都改过", "{} changed on two devices", g.name);
-    let body = tr!("没有自动写入。打开游戏选一份留下", "Nothing was written by itself. Open the game to choose which to keep");
+    let title = tr!("《{}》本机和云端的存档不一样", "{}: the saves here and in the cloud differ", g.name);
+    let body = tr!("没有自动写入。在 Ludonimbus 里选用哪一份", "Nothing was written by itself. Choose which to use in Ludonimbus");
     if let Err(e) = show(app, &title, &body, Some(g.key.clone())) {
         logger::log("notify", format!("the notification wasn't shown: {e:#}"));
     }

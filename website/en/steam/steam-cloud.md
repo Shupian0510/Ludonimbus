@@ -30,12 +30,13 @@ Above the list there is also:
 - **Back up all**: adds every game not added yet, set to "Back up". Steam Cloud keeps syncing, and Ludonimbus keeps its own copies.
 - **Back up Steam games installed from now on**: games you install in Steam later are added and backed up by themselves. The ones installed now are yours to choose.
 
-"Back up" carries no risk: Ludonimbus reads and never writes.
+With "Back up", Ludonimbus never changes the saves on this device by itself: it only reads them.
 
-## Back up
+## Back up {#backup}
 
 - After the game exits, Ludonimbus saves a copy, which appears on the [Saves tab](../sync/versions.md).
-- A newer save in the cloud isn't written into the game: Steam Cloud brings the progress over.
+- A newer save in the cloud isn't written into the game: Steam Cloud brings the progress over. It can't bring the progress of a device set to "Sync", which doesn't use Steam Cloud: to have that here, restore it under Saves.
+- What it uploads doesn't push another device's newer progress aside: when nothing shows that it went on from that progress, the two are kept side by side. A device set to "Sync" then asks which to keep, see [Conflicts](../sync/conflicts.md). So for one game, best choose the same on all your devices.
 - You can still click "Restore" yourself to go back to a save. The confirmation adds one line: next time Steam Cloud syncs it may ask which saves to keep. **Pick this PC's.**
 
 ## Don't back up
@@ -66,7 +67,7 @@ Two services syncing the same game overwrite each other. Ludonimbus looks at the
 
 ### Leaving Steam's launch options alone
 
-Games with anti-cheat or their own launcher may not start through Ludonimbus. Tick "Don't change Steam's launch options" in the dialog: the tray app then syncs in the background (down while the game isn't running, up after it exits). The saves aren't sure to be the newest before a launch; if both sides end up with new progress, you choose, as in a [conflict](../sync/conflicts.md).
+Games with anti-cheat or their own launcher may not start through Ludonimbus. Tick "Don't change Steam's launch options" in the dialog: the tray app then syncs in the background (down while the game isn't running, up after it exits). The saves aren't sure to be the newest before a launch; if both sides end up with new progress, nothing is written and a notification asks you to choose, as in a [conflict](../sync/conflicts.md).
 
 ### Syncing all of them
 
@@ -84,6 +85,6 @@ Before uninstalling Ludonimbus, set every synced game back to "Back up".
 
 ## Playing in several places
 
-- **One Steam account, several devices**: choose "Sync" on each, and continue as with any other game.
+- **One Steam account, several devices**: choose "Sync" on each, and continue as with any other game. With "Sync" on only some of them, you are asked which saves to keep whenever both sides have been played.
 - **The Steam version and the Xbox or another store's version**: choose "Sync" for the Steam version here first, then turn the other version on in the "Sync" row on the game's page, see [Several versions of one game](../sync/game-versions.md).
 - **One account, several people playing their own game**: choose "Sync" on each person's device, then turn off this device's switch in the "Sync" row on the game's page, see [Multiple devices](../sync/devices.md#independent).

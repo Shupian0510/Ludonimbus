@@ -250,7 +250,11 @@ fn stardew_valley_between_switch_and_pc() {
     // keeps: it continues the Switch's history instead of starting one.
     assert_eq!(config::load().unwrap().game("stardew-switch").unwrap().record.as_deref(), Some(switch_key.as_str()));
     assert_eq!(latest(&ctx, "stardew-switch").id, latest(&ctx, &switch_key).id);
-    assert_eq!(latest(&ctx, &switch_key).parent.as_deref(), Some(to_switch.as_str()));
+    // It takes the place of the Switch's newest, which the user saw, but its
+    // saves were not played on from that one.
+    let now = latest(&ctx, &switch_key);
+    assert_eq!(now.parent, None);
+    assert_ne!(now.id, to_switch);
 
     // A Switch game only in the cloud that no rule covers can't be a target:
     // its saves aren't the PC's.
