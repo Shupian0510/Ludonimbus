@@ -34,7 +34,7 @@ async function cdp(url) {
 }
 const targets = async () => { try { return await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json(); } catch { return []; } };
 
-const app = spawn(process.env.LOCALAPPDATA + '\\Ludonimbus\\ludonimbus-app.exe', [], { stdio: 'inherit', env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT} --remote-allow-origins=* --ignore-certificate-errors --lang=${lang}` } });
+const app = spawn(process.env.LOCALAPPDATA + '\\Ludonimbus\\ludonimbus-app.exe', [], { stdio: 'inherit', env: process.env });
 app.on('error', (e) => { console.log('start failed', e); process.exit(1); });
 let main;
 for (let i = 0; i < 50 && !main; i++) { await sleep(500); main = (await targets()).find((t) => t.type === 'page' && /tauri\.localhost/.test(t.url)); }

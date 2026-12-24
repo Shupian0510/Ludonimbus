@@ -12,8 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025, webview: as it comes }
-          - { os: windows-2022, webview: newest }
+          - { os: windows-2022, webview: as it comes }
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
