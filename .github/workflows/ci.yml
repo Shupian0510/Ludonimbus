@@ -12,7 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025]
-    timeout-minutes: 20
+        webview: [as it comes, newest]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,13 +31,23 @@ jobs:
           Get-ChildItem "$env:LOCALAPPDATA\Ludonimbus" | Select-Object Name, Length
           Add-Content "$env:WINDIR\System32\drivers\etc\hosts" "`n127.0.0.1 www.epicgames.com`n127.0.0.1 account-public-service-prod03.ol.epicgames.com`n127.0.0.1 library-service.live.use1a.on.epicgames.com"
           & "C:\Program Files\Git\usr\bin\openssl.exe" req -x509 -newkey rsa:2048 -nodes -keyout probe351/key.pem -out probe351/cert.pem -days 2 -subj "/CN=www.epicgames.com" -addext "subjectAltName=DNS:www.epicgames.com" 2>$null
-      - name: Sign in (English)
-        run: node probe351/probe.mjs en-US
+      - name: WebView2
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          "before: $((Get-ItemProperty $k -ErrorAction SilentlyContinue).pv)"
+          if ('${{ matrix.webview }}' -eq 'newest') {
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile wv.exe
+            $s = Get-AuthenticodeSignature wv.exe
+            if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'not signed by Microsoft' }
+            Start-Process ./wv.exe -ArgumentList '/silent /install' -Wait
+          }
+          "now: $((Get-ItemProperty $k -ErrorAction SilentlyContinue).pv)"
+          Get-ChildItem 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application' -ErrorAction SilentlyContinue | Select-Object Name
       - name: Sign in (Chinese)
-        if: always()
         run: node probe351/probe.mjs zh-CN
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: shots-${{ matrix.os }}
+          name: shots-${{ matrix.os }}-${{ matrix.webview }}
           path: shots
