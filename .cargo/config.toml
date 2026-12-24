@@ -10,6 +10,20 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# What the tests spend most of their time in, above all the ones that go
+# through thousands of syncs (crates/core/tests/sync_checks): reading JSON and
+# times, matching file names, packing. With these optimized those take a third
+# less, 1 min 33 s instead of 2 min 10 s on four cores. Building takes 16 s
+# more, once. On Windows, where files are what takes long, it helps little.
+[profile.dev.package]
+chrono.opt-level = 2
+globset.opt-level = 2
+miniz_oxide.opt-level = 2
+regex-automata.opt-level = 2
+regex-syntax.opt-level = 2
+serde_json.opt-level = 2
+zip.opt-level = 2
+
 [profile.release]
 # No LTO: it barely changes this app's size (most of the installer is
 # Ludusavi) but makes every release build minutes slower.

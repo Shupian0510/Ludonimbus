@@ -19,7 +19,7 @@
 //! snapshots it has seen, and the migration doesn't fetch them again.
 
 use super::store::{join, Entry, Store};
-use crate::{paths, util};
+use crate::{moment, paths, util};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -85,7 +85,7 @@ impl<S: Store> Cached<S> {
     fn forget(&self, path: &str) {
         self.tags.lock().unwrap().remove(path);
         if let Some(f) = self.file(path) {
-            let _ = std::fs::remove_file(f);
+            let _ = moment::remove_file(f);
         }
     }
 }
@@ -126,7 +126,7 @@ impl<S: Store> Store for Cached<S> {
         let (Some(tag), Some(file)) = (tag, self.file(path)) else {
             return self.inner.read(path);
         };
-        if let Some(kept) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) {
+        if let Some(kept) = moment::read(&file).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) {
             if kept.tag == tag {
                 return Ok(Some(kept.body.into_bytes()));
             }

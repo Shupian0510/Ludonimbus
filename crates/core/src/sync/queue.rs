@@ -123,7 +123,7 @@ pub(super) fn queued_one(key: &str, id: &str) -> Result<Option<(Manifest, bool)>
 
 fn read_queue(key: &str, whole: bool) -> Result<Vec<(Manifest, bool)>> {
     let dir = queue_dir(key);
-    let rd = match std::fs::read_dir(&dir) {
+    let rd = match moment::read_dir(&dir) {
         Ok(rd) => rd,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound || !whole => return Ok(Vec::new()),
         Err(e) => return Err(unreadable(&dir, e)),
@@ -156,7 +156,7 @@ fn read_queue(key: &str, whole: bool) -> Result<Vec<(Manifest, bool)>> {
 fn read_waiting(p: &Path, whole: bool) -> Result<Option<(Manifest, bool)>> {
     let read = match whole {
         true => crate::util::read_retrying(p),
-        false => std::fs::read(p),
+        false => moment::read(p),
     };
     let bytes = match read {
         Ok(bytes) => bytes,
@@ -218,7 +218,7 @@ pub fn queued_bases(key: &str) -> Vec<String> {
 pub(super) fn repair_zips(key: &str) -> Vec<PathBuf> {
     let zips = |dir: PathBuf| -> Vec<PathBuf> {
         let mut out: Vec<PathBuf> =
-            std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "zip")).collect();
+            moment::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "zip")).collect();
         // The newest first: the likeliest to hold what a recent version had.
         out.sort();
         out.reverse();
@@ -231,7 +231,7 @@ pub(super) fn repair_zips(key: &str) -> Vec<PathBuf> {
 
 /// The games with versions waiting for the cloud.
 pub fn pending_keys() -> Vec<String> {
-    std::fs::read_dir(paths::pending_dir())
+    moment::read_dir(paths::pending_dir())
         .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).filter_map(|e| e.file_name().into_string().ok()).collect())
         .unwrap_or_default()
 }
@@ -537,12 +537,12 @@ pub(super) fn queue_aside(key: &str, dir: &Path, m: &Manifest, left_out: &[Strin
     let queue = queue_dir(key);
     let manifest = format!("{}.json", m.id);
     std::fs::create_dir_all(&queue)?;
-    for e in std::fs::read_dir(dir)?.flatten() {
+    for e in moment::read_dir(dir)?.flatten() {
         if e.file_type()?.is_file() && e.file_name() != manifest.as_str() {
-            moment::rename(&e.path(), &queue.join(e.file_name()))?;
+            moment::rename(e.path(), queue.join(e.file_name()))?;
         }
     }
-    moment::rename(&dir.join(&manifest), &queue.join(&manifest))?;
+    moment::rename(dir.join(&manifest), queue.join(&manifest))?;
     match m.is_side() {
         true => state::update_game(key, |g| waits(g, &m.id)),
         false => made_here(key, m, left_out),
@@ -785,7 +785,7 @@ pub fn queue_files_carrying(line: &OpenLine, f: &Foreign, carried: &[FileRef]) -
             if let Some(dir) = dest.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            std::fs::write(&dest, data)?;
+            moment::write(&dest, data)?;
             files.push(packs::LocalFile::from_disk(path.clone(), dest)?);
         }
         // Not this device's saves: none of its versions is told apart here.
@@ -822,7 +822,7 @@ pub fn queue_files_carrying(line: &OpenLine, f: &Foreign, carried: &[FileRef]) -
         state::update_game(f.key, |g| waits(g, &manifest.id))?;
         Ok(manifest)
     })();
-    let _ = std::fs::remove_dir_all(&work);
+    let _ = moment::remove_dir_all(&work);
     Ok(SnapshotMeta::of(&result?, f.key, None))
 }
 
@@ -878,6 +878,14 @@ mod tests {
         wanted.pending.push(beside.id.clone());
         assert_eq!(said(&state::game("g")), said(&wanted));
         assert_eq!(queued("g").unwrap().len(), 2);
+
+        // One whose manifest can't get into the queue (a folder has its name
+        // there) isn't noted either: the saves here are still to be uploaded.
+        let stuck = version(6);
+        saves::stage(&stuck, &[], &dir).unwrap();
+        std::fs::create_dir(queue_dir("g").join(format!("{}.json", stuck.id))).unwrap();
+        assert!(queue_aside("g", &dir, &stuck, &[]).is_err());
+        assert_eq!(said(&state::game("g")), said(&wanted));
     }
 
     /// What decides by the queue reads it whole: a file it can't read now

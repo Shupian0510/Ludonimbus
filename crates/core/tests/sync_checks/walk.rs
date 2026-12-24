@@ -108,11 +108,15 @@ pub fn story(number: u64) -> Story {
 }
 
 impl Teller {
-    fn play(&mut self, who: usize) -> Step {
+    fn new_save(&mut self, who: usize) -> String {
         self.saves += 1;
         let save = format!("{}{}", NAMES[who][..1].to_lowercase(), self.saves);
         self.made.push(save.clone());
-        Step::plain(who, Act::Play(save))
+        save
+    }
+
+    fn play(&mut self, who: usize) -> Step {
+        Step::plain(who, Act::Play(self.new_save(who)))
     }
 
     fn side(&mut self) -> Option<Side> {
@@ -159,16 +163,20 @@ impl Teller {
                 let save = self.made[self.chance.below(self.made.len())].clone();
                 self.does(who, Act::Restore(save));
             }
-            78..=83 => {
-                let offline = self.story.steps.iter().rev().find_map(|s| match s {
-                    Step::Do { who: w, act: act @ (Act::Offline | Act::Online), .. } if *w == who => Some(*act == Act::Offline),
-                    _ => None,
-                });
-                self.story.steps.push(Step::plain(who, if offline == Some(true) { Act::Online } else { Act::Offline }));
-            }
+            78..=83 => self.turns_to(who, [Act::Offline, Act::Online]),
             84..=88 if self.cards => {
                 let act = self.chance.one(&[(45, Act::CardOut), (40, Act::CardIn), (15, Act::Delete)]);
                 self.story.steps.push(Step::plain(who, act));
+            }
+            84..=85 => self.turns_to(who, [Act::Pause(true), Act::Pause(false)]),
+            // Two ids are the same game when their saves are in the same place.
+            89 if kind == Kind::Pc && self.story.same != Some(Same::Ids) => {
+                let made: Vec<String> = self.made.iter().filter(|save| self.reads(who, save)).cloned().collect();
+                let save = match made.is_empty() || self.chance.in_100(50) {
+                    true => self.new_save(who),
+                    false => made[self.chance.below(made.len())].clone(),
+                };
+                self.story.steps.push(Step::plain(who, Act::Pick(save)));
             }
             89..=91 if kind == Kind::Steam => {
                 let act = self.chance.one(&[(70, Act::ToSync), (30, Act::ToBackup)]);
@@ -179,7 +187,8 @@ impl Teller {
                 let act = self.chance.one(&[(50, Act::AddAgain), (50, Act::Import)]);
                 self.does(who, act);
             }
-            97 if self.chance.in_100(30) => self.does(who, Act::KeepApart(true)),
+            // The console has a line of its own anyway.
+            97 if kind != Kind::Switch && self.chance.in_100(30) => self.does(who, Act::KeepApart(true)),
             98..=99 if matches!(kind, Kind::Eden | Kind::Ryujinx) => {
                 let (of, on) =
                     self.chance.one(&[(35, (Kind::Switch, true)), (40, (Kind::Switch, false)), (15, (Kind::Ryujinx, true)), (10, (Kind::Ryujinx, false))]);
@@ -187,6 +196,20 @@ impl Teller {
             }
             _ => {}
         }
+    }
+
+    /// Whether the game of `who` can read this save.
+    fn reads(&self, who: usize, save: &str) -> bool {
+        let maker = self.story.devices.iter().find(|w| w.name.to_lowercase().starts_with(&save[..1]));
+        maker.is_some_and(|maker| maker.kind.saves() == self.story.devices[who].kind.saves())
+    }
+
+    /// The first of these, or the second when that was the last that they did.
+    fn turns_to(&mut self, who: usize, [there, back]: [Act; 2]) {
+        let did = |step: &Step, what: &Act| matches!(step, Step::Do { who: w, act, .. } if *w == who && act == what);
+        let last = self.story.steps.iter().rev().find(|step| did(step, &there) || did(step, &back));
+        let act = if last.is_some_and(|step| did(step, &there)) { back } else { there };
+        self.story.steps.push(Step::plain(who, act));
     }
 
     /// The user chooses on the page that is open. By then somebody may have
@@ -232,6 +255,10 @@ impl Teller {
             Trouble::Offline | Trouble::Refused => (Group::Requests, 26),
             _ => self.chance.one(&[(60, (Group::Requests, 26)), (20, (Group::Saves, 20)), (20, (Group::Files, 40))]),
         };
+        let trouble = match trouble {
+            Trouble::Fails if group != Group::Requests && self.chance.in_100(50) => Trouble::Held,
+            trouble => trouble,
+        };
         let when = When::Nth(group, self.chance.below(most));
         self.story.steps.push(Step::Do { who, act, trouble: Some((when, trouble)) });
     }
@@ -255,7 +282,7 @@ impl Teller {
 /// The moments of a step while the saves here are replaced, and while they are
 /// packed and sent. Only few steps do that: counting moments, a walk hardly
 /// ever comes by them.
-const REPLACING: [(&str, usize); 5] = [("get pack", 0), ("swap a.sav", 0), ("swap b.sav", 0), ("remove a.sav.lnold", 0), ("remove b.sav.lnold", 0)];
+const REPLACING: [(&str, usize); 5] = [("get pack", 0), ("swap a.sav", 0), ("swap b.sav", 0), ("remove a.sav.lnold", 1), ("remove b.sav.lnold", 1)];
 const UPLOADING: [(&str, usize); 5] = [("read a.sav", 1), ("read b.sav", 1), ("put pack", 0), ("put version", 0), ("put index", 0)];
 
 // ---------------------------------------------------------- what they come by
@@ -269,7 +296,7 @@ pub const COMES_BY: [(&str, fn(&Ran) -> bool); 8] = [
         ran.seen.iter().position(gone).is_some_and(|at| !syncing(ran, at + 1).is_empty())
     }),
     ("the program ended when the new files had their names and the old ones were still there", |ran| {
-        let ended = |step: &Step| matches!(step, Step::Do { trouble: Some((When::Named(name, _), Trouble::Ends)), .. } if name.starts_with("remove ") && name.ends_with(".lnold"));
+        let ended = |step: &Step| matches!(step, Step::Do { trouble: Some((When::Named(name, 1), Trouble::Ends)), .. } if name.starts_with("remove ") && name.ends_with(".lnold"));
         ran.story.steps.iter().any(ended)
     }),
     ("played offline, online again, and then another device syncs", |ran| {

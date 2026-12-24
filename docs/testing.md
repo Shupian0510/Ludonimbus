@@ -15,7 +15,7 @@ cargo check -p ludonimbus-core
 cargo test -p ludonimbus-core --lib sync::
 # 专项，约 17 秒。能看到反例的测试程序，从影响表和实际调用方里选
 cargo test -p ludonimbus-core --test local_api --test sync_policy
-# 相邻入口，约 2 分 40 秒，另加几台设备一起走的检查约半分钟。同步改动用这一组，其他改动跑影响表相关行的全部测试程序
+# 相邻入口，约 2 分 40 秒，另加几台设备一起走的检查约一分半。同步改动用这一组，其他改动跑影响表相关行的全部测试程序
 cargo test -p ludonimbus-core --test "sync_*" --test local_api --test saves_missing --test files_not_here --test cloud_import
 # 界面的类型和构建，约 9 秒。只看样子用 npm --prefix app run dev 预览模拟数据
 npm --prefix app run build
@@ -46,21 +46,29 @@ node --test scripts/check-engineering.test.mjs
 [sync_checks](../crates/core/tests/sync_checks/main.rs) 让几台假设备共用一个假云盘，照着一段过程玩、同步、断网、拔存储卡，每走一步都核对存档、云端和页面。单看每一步都对、几步凑在一起才出错的问题，靠它来找。改了同步、存档读写、哪几台设备共用存档，或者和 Steam 云的交接，就跑它。设备和 Steam 都是临时文件夹里的假数据，云盘在内存里。
 
 ```powershell
-# 全部，4 核的 Linux 上约半分钟，Windows 上约一分半
+# 全部，4 核的 Linux 上约一分半，Windows 上只跑一部分，约 1 分钟。自动检查的 Linux 机器快慢不一，最多约 2 分 45 秒
 cargo test -p ludonimbus-core --test sync_checks
-# 随机多走一些，4000 种在 Linux 上约 2 分半。最后列出走到了哪些已知问题，各几次
+# 随机多走一些，4000 种在 Linux 上约一分半。最后列出走到了哪些已知问题，各几次
 $env:SYNC_STORIES = "4000"; cargo test -p ludonimbus-core --test sync_checks stories -- --nocapture
 # 只走第 936 种，同一个编号永远是同一段过程
 $env:SYNC_STORIES = "936..937"; cargo test -p ludonimbus-core --test sync_checks stories -- --nocapture
+# 一种操作做到一半的每个时刻都试一遍，每个时刻轮流试一件事，约 1 分钟
+cargo test -p ludonimbus-core --test sync_checks at_any_moment -- --nocapture
+# 每个时刻把每件事都试一遍，约 6 分半。再设 $env:SYNC_SCENE = "全部同步" 或 "pauses auto-sync"，就只试标题或中途发生的事里有这几个字的
+$env:SYNC_MOMENTS = "all"; cargo test -p ludonimbus-core --test sync_checks at_any_moment -- --nocapture
+# 同样都试一遍，把哪里会碰上已知问题重新写进 ways.txt。设了 SYNC_SCENE 就只写标题里有这几个字的操作
+$env:SYNC_MOMENTS = "write"; cargo test -p ludonimbus-core --test sync_checks at_any_moment -- --nocapture
 # 走自己写在文件里的过程，看每一步发生了什么。再设 $env:SYNC_MOMENTS = "1"，就列出每一步经过的时刻
 $env:SYNC_STORY = "D:\story.txt"; cargo test -p ludonimbus-core --test sync_checks tell -- --ignored --nocapture
 ```
 
 | 测试 | 过程从哪里来 | 什么时候失败 |
 |---|---|---|
-| `the_known_problems_are_still_there` | [known.txt](../crates/core/tests/sync_checks/known.txt)：还没修好的存档问题，各有工单编号和最短的过程 | 有一个不再出错，或换了一种错法。修好的问题留在清单里也算失败，所以清单不会越积越旧 |
-| `what_has_to_go_right_does` | [right.txt](../crates/core/tests/sync_checks/right.txt)：以前的检查漏掉过的情形，已经修好的问题，和光靠随机很少走到的 | 出了任何错 |
+| `the_known_problems_are_still_there` | [known.txt](../crates/core/tests/sync_checks/known.txt)：还没修好的存档问题，各有工单编号和最短的过程 | 有一个不再出错，换了一种错法，或者写着的那个时刻已经没有了。修好的问题留在清单里也算失败，所以清单不会越积越旧 |
+| `what_has_to_go_right_does` | [right.txt](../crates/core/tests/sync_checks/right.txt)：以前的检查漏掉过的情形，已经修好的问题，和光靠随机很少走到的 | 出了任何错，或者写着的那个时刻已经没有了 |
 | `stories_drawn_by_chance` | 按编号随机生成 800 种：一到四台设备玩十几步，有些步骤做到一半会断网、请求失败、程序被结束，或者别人正好也在传。Windows 上读写小文件慢，只走前 200 种，过程和 Linux 上一样 | 出了 known.txt 解释不了的错，或者走了 800 种以上，一种必须走到的情形却一次也没走到 |
+| `nothing_goes_wrong_at_any_moment` | [scenes.txt](../crates/core/tests/sync_checks/scenes.txt)：启动前、玩完、「立即同步」、「全部同步」、恢复旧存档等三十多种操作，各有一步标出来。那一步的每个时刻都试：失败一次、断网、云盘拒绝、文件一直被别的程序占着、程序被结束，或者有人正好做了别的事，比如别的设备刚传完，用户暂停了自动同步 | 出了 known.txt 解释不了的错，或者和 [ways.txt](../crates/core/tests/sync_checks/ways.txt) 记的不一样：多了一处、少了一处、错法变了。Windows 上不跑 |
+| `nothing_goes_past_the_moments` | 同步要经过的代码 | 有一处读写文件没有经过 [moment.rs](../crates/core/src/moment.rs)：那里断开的情形就试不到。改成调用 moment.rs 里同名的函数 |
 
 ### 怎么看结果
 
@@ -87,7 +95,7 @@ Ann launches: uploads a1
 
 - `Ann`、`Bob` 是设备，后面写着游戏装在哪里（Switch、Eden、Ryujinx、Pc、Snes9x、Steam）和它在这台设备上的编号。`a1` 是 Ann 玩出来的存档，数字越大越新。
 - 缩进的那行是云端：`sky/main` 是一条存档线，`*` 是程序当成最新的一份，括号里的是放在旁边的副本。`waits on Ann: a1` 是还在 Ann 本机等上传的。
-- 步骤后面的 `; at put index: offline` 说的是做到哪个时刻出了什么事，这里是上传索引之前断了网。同名的时刻不止一个时写成 `put index #2`。
+- 步骤后面的 `; at put index: offline` 说的是做到哪个时刻出了什么事，这里是上传索引之前断了网。同名的时刻不止一个时写成 `put index #2`。`fails` 是这一次失败，`held` 是这个文件被别的程序占着，这一步做完之前都读写不了。
 - 一共十五条规则，逐条写在 [rules.rs](../crates/core/tests/sync_checks/rules.rs) 开头。哪一份接着哪一份，由检查自己按玩过和选过的来记，不采信程序的记录。
 
 ### 查出清单以外的错
@@ -116,18 +124,40 @@ Bob: Pc sky
   Ann launches
 ```
 
-第一行是工单编号和标题，第二行是坏了哪一条，下面是过程。至少要有一行标出原因：行首是 `*` 的，去掉它就不出错。这一步里写了 `; at …` 的，只去掉那件事。行首是 `+` 的平时不走，换成它就不出错。检查靠这些标记认出随机走到的错是不是同一个原因，所以要标原因本身，不要标恰好能绕开它的步骤。`#?` 表示同名的时刻里由检查自己试出是哪一个，只在 known.txt 里能用。
+第一行是工单编号和标题，第二行是坏了哪一条，下面是过程。至少要有一行标出原因：行首是 `*` 的，去掉它就不出错。这一步里写了 `; at …` 的，只去掉那件事。行首是 `+` 的平时不走，换成它就不出错。检查靠这些标记认出随机走到的错是不是同一个原因，所以要标原因本身，不要标恰好能绕开它的步骤。做到一半时出的事如果也是原因，要有一段把它写出来，别的段解释不了它。原因是读不出时，读不出的要是同一个文件，「同步记录读不出」解释不了「设置文件读不出」。`#?` 表示同名的时刻里由检查自己试出是哪一个，只在 known.txt 里能用。
 
 问题修好以后，把那一段移到 right.txt，去掉第二行、标记和 `+` 的行，编号写进标题。
 
+加了一种新的操作，或者一种操作里加了要读写文件、要问云盘的步骤，就在 scenes.txt 加一段。要试的那一步行首写 `>`，中途会有人做的事各写一行，行首写 `~`。标出来的那一步后面再接几步，看断开以后还能不能接着玩。加完重新写一遍 ways.txt。
+
+### 已知问题在哪些时刻会碰上
+
+[ways.txt](../crates/core/tests/sync_checks/ways.txt) 记着每种操作做到哪里、出了什么事，会碰上哪个已知问题：
+
+```text
+启动前：别的设备有更新的存档，取回来
+  #377 Torn at swap a.sav: held
+  #382 Replaced at read b.sav > read state.json .. swap a.sav.lnold: Bob plays b8
+```
+
+一行是工单编号、坏了哪一条、哪些时刻、那时出了什么事。`a .. b` 是从 a 到 b，`a > b` 是 a 之后的第一个 b。上面第二行说的是：读完存档、开始换文件之前，Bob 又玩了一次，这次玩的会被换掉。末尾是 `when nothing happens` 的一行，是中途什么都没发生也会碰上的。
+
+这份清单由测试自己写，不要手改。和它不一样时测试会失败，列出哪里不一样，并把其中一种过程走给你看。逐条看过，确认都是想要的，再运行上面带 `write` 的命令，用 `git diff` 看差别，和改动一起提交。
+
+- **多了几处**　多半是新的错。它像某个已知问题也一样，先查清楚。
+- **少了几处**　说得出为什么对了，才算修好。故意弄坏程序的时候，已知问题也会不见。修好一个问题，它的编号应该从清单里全部消失。还剩几行，就是还有几处没修到。
+
 ### 没有覆盖的
 
-- 真实的 Steam、云盘、Switch、掌机和游戏，断电时没写完的文件，以及 Windows 上别的程序占着文件。只能让读写失败，不能证明真机没问题。
-- 只有一款游戏，存档都很小。没有走存档格式转换、Xbox 容器、Switch 局域网传入、分享导入、撤销、移除后不加回来、换云盘、旧布局升级，以及 16 MB 以上的存档几个版本共用内容包，由各自的测试负责。
+- 真实的 Steam、云盘、Switch、掌机和游戏，断电时没写完的文件，以及 Windows 上别的程序占着文件时，能读却不能改名这一类。只能让读写失败，不能证明真机没问题。
+- 只有一款游戏，存档都很小。没有走存档格式转换、Xbox 容器、Switch 局域网传入、分享导入、撤销、移除后不加回来、换云盘、在游戏页单独关掉这台设备的「同步」、旧布局升级，以及 16 MB 以上的存档几个版本共用内容包，由各自的测试负责。
+- 随机走的过程里，新的错和 known.txt 里某一段很近时，会被当成那个已知问题：坏的是同一条规则，去掉同样的原因就不出错。所以那一项通过，还不等于没有新问题。每个时刻那一项有 ways.txt，不会这样放过。
+- 一步里只出一件事。上传断了，接着放进待传清单也失败，这样两件凑在一起的走不到。
+- 几台设备的时钟不一样。同一台设备上两个程序真的同时在跑：这里只在一个停下来的那一刻，让另一个把一件事做完。
 - 只在调试版里起作用，不能加 `--release`。正式版里没有这些时刻。
 - 自动清理只走到旧版本这一步，它们的内容包要再过几天才删，走不到。
-- 程序只收拾自己的临时文件夹和标记、读不出就跳过的几处，以及存档格式转换，还没有时刻，在那里断开的情形走不到。
-- 把每个时刻都试一遍、所有组合的判断表、真的 1.1.1 当其中一台、故意弄坏规则来考检查自己，还没有加进来，进度见 [#356](https://github.com/Shupian0510/Ludonimbus/issues/356)。
+- 存档格式转换、新建文件夹、问一个文件在不在，以及各家云盘自己收发文件，没有时刻，在那里断开的情形走不到。
+- 所有组合的判断表、真的 1.1.1 当其中一台、故意弄坏规则来考检查自己，还没有加进来，进度见 [#356](https://github.com/Shupian0510/Ludonimbus/issues/356)。
 
 ## 全部同步的验收目标
 

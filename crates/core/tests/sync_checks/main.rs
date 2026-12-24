@@ -6,7 +6,7 @@
 //! A [`story`] says who is there and what they do. It is told in a small
 //! [`world`] of its own ([`run`]), where something can happen at any of the
 //! [`moments`] of a step, and the [`rules`] are looked at after each. The
-//! stories come from three places:
+//! stories come from four places:
 //!
 //! - known.txt has the problems that are known and not solved yet, each with
 //!   the shortest way to it ([`known`]).
@@ -14,22 +14,29 @@
 //!   every problem that was solved.
 //! - Any number is drawn by chance ([`walk`]). One that goes wrong in a way
 //!   no known problem explains is made as short as possible ([`shrink`]).
+//! - scenes.txt has an operation each, to be tried at every moment it has with
+//!   everything that can happen there ([`scenes`]). ways.txt says which of
+//!   that goes wrong, by which known problem ([`ways`]).
 
 mod known;
 mod moments;
 mod rules;
 mod run;
+mod scenes;
 mod shrink;
 mod story;
 mod walk;
+mod ways;
 mod world;
 
 use run::{run, Ran};
+use scenes::Way;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
+use story::Story;
 
 /// How many stories are drawn by chance, unless `SYNC_STORIES` says so: in so
 /// many, all that has to come by does ([`walk::COMES_BY`]). On Windows, where
@@ -44,12 +51,22 @@ fn report(ran: &Ran) -> String {
     format!("{wrong}\n\n{}\n{}\n", ran.story, ran.log.join("\n"))
 }
 
+/// What a story says happens at a moment that never came.
+fn never_came(story: &Story, ran: &Ran) -> Option<String> {
+    let step = story.steps.iter().find(|step| !ran.story.steps.contains(step))?;
+    Some(format!("There is no such moment any more: {}", story::told(step, &story.devices)))
+}
+
 #[test]
 fn the_known_problems_are_still_there() {
     let mut all = Vec::new();
     for row in known::rows() {
         let mut says = |what: &str, ran: &Ran| all.push(format!("{} {}\n{what}\n{}", row.ticket, row.title, report(ran)));
         let ran = run(&row.story);
+        if let Some(what) = never_came(&row.story, &ran) {
+            says(&what, &ran);
+            continue;
+        }
         match ran.wrong.as_ref().map(|(wrong, _)| wrong.rule) {
             None => says("It goes right now. Move the row to right.txt, without its second line and the marks.", &ran),
             Some(rule) if rule != row.breaks => says("It goes wrong in another way now.", &ran),
@@ -72,9 +89,12 @@ fn the_known_problems_are_still_there() {
 fn what_has_to_go_right_does() {
     let mut all = Vec::new();
     for part in story::parts(include_str!("right.txt")) {
-        let ran = story::read(part[1..].iter().copied()).map(|story| run(&story)).unwrap_or_else(|e| panic!("in right.txt, at {}: {e:#}", part[0]));
+        let story = story::read(part[1..].iter().copied()).unwrap_or_else(|e| panic!("in right.txt, at {}: {e:#}", part[0]));
+        let ran = run(&story);
         if ran.wrong.is_some() {
             all.push(format!("{}\n{}", part[0], report(&ran)));
+        } else if let Some(what) = never_came(&story, &ran) {
+            all.push(format!("{}\n{what}", part[0]));
         }
     }
     assert!(all.is_empty(), "{}", all.join("\n\n"));
@@ -91,31 +111,55 @@ fn numbers() -> Range<u64> {
     }
 }
 
+/// Does `one` for each of these numbers, as many at once as there are cores.
+fn each_of(numbers: Range<u64>, one: impl Fn(u64) + Sync) {
+    let next = AtomicU64::new(numbers.start);
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, usize::from) {
+            s.spawn(|| {
+                while let Some(n) = Some(next.fetch_add(1, Ordering::SeqCst)).filter(|n| numbers.contains(n)) {
+                    one(n)
+                }
+            });
+        }
+    });
+}
+
+/// How often something happened, by what it is.
+#[derive(Default)]
+struct Tally(Mutex<BTreeMap<String, usize>>);
+
+impl Tally {
+    fn count(&self, what: impl ToString) {
+        *self.0.lock().unwrap().entry(what.to_string()).or_default() += 1;
+    }
+
+    /// The problems a story had that are known, each once.
+    fn known(&self, past: &known::Past) {
+        past.rows().into_iter().for_each(|n| self.count(format!("{} {}", known::rows()[n].ticket, known::rows()[n].title)));
+    }
+
+    fn print(&self) {
+        self.0.lock().unwrap().iter().for_each(|(what, times)| println!("{times:6} {what}"));
+    }
+}
+
 #[test]
 fn stories_drawn_by_chance() {
     let (rows, numbers, start) = (known::rows(), numbers(), Instant::now());
-    let next = AtomicU64::new(numbers.start);
-    let (found, tally) = (Mutex::new(BTreeMap::new()), Mutex::new(BTreeMap::<String, usize>::new()));
-    let count = |what: String| *tally.lock().unwrap().entry(what).or_default() += 1;
-    let one_after_another = || {
-        while let Some(n) = Some(next.fetch_add(1, Ordering::SeqCst)).filter(|n| numbers.contains(n)) {
-            let ran = std::panic::catch_unwind(|| run(&walk::story(n))).unwrap_or_else(|_| panic!("story {n} can't be told"));
-            walk::COMES_BY.iter().filter(|(_, comes_by)| comes_by(&ran)).for_each(|(what, _)| count(what.to_string()));
-            let past = known::past(rows, ran);
-            known::each(&past.rows).into_iter().for_each(|n| count(format!("{} {}", rows[n].ticket, rows[n].title)));
-            if past.ran.wrong.is_some() {
-                found.lock().unwrap().insert(n, past.ran);
-            }
-        }
-    };
-    std::thread::scope(|s| {
-        for _ in 0..std::thread::available_parallelism().map_or(4, usize::from) {
-            s.spawn(one_after_another);
+    let (found, tally) = (Mutex::new(BTreeMap::new()), Tally::default());
+    each_of(numbers.clone(), |n| {
+        let ran = std::panic::catch_unwind(|| run(&walk::story(n))).unwrap_or_else(|_| panic!("story {n} can't be told"));
+        walk::COMES_BY.iter().filter(|(_, comes_by)| comes_by(&ran)).for_each(|(what, _)| tally.count(what));
+        let past = known::past(rows, ran);
+        tally.known(&past);
+        if past.ran.wrong.is_some() {
+            found.lock().unwrap().insert(n, past.ran);
         }
     });
-    let (found, tally) = (found.into_inner().unwrap(), tally.into_inner().unwrap());
+    let found = found.into_inner().unwrap();
     println!("{} stories in {:.0?}. Of them came by", numbers.end - numbers.start, start.elapsed());
-    tally.iter().for_each(|(what, times)| println!("{times:6} {what}"));
+    tally.print();
 
     // The first few, as short as they get.
     let mut short: BTreeMap<String, Vec<u64>> = BTreeMap::new();
@@ -126,10 +170,92 @@ fn stories_drawn_by_chance() {
     let all: Vec<String> = short.into_iter().map(|(what, of)| format!("Story {of:?}:\n{what}")).collect();
     assert!(all.is_empty(), "{} stories go wrong in a way that known.txt doesn't have (docs/testing.md):\n\n{}", found.len(), all.join("\n\n"));
     if numbers.end - numbers.start >= STORIES {
+        let tally = tally.0.into_inner().unwrap();
         let missed = walk::COMES_BY.iter().map(|(what, _)| *what).find(|what| !tally.contains_key(*what));
         assert_eq!(missed, None, "no story came by this: what they do isn't drawn well (walk.rs)");
     }
 }
+
+/// Every moment of what is marked in scenes.txt, each with one thing that can
+/// happen there, taken in turn; `SYNC_MOMENTS=all`: with each of them. What
+/// goes wrong is what ways.txt says, no more and no less;
+/// `SYNC_MOMENTS=write` writes that anew. `SYNC_SCENE`: only the scenes with
+/// this in their title, and, unless the list is written, whatever happens with
+/// this in it.
+#[test]
+#[cfg_attr(windows, ignore = "takes minutes there, and goes the same way as on Linux")]
+fn nothing_goes_wrong_at_any_moment() {
+    let (rows, start) = (known::rows(), Instant::now());
+    let which = std::env::var("SYNC_MOMENTS").unwrap_or_default();
+    let (all, write) = (which == "all" || which == "write", which == "write");
+    let only = std::env::var("SYNC_SCENE").unwrap_or_default();
+    let (scenes, mut ways) = (scenes::scenes(), Vec::new());
+    for (n, scene) in scenes.iter().enumerate() {
+        let past = &scene.past.ran;
+        assert!(past.wrong.is_none(), "in scenes.txt, {} goes wrong when nothing happens:\n{}", scene.title, report(past));
+        let picked = |way: &Way| scene.title.contains(&only) || (!write && way.trouble.contains(&only));
+        ways.extend(scene.ways(n, all).into_iter().filter(picked));
+    }
+    // A line of the list that isn't right any more says less than what goes
+    // wrong now: that comes first.
+    let list = (!write).then(|| ways::List::read(&scenes));
+
+    // What every way is wrong by, and how it went when that isn't known, or
+    // isn't what the list says.
+    let (came, new, other) = (Mutex::new(BTreeMap::new()), Mutex::new(BTreeMap::new()), Mutex::new(BTreeMap::new()));
+    let tally = Tally::default();
+    each_of(0..ways.len() as u64, |n| {
+        let way = &ways[n as usize];
+        let ran = run(&way.story);
+        let past = known::past(rows, ran.clone());
+        tally.known(&past);
+        let by = ways::by(&past);
+        if past.ran.wrong.is_some() {
+            new.lock().unwrap().insert(n as usize, past.ran);
+        } else if matches!(&list, Some(Ok(list)) if list.at(way) != by) {
+            other.lock().unwrap().insert(n as usize, ran);
+        }
+        came.lock().unwrap().insert(n as usize, by);
+    });
+    println!("{} ways in {:.0?}. Of them came by", ways.len(), start.elapsed());
+    tally.print();
+
+    // One of each, and at which moments the others come.
+    let mut all: BTreeMap<String, Vec<(usize, Ran)>> = BTreeMap::new();
+    for (n, ran) in new.into_inner().unwrap() {
+        let rule = ran.wrong.as_ref().map(|(wrong, _)| wrong.rule).unwrap();
+        all.entry(format!("{}: {rule}", scenes[ways[n].scene].title)).or_default().push((n, ran));
+    }
+    let all: Vec<String> = all
+        .into_iter()
+        .map(|(what, these)| {
+            let at: Vec<&str> = these.iter().map(|(n, _)| ways[*n].trouble.as_str()).collect();
+            format!("{what}, {} times: at {}\n{}", these.len(), at.join("; at "), report(&these[0].1))
+        })
+        .collect();
+    assert!(all.is_empty(), "this goes wrong in a way that known.txt doesn't have (docs/testing.md):\n\n{}", all.join("\n\n"));
+
+    let came: Vec<(&Way, ways::By)> = came.into_inner().unwrap().into_iter().map(|(n, by)| (&ways[n], by)).collect();
+    let Some(list) = list else { return ways::write(&scenes, &came).unwrap() };
+    let list = list.unwrap_or_else(|e| panic!("{e:#}\n\n{ANEW}"));
+    let other = other.into_inner().unwrap();
+    let all: Vec<String> = list
+        .different(&scenes, &came)
+        .into_iter()
+        .map(|(what, first)| {
+            // None: when nothing happens.
+            let ran = match first {
+                Some(first) => other.iter().find(|(n, _)| std::ptr::eq(&ways[**n], first)).map(|(_, ran)| report(ran)),
+                None => None,
+            };
+            format!("{what}\n\n{}", ran.unwrap_or_default())
+        })
+        .collect();
+    assert!(all.is_empty(), "ways.txt isn't right any more (docs/testing.md). {ANEW}\n\n{}", all.join("\n\n"));
+}
+
+/// What to do when the list of the ways isn't what comes of them.
+const ANEW: &str = "When all of that is meant to be, SYNC_MOMENTS=write writes the list anew, and git shows what is different.";
 
 /// Tells the stories in the file `SYNC_STORY`, with an empty line between two,
 /// and shows how they go. `SYNC_MOMENTS=1`: and the moments of every step.
@@ -147,7 +273,7 @@ fn tell() {
                 println!("{}:\n    {}", story::told(step, &ran.story.devices), all.join("\n    "));
             }
         }
-        for n in known::each(&known::past(rows, ran).rows) {
+        for n in known::past(rows, ran).rows() {
             println!("It has a known problem: {} {}", rows[n].ticket, rows[n].title);
         }
         println!("{}", "=".repeat(60));

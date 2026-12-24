@@ -1034,9 +1034,9 @@ pub fn scan_named(game: &GameEntry) -> Result<(Vec<String>, Vec<String>)> {
 /// same time write the same file.
 fn keep_decoded(data: &[u8]) -> Result<PathBuf> {
     let path = paths::decoded_dir().join(blake3::hash(data).to_hex().as_str());
-    if std::fs::read(&path).is_ok_and(|d| d == data) {
+    if moment::read(&path).is_ok_and(|d| d == data) {
         // In use again: not one to tidy away.
-        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&path) {
+        if let Ok(f) = moment::change(&path) {
             let _ = f.set_modified(std::time::SystemTime::now());
         }
     } else {
@@ -1048,10 +1048,10 @@ fn keep_decoded(data: &[u8]) -> Result<PathBuf> {
 /// Remove the files read out of containers that no scan used for a day.
 fn tidy_decoded() {
     let day = std::time::Duration::from_secs(24 * 3600);
-    for e in std::fs::read_dir(paths::decoded_dir()).into_iter().flatten().flatten() {
+    for e in moment::read_dir(paths::decoded_dir()).into_iter().flatten().flatten() {
         let old = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
         if old {
-            let _ = std::fs::remove_file(e.path());
+            let _ = moment::remove_file(e.path());
         }
     }
 }
@@ -1132,7 +1132,7 @@ fn scan_own_noting(game: &GameEntry, unread: &mut Vec<PathBuf>) -> Result<(Vec<L
         })?;
         // Walk from the longest literal prefix to avoid scanning huge trees.
         let walk_root = literal(&at.rest).fold(base.clone(), |p, c| p.join(c));
-        match walk_root.try_exists() {
+        match moment::before(What::Read, &walk_root).and_then(|()| walk_root.try_exists()) {
             Ok(true) => {}
             Ok(false) => continue,
             Err(_) => {
@@ -1186,7 +1186,7 @@ fn beside(dest: &Path, suffix: &str) -> PathBuf {
 }
 
 fn hash_file(p: &Path) -> Result<String> {
-    let mut f = moment::before(What::Read, p).and_then(|()| File::open(p)).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", p.display()))?;
+    let mut f = moment::open(p).with_context(|| crate::tr!("无法读取 {}", "Can't read {}", p.display()))?;
     let mut hasher = blake3::Hasher::new();
     let mut buf = vec![0u8; 256 * 1024];
     loop {
@@ -1258,12 +1258,12 @@ pub fn build(
 }
 
 fn write_zip(zip_path: &Path, local: &LocalState, meta: &SnapshotMeta) -> Result<()> {
-    let file = File::create(zip_path).with_context(|| crate::tr!("无法创建 {}", "Can't create {}", zip_path.display()))?;
+    let file = moment::create(zip_path).with_context(|| crate::tr!("无法创建 {}", "Can't create {}", zip_path.display()))?;
     let mut zw = zip::ZipWriter::new(file);
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).large_file(false);
     for f in &local.files {
         zw.start_file(format!("files/{}", f.logical), opts)?;
-        let mut src = File::open(&f.abs).with_context(|| crate::tr!("无法读取存档文件 {}", "Can't read the save file {}", f.abs.display()))?;
+        let mut src = moment::open(&f.abs).with_context(|| crate::tr!("无法读取存档文件 {}", "Can't read the save file {}", f.abs.display()))?;
         std::io::copy(&mut src, &mut zw)?;
     }
     zw.start_file("snapshot.json", opts)?;
@@ -1311,7 +1311,7 @@ pub fn build_from_files(
         scanned: None,
     };
     let zip_path = paths::staging_dir().join(format!("{id}.zip"));
-    let file = File::create(&zip_path)?;
+    let file = moment::create(&zip_path)?;
     let mut zw = zip::ZipWriter::new(file);
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     for (path, data) in files {
@@ -1344,13 +1344,13 @@ pub fn resolve_in(dir: &Path, path: &str) -> Result<PathBuf> {
 /// zip of the shape 0.6 wrote its snapshots in (`files/<path>` and
 /// `snapshot.json`).
 pub fn zip_dir(dir: &Path, meta: &SnapshotMeta, zip_path: &Path) -> Result<()> {
-    let file = File::create(zip_path).with_context(|| crate::tr!("无法创建 {}", "Can't create {}", zip_path.display()))?;
+    let file = moment::create(zip_path).with_context(|| crate::tr!("无法创建 {}", "Can't create {}", zip_path.display()))?;
     let mut zw = zip::ZipWriter::new(file);
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     for f in &meta.files {
         let src = resolve_in(dir, &f.path)?;
         zw.start_file(format!("files/{}", f.path), opts.large_file(f.size >= 0xF000_0000))?;
-        let mut src = File::open(&src).with_context(|| crate::tr!("快照中缺少文件 {}", "The snapshot is missing the file {}", f.path))?;
+        let mut src = moment::open(&src).with_context(|| crate::tr!("快照中缺少文件 {}", "The snapshot is missing the file {}", f.path))?;
         std::io::copy(&mut src, &mut zw)?;
     }
     zw.start_file("snapshot.json", opts)?;
@@ -1361,7 +1361,7 @@ pub fn zip_dir(dir: &Path, meta: &SnapshotMeta, zip_path: &Path) -> Result<()> {
 
 /// Read the metadata stored inside a snapshot zip.
 pub fn read_meta(zip_path: &Path) -> Result<SnapshotMeta> {
-    let mut archive = zip::ZipArchive::new(File::open(zip_path)?)?;
+    let mut archive = zip::ZipArchive::new(moment::open(zip_path)?)?;
     let mut entry = archive
         .by_name("snapshot.json")
         .map_err(|_| anyhow!(crate::tr!("快照文件损坏：缺少 snapshot.json", "The snapshot is damaged: snapshot.json is missing")))?;
@@ -1405,7 +1405,7 @@ pub fn resolve_logical(roots: &BTreeMap<String, PathBuf>, logical: &str) -> Resu
 /// version without them; whoever notes the device as being at the version
 /// notes them with it ([`crate::state::LeftOut`]).
 pub fn apply(zip_path: &Path, meta: &SnapshotMeta, game: &GameEntry) -> Result<Vec<String>> {
-    let mut archive = zip::ZipArchive::new(File::open(zip_path)?)?;
+    let mut archive = zip::ZipArchive::new(moment::open(zip_path)?)?;
     let how = Restore { scanned: meta.scanned.as_ref(), ..Restore::default() };
     apply_with(&meta.files, &how, game, &mut |path, out| {
         let mut entry =
@@ -1434,7 +1434,7 @@ pub struct Restore<'a> {
 pub fn apply_dir(dir: &Path, files: &[FileEntry], how: &Restore, game: &GameEntry) -> Result<Vec<String>> {
     apply_with(files, how, game, &mut |path, out| {
         let src = resolve_in(dir, path)?;
-        let mut file = File::open(&src).map_err(|_| anyhow!(crate::tr!("快照中缺少文件 {}", "The snapshot is missing the file {}", path)))?;
+        let mut file = moment::open(&src).map_err(|_| anyhow!(crate::tr!("快照中缺少文件 {}", "The snapshot is missing the file {}", path)))?;
         std::io::copy(&mut file, out)?;
         Ok(())
     })
@@ -1485,13 +1485,13 @@ fn content_of(content: &mut dyn FnMut(&str, &mut File) -> Result<()>, path: &str
     let tmp = paths::staging_dir().join(format!("read-{}", ulid::Ulid::new()));
     let read = (|| -> Result<Vec<u8>> {
         {
-            let mut out = File::create(&tmp).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", tmp.display()))?;
+            let mut out = moment::create(&tmp).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", tmp.display()))?;
             content(path, &mut out)?;
             out.flush()?;
         }
-        Ok(std::fs::read(&tmp)?)
+        Ok(moment::read(&tmp)?)
     })();
-    let _ = std::fs::remove_file(&tmp);
+    let _ = moment::remove_file(&tmp);
     read
 }
 
@@ -1859,17 +1859,13 @@ fn write_files(
             }
             let tmp = beside(dest, WRITING);
             // A new file, never through a link something left under that name.
-            let _ = std::fs::remove_file(&tmp);
+            let _ = moment::remove_file(&tmp);
             written.push(tmp.clone());
-            moment::before(What::Write, &tmp)
-                .and_then(|()| std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp))
-                .with_context(|| crate::tr!("无法写入 {}", "Can't write {}", tmp.display()))?;
+            moment::create_new(&tmp).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", tmp.display()))?;
         }
         for ((fe, dest), tmp) in plan.iter().zip(&written) {
             {
-                let mut out = moment::before(What::Write, tmp)
-                    .and_then(|()| std::fs::OpenOptions::new().write(true).open(tmp))
-                    .with_context(|| crate::tr!("无法写入 {}", "Can't write {}", dest.display()))?;
+                let mut out = moment::change(tmp).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", dest.display()))?;
                 content(&fe.path, &mut out)?;
                 out.flush()?;
             }
@@ -1882,7 +1878,7 @@ fn write_files(
     })();
     // A folder that wasn't there isn't left behind empty: that would say
     // that the files that belong in it were deleted.
-    let unmake = || made.iter().rev().for_each(|dir| drop(std::fs::remove_dir(dir)));
+    let unmake = || made.iter().rev().for_each(|dir| drop(moment::remove_dir(dir)));
     if let Err(e) = staged {
         for tmp in &written {
             let _ = moment::remove_file(tmp);
@@ -1897,7 +1893,7 @@ fn write_files(
             let old = beside(dest, REPLACED);
             let had = dest.is_file();
             if had {
-                let _ = std::fs::remove_file(&old);
+                let _ = moment::remove_file(&old);
                 moment::rename(dest, &old).with_context(|| crate::tr!("无法替换 {}", "Can't replace {}", dest.display()))?;
             }
             placed.push((dest, had.then_some(old)));
@@ -1938,7 +1934,7 @@ fn write_files(
     // What a write that was cut short left in these folders.
     let folders: HashSet<&Path> = plan.iter().filter_map(|(_, dest)| dest.parent()).collect();
     for folder in folders {
-        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        for entry in moment::read_dir(folder).into_iter().flatten().flatten() {
             let path = entry.path();
             if is_leftover(&path) && path.is_file() {
                 let _ = moment::remove_file(&path);
@@ -1947,7 +1943,7 @@ fn write_files(
     }
     for (fe, dest) in &plan {
         if fe.mtime > 0 {
-            if let Ok(f) = moment::before(What::Write, dest).and_then(|()| std::fs::OpenOptions::new().write(true).open(dest)) {
+            if let Ok(f) = moment::change(dest) {
                 let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(fe.mtime as u64);
                 let _ = f.set_times(std::fs::FileTimes::new().set_modified(t));
             }
@@ -2051,15 +2047,15 @@ impl<'a> Sought<'a> {
 pub fn keep_local_copy(meta: &SnapshotMeta, zip: &Path) -> Result<()> {
     let dir = paths::local_backups_dir().join(&meta.game);
     std::fs::create_dir_all(&dir)?;
-    std::fs::copy(zip, dir.join(format!("{}.zip", meta.id)))?;
-    std::fs::write(dir.join(format!("{}.json", meta.id)), serde_json::to_vec_pretty(meta)?)?;
+    moment::copy(zip, dir.join(format!("{}.zip", meta.id)))?;
+    moment::write(dir.join(format!("{}.json", meta.id)), serde_json::to_vec_pretty(meta)?)?;
     // Keep the newest 10.
-    let mut zips: Vec<_> = std::fs::read_dir(&dir)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "zip")).collect();
+    let mut zips: Vec<_> = moment::read_dir(&dir)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "zip")).collect();
     zips.sort();
     while zips.len() > 10 {
         let p = zips.remove(0);
-        let _ = std::fs::remove_file(&p);
-        let _ = std::fs::remove_file(p.with_extension("json"));
+        let _ = moment::remove_file(&p);
+        let _ = moment::remove_file(p.with_extension("json"));
     }
     Ok(())
 }

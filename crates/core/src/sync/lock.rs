@@ -105,7 +105,7 @@ pub fn owe_passive(key: &str) -> Result<()> {
 
 /// Whether the sync `key` owes is one in the background ([`owe_passive`]).
 fn owed_passive(key: &str) -> bool {
-    let Ok(text) = std::fs::read_to_string(owed_file(key)) else { return false };
+    let Ok(text) = moment::read_to_string(owed_file(key)) else { return false };
     serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v["passive"].as_bool() == Some(true))
 }
 
@@ -115,7 +115,7 @@ pub fn is_owed(key: &str) -> bool {
 
 /// The games whose sync after playing is still owed.
 pub fn owed_keys() -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(paths::owed_dir()) else { return Vec::new() };
+    let Ok(rd) = moment::read_dir(paths::owed_dir()) else { return Vec::new() };
     let mut keys: Vec<String> = rd
         .flatten()
         .map(|e| e.path())
@@ -153,7 +153,7 @@ pub fn backlog(key: &str) -> Option<Backlog> {
     if versions == 0 && !is_owed(key) {
         return None;
     }
-    let bytes = std::fs::read_dir(queue_dir(key))
+    let bytes = moment::read_dir(queue_dir(key))
         .map(|rd| rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "zip")).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())
         .unwrap_or(0);
     let state = if sync_running(key) { BacklogState::Uploading } else { BacklogState::Waiting };
@@ -161,7 +161,7 @@ pub fn backlog(key: &str) -> Option<Backlog> {
 }
 
 pub(super) fn settle_owed(key: &str) {
-    if moment::remove_file(&owed_file(key)).is_ok() {
+    if moment::remove_file(owed_file(key)).is_ok() {
         log(format!("{key}: the sync after playing is done"));
     }
 }

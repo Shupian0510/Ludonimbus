@@ -88,7 +88,7 @@ use super::packs::{self, LocalFile};
 use super::retention::{self, DeviceBase};
 use super::store::{join, Entry, Store};
 use super::v2::{self, FileRef, GameRecord, IndexEntry, Info, Line, Manifest, Origin, Pin};
-use crate::moment::{self, What};
+use crate::moment;
 use crate::vv::Vv;
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
@@ -340,12 +340,12 @@ pub fn stage(manifest: &Manifest, files: &[LocalFile], dir: &Path) -> Result<()>
     let mut built = Vec::new();
     for pack in own_packs(manifest) {
         // Built anew: what an earlier upload sent is not this zip.
-        let _ = std::fs::remove_file(sent_mark(dir, &pack));
+        let _ = moment::remove_file(sent_mark(dir, &pack));
         match packs::build(manifest, &pack, files, dir) {
             Ok(zip) => built.push(zip),
             Err(e) => {
                 for zip in &built {
-                    let _ = std::fs::remove_file(zip);
+                    let _ = moment::remove_file(zip);
                 }
                 return Err(e);
             }
@@ -357,7 +357,7 @@ pub fn stage(manifest: &Manifest, files: &[LocalFile], dir: &Path) -> Result<()>
 /// The snapshots waiting in `dir`, oldest first. A missing folder is empty;
 /// a `.json` that can't be understood is skipped.
 pub fn staged(dir: &Path) -> Result<Vec<Manifest>> {
-    let entries = match std::fs::read_dir(dir) {
+    let entries = match moment::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e).with_context(|| crate::tr!("无法读取目录 {}", "Can't read the folder {}", dir.display())),
@@ -369,7 +369,7 @@ pub fn staged(dir: &Path) -> Result<Vec<Manifest>> {
         if !v2::is_snapshot_id(id) || !path.is_file() {
             continue;
         }
-        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let Ok(bytes) = moment::read(&path) else { continue };
         match serde_json::from_slice::<Manifest>(&bytes) {
             Ok(m) if m.id == id => out.push(m),
             _ => {}
@@ -388,17 +388,17 @@ pub fn unstage(dir: &Path, manifest: &Manifest) -> Result<()> {
     // What a write of the manifest cut short left: `<id>.json.lntmp` from
     // older versions, `<id>.json.<pid>-<n>.lntmp` from `util::atomic_write`.
     let prefix = format!("{}.json.", manifest.id);
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+    for e in moment::read_dir(dir).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         if name.starts_with(&prefix) && name.ends_with(".lntmp") {
-            let _ = std::fs::remove_file(e.path());
+            let _ = moment::remove_file(e.path());
         }
     }
     for pack in own_packs(manifest) {
         remove_local(&dir.join(format!("{pack}.zip")))?;
-        let _ = std::fs::remove_file(sent_mark(dir, &pack));
+        let _ = moment::remove_file(sent_mark(dir, &pack));
     }
-    let _ = std::fs::remove_file(shown_mark(dir, &manifest.id));
+    let _ = moment::remove_file(shown_mark(dir, &manifest.id));
     Ok(())
 }
 
@@ -494,15 +494,13 @@ pub fn publish_noting(
         }
         store.upload(&v2::pack_path(folder, pack), &zip)?;
         if own.len() > 1 {
-            let _ = std::fs::write(sent_mark(dir, pack), b"");
+            let _ = moment::write(sent_mark(dir, pack), b"");
         }
     }
     // Without the mark nobody could tell later that the manifest may be in
     // the cloud: it doesn't go there then.
     let mark = shown_mark(dir, &manifest.id);
-    moment::before(What::Write, &mark)
-        .and_then(|()| std::fs::write(&mark, b""))
-        .with_context(|| crate::tr!("无法记下版本 {} 已开始上传", "Can't note that the version {} is being uploaded", manifest.id))?;
+    moment::write(&mark, b"").with_context(|| crate::tr!("无法记下版本 {} 已开始上传", "Can't note that the version {} is being uploaded", manifest.id))?;
     shown.set(true);
     line::write_manifest(store, home, manifest)?;
     let verified = (|| -> Result<Vec<(String, String)>> {
@@ -747,7 +745,7 @@ fn holds_all(store: &dyn Store, place: &Place, view: &LineView, manifest: &Manif
     let dir = place.dir_of(view, &manifest.id).unwrap_or(place.dir());
     let into = work.path().join(format!("check-{}", ulid::Ulid::new()));
     let checked = packs::take(store, &place.folders, dir, manifest, pack, &refs, &into, work.path());
-    let _ = std::fs::remove_dir_all(&into);
+    let _ = moment::remove_dir_all(&into);
     match checked {
         Ok(()) => Ok(true),
         Err(e) if super::is_unavailable(&e) => Err(e),
@@ -1102,7 +1100,7 @@ pub fn repair_queued(
         }
     }
     if !rest.is_empty() {
-        let _ = std::fs::remove_file(sent_mark(dir, &new_pack));
+        let _ = moment::remove_file(sent_mark(dir, &new_pack));
         packs::build(&out, &new_pack, &found, dir)?;
     }
     Ok(Some(out))

@@ -1,0 +1,283 @@
+// Where the scenes of scenes.txt go wrong, all by problems that are known: the
+// ticket and the rule that is broken, at which moments, and what happens then.
+// `a > b`: the first b after a. `a .. b`: from a to b. The test writes this
+// (SYNC_MOMENTS=write, docs/testing.md), nobody else.
+
+启动前：别的设备有更新的存档，取回来
+  #377 Torn at swap a.sav: held
+  #377 Torn at swap b.sav: held
+  #382 Replaced at read b.sav > read state.json .. swap a.sav.lnold: Bob plays b8
+  #382 Torn at swap a.sav .. swap c.sav: Bob plays b8
+  #375 GoneOver at .. swap lines/<game>.json > read the saves: Bob takes the card out
+  #375 GoneOver at read b.sav > read state.json .. remove staging/<name>/packs/<name> > read the saves: Bob takes the card out
+  #377 Mixed at swap a.sav > remove b.sav.lnold .. swap c.sav: Bob takes the card out
+  #375 GoneOver at swap c.sav > remove a.sav.lnold ..: Bob takes the card out
+  #357 Replaced at .. remove staging/<name>/packs/<name> > read the saves: Bob turns auto-sync off
+  #357 Replaced at remove a.sav.lntmp > write a.sav.lntmp: Bob turns auto-sync off
+  #357 Replaced at remove b.sav.lntmp > write b.sav.lntmp: Bob turns auto-sync off
+  #357 Replaced at remove c.sav.lntmp > write c.sav.lntmp .. read c.sav.lntmp: Bob turns auto-sync off
+  #396 GoneOver at lock locks/sync-<game>.lock > read config.json ..: Bob picks the folder with b8
+
+启动前：上次玩完没传上去
+  #393 Replaced at read the saves: fails
+  #384 Question at read lines/<game>.base.json > read state.json: fails
+  #378 Question at list versions > read state.json .. read lines/<game>.base.json > read pending #4: Bob exits
+  #347 Choice at lock locks/sync-<game>.lock > read config.json .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Ann picks the folder with a8
+
+启动前：断网时玩的还没传，别的设备也有新进度
+  #378 Question at after put version ..: Ann exits
+  #378 Question at swap cloud-cache/<name>/<name>.json > read state.json #2 ..: Bob pauses auto-sync
+
+启动前：两边都有新进度，选「使用云端存档」
+  #393 Replaced at read index > read the saves: fails
+  #377 Torn at swap a.sav: held
+  #377 Torn at swap b.sav: held
+  #382 Replaced at write pending/<id>.json .. swap a.sav.lnold: Bob plays b8
+  #382 Torn at swap a.sav .. swap c.sav: Bob plays b8
+  #347 Choice at read index > read config.json .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Bob picks the folder with b8
+  #396 GoneOver at put version ..: Bob picks the folder with b8
+
+启动前：两边都有新进度，选「使用本机存档」
+  #393 Replaced at swap cloud-cache/<name>/<name>.json > read the saves: fails
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #7 .. swap cloud-cache/<name>/<name>.json > read state.json #8: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #9: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #10 .. swap cloud-cache/<name>/<name>.json > read state.json #12: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #13 .. swap cloud-cache/<name>/<name>.json > read state.json #14: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #15: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #16: held
+  #378 Question at swap cloud-cache/<name>/<name>.json > read state.json #13 .. put version: Ann exits
+  #347 Choice at swap cloud-cache/<name>/<name>.json > read config.json .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Bob picks the folder with b8
+
+启动前：存储卡拔着，取回来的时候插回来了
+  #375 GoneOver when nothing happens
+  #375 GoneOver at write lines/<game>.base.json ..: the program ends
+  #375 GoneOver at read state.json: fails
+  #375 GoneOver at lock locks/sync-<game>.lock > read state.json .. read lines/<game>.json: fails
+  #375 GoneOver at list versions > read cloud-cache/<name>/<name>.json: fails
+  #375 GoneOver at read index > write cloud-cache/<name>/<name>.json .. swap lines/<game>.json > read pending: fails
+  #375 GoneOver, #393 Replaced at swap lines/<game>.json > read the saves: fails
+  #375 GoneOver at swap lines/<game>.json > read state.json #3 .. swap lines/<game>.json > read state.json #4: fails
+  #375 GoneOver at swap lines/<game>.json > read state.json #5 .. swap lines/<game>.json > read cloud-cache/<name>/<name>.json: fails
+  #375 GoneOver at read version > write cloud-cache/<name>/<name>.json .. read version > remove staging/<name>: fails
+  #375 GoneOver at remove staging/<name>/packs/<name>/pack-0.zip .. remove a.sav.lntmp: fails
+  #375 GoneOver at remove b.sav.lntmp: fails
+  #375 GoneOver at swap b.sav > read the saves .. write b.sav > read state.json: fails
+  #375 GoneOver at write lines/<game>.base.json ..: fails
+  #375 GoneOver at lock locks/sync-<game>.lock > read config.json: held
+  #375 GoneOver at read lines/<game>.json .. swap lines/<game>.json: held
+  #375 GoneOver at swap lines/<game>.json > read cloud-cache/<name>/<name>.json .. read version > swap cloud-cache/<name>/<name>.json: held
+  #375 GoneOver at remove staging/<name>/packs/<name>/pack-0.zip: held
+  #375 GoneOver at remove staging/<name>/packs/<name>: held
+  #375 GoneOver at swap b.sav > read the saves .. write b.sav > remove staging/<name>: held
+  #375 GoneOver at write lines/<game>.base.json ..: held
+  #382 Replaced at swap lines/<game>.json > read state.json #3 .. remove a.sav.lntmp > write a.sav.lntmp: Bob puts the card back
+  #382 Torn at swap a.sav: Bob puts the card back
+  #382 Replaced at swap b.sav: Bob puts the card back
+  #375 GoneOver at swap b.sav > read the saves ..: Bob puts the card back
+
+启动前：Steam 游戏，等着的时候交还给 Steam 云
+  #377 Torn at swap a.sav: held
+  #377 Torn at swap b.sav: held
+  #382 Replaced at read b.sav > read state.json .. swap a.sav.lnold: Bob plays b8
+  #382 Torn at swap a.sav .. swap c.sav: Bob plays b8
+  #367 GoneOver at .. lock locks/sync-<game>.lock: Bob goes to backup
+
+启动前：别的设备刚传完就被结束，最新的一份还没写进索引
+  #377 Torn at swap a.sav: held
+  #377 Torn at swap b.sav: held
+  #382 Replaced at read b.sav > read state.json .. swap a.sav.lnold: Bob plays b8
+  #382 Torn at swap a.sav .. swap b.sav: Bob plays b8
+
+玩完：第一次上传，云盘还是空的
+  #378 Question at list old version .. read the saves > read pending #4: Bob exits
+
+玩完：Steam 游戏第一次备份
+  #385 Page at write lines/<game>.base.json .. swap lines/<game>.base.json > swap state.json: the program ends
+  #399 Page at list game folder > read config.json: fails
+  #385 Page at swap lines/<game>.base.json > lock state.lock .. swap lines/<game>.base.json > swap state.json: fails
+  #385 Page at read state.json: held
+  #385 Page at lock locks/sync-<game>.lock > read state.json: held
+  #399 Page at lock locks/sync-<game>.lock > read config.json: held
+  #385 Page at lock locks/sync-<game>.lock > read state.json #2 .. lock locks/sync-<game>.lock > read state.json #3: held
+  #385 Page at lock locks/sync-<game>.lock > read state.json #4 .. read format > swap state.json: held
+  #385 Page at swap cloud-cache/<name>/<name>.json > read state.json .. list game folder > read state.json: held
+  #399 Page at list game folder > read config.json: held
+  #385 Page at read the saves > read state.json .. read the saves > read state.json #2: held
+  #385 Page at read the saves > read state.json #3 .. read the saves > read state.json #5: held
+  #385 Page at swap lines/<game>.base.json > lock state.lock .. swap lines/<game>.base.json > swap state.json: held
+  #367 GoneOver at .. lock locks/sync-<game>.lock: Ann goes to sync
+  #357 Choice at .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Ann turns auto-sync off
+
+玩完：接着上次的上传
+  #384 Question at read lines/<game>.base.json > read state.json: fails
+  #378 Question at list versions > read state.json .. read lines/<game>.base.json > read pending #4: Bob exits
+  #375 GoneOver at any moment: Ann takes the card out
+  #357 Choice at .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Ann turns auto-sync off
+  #347 Choice at lock locks/sync-<game>.lock > read config.json .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Ann picks the folder with a8
+
+玩完：断网时留下的两份先传
+  #384 Question at read lines/<game>.base.json > read state.json: fails
+  #378 Question at list versions > read state.json .. list versions > put version: Bob exits
+  #347 Choice at lock locks/sync-<game>.lock > read config.json .. list versions > remove cloud-cache/<name>/<name>.json #2: Ann picks the folder with a8
+  #347 Choice at list versions > after put version .. list versions > remove cloud-cache/<name>/<name>.json #5: Ann picks the folder with a8
+  #347 Choice at list versions > after put version #2 .. swap lines/<game>.base.json > remove cloud-cache/<name>/<name>.json #2: Ann picks the folder with a8
+
+玩完：别的设备也有新进度
+  #347 Choice at lock locks/sync-<game>.lock > read config.json .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Bob picks the folder with b8
+
+玩完：模拟器第一次玩，Switch 那边也有存档
+  #364 Apart at lock locks/sync-<game>.lock > read pending #2: fails
+  #364 Apart at read format: fails
+  #364 Apart at read format > list cards: fails
+  #364 Apart at read format > read card: fails
+  #364 Apart at read format > read card #2: fails
+  #364 Apart at read format > list versions: fails
+  #364 Apart at read index: fails
+  #364 Apart at read version: fails
+  #364 Apart at lock config.lock .. lock config.lock > read config.json: fails
+  #364 Apart at write config.json .. swap config.json: fails
+  #393 Replaced at read lines/<game>.json > read the saves: fails
+  #364 Apart at lock locks/sync-<game>.lock > read config.json: held
+  #364 Apart at lock config.lock .. swap config.json: held
+  #364 Apart at .. read version: offline
+  #364 Apart at .. read version: refused
+
+「立即同步」：两边都有新进度，选「使用云端存档」
+  #378 Question at list versions: fails
+  #378 Question at read index: fails
+  #393 Replaced at read index > read the saves: fails
+  #378 Question at after put device > list versions: fails
+  #377 Torn at swap a.sav: held
+  #377 Torn at swap b.sav: held
+  #382 Replaced at write pending/<id>.json .. swap a.sav.lnold: Bob plays b8
+  #382 Torn at swap a.sav .. swap c.sav: Bob plays b8
+  #347 Choice at after put device > read config.json .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Bob picks the folder with b8
+  #396 GoneOver at put version ..: Bob picks the folder with b8
+  #378 Question at .. after put device > list versions: offline
+
+「立即同步」：Switch 和模拟器，两边都有新进度，选「使用本机存档」
+  #378 Question at list versions: fails
+  #378 Question at read index: fails
+  #393 Replaced at swap cloud-cache/<name>/<name>.json > read the saves: fails
+  #378 Question at swap cloud-cache/<name>/<name>.json > list versions: fails
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #5 .. swap cloud-cache/<name>/<name>.json > read state.json #6: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #7 .. swap cloud-cache/<name>/<name>.json > read state.json #9: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #10 .. swap cloud-cache/<name>/<name>.json > read state.json #13: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #14 .. swap cloud-cache/<name>/<name>.json > read state.json #16: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #17: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #18 .. swap cloud-cache/<name>/<name>.json > read state.json #19: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #20: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #21: held
+  #378 Question at swap cloud-cache/<name>/<name>.json > read pending #6 .. put version: Ann exits
+  #378 Question at .. swap cloud-cache/<name>/<name>.json > list versions: offline
+
+「全部同步」：上传本机的
+  #384 Question at read lines/<game>.base.json > read state.json: fails
+  #393 Page at remove owed/<game>.json > read the saves: fails
+  #393 Page at lock locks/sync-<game>.lock > read the saves: held
+  #393 Page at remove owed/<game>.json > read the saves: held
+  #378 Question at lock locks/sync-<game>.lock > read state.json #5 .. read lines/<game>.base.json > read pending #4: Bob exits
+  #357 Choice at .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Ann turns auto-sync off
+  #347 Choice at lock locks/sync-<game>.lock > read config.json .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Ann picks the folder with a8
+
+「全部同步」：云端的更新，留给用户取
+  #393 Page at remove owed/<game>.json > read the saves: fails
+  #393 Page at swap lines/<game>.json > read the saves: held
+  #393 Page at remove owed/<game>.json > read the saves: held
+
+恢复旧的一份：本机的都传过
+  #377 Torn at remove staging/<name>/packs/<name> > read the saves: fails
+  #377 Torn at remove c.sav: fails
+  #393 Choice at remove c.sav > read the saves: fails
+  #377 Torn at swap a.sav: held
+  #377 Torn at swap b.sav: held
+  #377 Torn at swap b.sav > read the saves: held
+  #377 Torn at remove c.sav: held
+  #393 Choice at remove c.sav > read the saves: held
+  #378 Question at lock locks/sync-<game>.lock > read pending #2 .. remove c.sav > read pending #2: Bob exits
+  #382 Lost at read c.sav > read state.json .. swap a.sav.lnold: Ann plays a8
+  #382 Torn at swap a.sav .. remove c.sav: Ann plays a8
+  #347 Choice at lock locks/sync-<game>.lock > read config.json .. remove staging/<name>/packs/<name> > read the saves: Ann picks the folder with a8
+  #396 GoneOver at remove a.sav.lntmp: Ann picks the folder with a8
+  #347 Choice at remove a.sav.lntmp > write a.sav.lntmp: Ann picks the folder with a8
+  #396 GoneOver at remove b.sav.lntmp: Ann picks the folder with a8
+  #347 Choice at remove b.sav.lntmp > write b.sav.lntmp .. read b.sav.lntmp: Ann picks the folder with a8
+  #396 GoneOver at read b.sav.lntmp > remove a.sav.lnold .. swap b.sav > remove b.sav.lnold: Ann picks the folder with a8
+  #347 Choice at swap b.sav > read the saves .. write b.sav: Ann picks the folder with a8
+  #396 GoneOver at remove c.sav: Ann picks the folder with a8
+  #347 Choice at remove c.sav > remove staging/<name> .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Ann picks the folder with a8
+  #396 GoneOver at put version ..: Ann picks the folder with a8
+
+恢复旧的一份：本机的还没传过
+  #393 Lost at lock locks/sync-<game>.lock > read the saves: fails
+  #393 Choice at write b.sav > read the saves: fails
+  #377 Torn at swap a.sav: held
+  #377 Torn at swap b.sav: held
+  #393 Choice at swap b.sav > read the saves: held
+  #393 Choice at write b.sav > read the saves: held
+  #378 Question at lock locks/sync-<game>.lock > read pending #2 .. write b.sav > read pending #2: Bob exits
+  #382 Lost at read lines/<game>.base.json > write pending/<id>.json .. swap a.sav.lnold: Ann plays a8
+  #382 Torn at swap a.sav .. swap b.sav: Ann plays a8
+  #375 GoneOver at .. swap a.sav.lnold: Ann takes the card out
+  #377 Mixed at swap a.sav .. swap b.sav: Ann takes the card out
+  #375 GoneOver at write b.sav > write pending/<id>.json ..: Ann takes the card out
+  #347 Choice at lock locks/sync-<game>.lock > read config.json .. read local-backups > remove cloud-cache/<name>/<name>.json #2: Ann picks the folder with a8
+  #396 GoneOver at read local-backups > put version: Ann picks the folder with a8
+  #347 Choice at read local-backups > after put version .. remove staging/<name>/packs/<name> > read the saves: Ann picks the folder with a8
+  #396 GoneOver at remove a.sav.lntmp: Ann picks the folder with a8
+  #347 Choice at remove a.sav.lntmp > write a.sav.lntmp: Ann picks the folder with a8
+  #396 GoneOver at remove b.sav.lntmp: Ann picks the folder with a8
+  #347 Choice at remove b.sav.lntmp > write b.sav.lntmp .. read b.sav.lntmp: Ann picks the folder with a8
+  #396 GoneOver at read b.sav.lntmp > remove a.sav.lnold .. swap b.sav > remove b.sav.lnold: Ann picks the folder with a8
+  #347 Choice at swap b.sav > read the saves .. write b.sav > remove cloud-cache/<name>/<name>.json #2: Ann picks the folder with a8
+  #396 GoneOver at write b.sav > put version ..: Ann picks the folder with a8
+
+在页面上选「使用云端存档」
+  #378 Question at list versions: fails
+  #377 Torn at swap a.sav: held
+  #377 Torn at swap b.sav: held
+  #382 Replaced at read b.sav > read state.json .. swap a.sav.lnold: Bob plays b8
+  #382 Torn at swap a.sav .. swap c.sav: Bob plays b8
+  #396 GoneOver at lock locks/sync-<game>.lock > read config.json ..: Bob picks the folder with b8
+  #378 Question at list versions: offline
+
+后台：上传断网时留下的，别的设备也有新进度
+  #378 Question at swap cloud-cache/<name>/<name>.json > after put version ..: Ann exits
+  #378 Question at lock locks/sync-<game>.lock ..: Bob pauses auto-sync
+
+玩完：上传以后顺手清理旧的
+  #384 Question at read lines/<game>.base.json > read state.json: fails
+
+玩的时候也备份
+  #357 Choice at .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Ann turns auto-sync off
+  #378 Question at list versions > read state.json .. list versions > read pending #5: Bob exits
+  #347 Choice at lock locks/sync-<game>.lock > read config.json .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Ann picks the folder with a8
+
+手动备份
+  #378 Question at list versions > read pending .. read lines/<game>.base.json > read pending #2: Bob exits
+  #347 Choice at lock locks/sync-<game>.lock > read config.json .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Ann picks the folder with a8
+
+从 Steam 云接管
+  #378 GoneOver at read pending #2 .. read lines/<game>.base.json > read pending #2: Bob exits
+  #367 GoneOver at .. read b.sav #2: Ann pauses auto-sync
+
+交还给 Steam 云
+  #367 GoneOver at .. lock config.lock: Bob exits
+  #367 GoneOver at .. lock config.lock: Ann pauses auto-sync
+
+关掉和 Switch 的同步：断网时玩的还没传
+  #378 Question at .. lock locks/sync-<game>.lock > put version: Ann exits
+
+打开和 Switch 的同步：两边各自玩过，断网时玩的还没传
+  #393 Replaced at read card > read the saves: fails
+
+跟着另一台同样的模拟器，打开和 Switch 的同步
+  #378 GoneOver at .. lock state.lock: Bob turns Switch off
+
+添加只在云端的游戏
+  #382 Replaced at swap lines/<game>.json > read state.json #8 .. swap a.sav: Bob plays b8
+  #382 Torn at swap b.sav: Bob plays b8
+
+看一眼页面
+  #393 Page at read the saves: fails
+  #393 Page at read the saves: held

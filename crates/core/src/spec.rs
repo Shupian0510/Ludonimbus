@@ -216,20 +216,19 @@ pub fn steam_user_dir(game: &GameEntry) -> Option<PathBuf> {
 
 /// Steam's folder on this device, as the configuration says. Roots are
 /// resolved for every scan, so it is read again only when the configuration
-/// file changed (or another one is used: tests switch data folders).
+/// file changed. What was read is kept for each of those files: tests have
+/// several devices at work at once.
 pub(crate) fn steam_root() -> Option<PathBuf> {
-    type Seen = (PathBuf, Option<(std::time::SystemTime, u64)>, Option<PathBuf>);
-    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    type Seen = (Option<(std::time::SystemTime, u64)>, Option<PathBuf>);
+    static SEEN: std::sync::Mutex<BTreeMap<PathBuf, Seen>> = std::sync::Mutex::new(BTreeMap::new());
     let file = crate::paths::config_file();
     let stamp = std::fs::metadata(&file).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((f, s, root)) = seen.as_ref() {
-        if *f == file && *s == stamp {
-            return root.clone();
-        }
+    if let Some((_, root)) = seen.get(&file).filter(|(s, _)| *s == stamp) {
+        return root.clone();
     }
     let root = crate::config::load().ok().and_then(|c| crate::steam::root(&c));
-    *seen = Some((file, stamp, root.clone()));
+    seen.insert(file, (stamp, root.clone()));
     root
 }
 

@@ -519,7 +519,7 @@ fn remember_base(key: &str, manifest: Option<&Manifest>) {
             let _ = util::atomic_write(&file, &bytes);
         }
         None => {
-            let _ = moment::remove_file(&file);
+            let _ = moment::remove_file(file);
         }
     }
 }
@@ -533,7 +533,7 @@ fn base_manifest(key: &str, st: &GameState, size: u64) -> Option<Manifest> {
     if !st.last_sync_at.is_some_and(|t| Utc::now() - t < Duration::days(BASE_DAYS)) {
         return None;
     }
-    let manifest: Manifest = serde_json::from_slice(&std::fs::read(base_file(key)).ok()?).ok()?;
+    let manifest: Manifest = serde_json::from_slice(&moment::read(base_file(key)).ok()?).ok()?;
     (Some(&manifest.id) == st.last_synced_id.as_ref()).then_some(manifest)
 }
 

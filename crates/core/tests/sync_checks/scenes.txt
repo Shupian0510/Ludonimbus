@@ -1,0 +1,684 @@
+// What is tried at every moment of an operation. The step with the `>` is
+// told once for each moment it has and each thing that can happen there: it
+// fails, the cloud is out of reach from there on, another program has the
+// file, the program ends, or somebody does what a line with a `~` says. How to
+// add to it: docs/testing.md.
+
+启动前：别的设备有更新的存档，取回来
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a3
+  Ann exits
+  Ann plays a4
+> Bob launches
+~ Ann exits
+~ Bob plays b8
+~ Bob takes the card out
+~ Bob looks
+~ Bob stops waiting
+~ Bob turns auto-sync off
+~ Bob pauses auto-sync
+~ Bob picks the folder with b8
+  Bob plays b5
+  Bob exits
+  Ann exits
+
+启动前：上次玩完没传上去
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Bob plays b3
+> Ann launches
+~ Bob exits
+~ Ann plays a8
+~ Ann stops waiting
+~ Ann pauses auto-sync
+~ Ann picks the folder with a8
+  Ann plays a4
+  Ann exits
+  Bob exits
+
+启动前：断网时玩的还没传，别的设备也有新进度
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob comes online
+  Ann plays a3
+  Ann exits
+  Ann plays a4
+> Bob launches
+~ Ann exits
+~ Bob plays b8
+~ Bob stops waiting
+~ Bob pauses auto-sync
+~ Bob picks the folder with b8
+  Bob launches, takes the cloud's
+  Bob plays b5
+  Bob exits
+  Ann exits
+
+启动前：两边都有新进度，选「使用云端存档」
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a3
+  Ann exits
+  Bob plays b2
+  Ann plays a4
+> Bob launches, takes the cloud's
+~ Ann exits
+~ Bob plays b8
+~ Bob stops waiting
+~ Bob picks the folder with b8
+  Bob plays b5
+  Bob exits
+  Ann exits
+
+启动前：两边都有新进度，选「使用本机存档」
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a3
+  Ann exits
+  Bob plays b2
+  Ann plays a4
+> Bob launches, keeps its own
+~ Ann exits
+~ Bob plays b8
+~ Bob stops waiting
+~ Bob picks the folder with b8
+  Bob plays b5
+  Bob exits
+  Ann exits
+
+启动前：本机的存档不见了，取回来
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob deletes its saves
+  Ann plays a2
+> Bob launches
+~ Ann exits
+  Bob plays b3
+  Bob exits
+  Ann exits
+
+启动前：存储卡拔着，取回来的时候插回来了
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob takes the card out
+  Ann plays a4
+  Ann exits
+> Bob launches
+~ Bob puts the card back
+
+启动前：Steam 游戏，等着的时候交还给 Steam 云
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a3
+  Ann exits
+  Ann plays a4
+> Bob launches
+~ Ann exits
+~ Bob plays b8
+~ Bob goes to backup
+  Bob plays b5
+  Bob exits
+  Ann exits
+
+启动前：新加的设备第一次用别人的存档
+Ann: Switch sky
+Bob: Eden sky-9
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+> Bob launches
+~ Ann exits
+~ Bob keeps games apart
+~ Bob turns Switch off
+  Bob plays b3
+  Bob exits
+  Ann exits
+
+启动前：别的设备刚传完就被结束，最新的一份还没写进索引
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Ann exits; at put index: the program ends
+> Bob launches
+~ Ann works in the background
+~ Bob plays b8
+  Bob plays b3
+  Bob exits
+  Ann launches
+
+玩完：第一次上传，云盘还是空的
+A new cloud.
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Bob plays b2
+> Ann exits
+~ Bob exits
+~ Ann plays a8
+  Ann plays a4
+  Ann exits
+  Bob exits
+
+玩完：Steam 游戏第一次备份
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+> Ann exits
+~ Ann plays a8
+~ Ann goes to sync
+~ Ann pauses auto-sync
+~ Ann turns auto-sync off
+  Ann looks
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob plays b3
+  Bob exits
+
+玩完：接着上次的上传
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann launches
+  Ann plays a2
+  Bob plays b3
+> Ann exits
+~ Bob exits
+~ Ann plays a8
+~ Ann takes the card out
+~ Ann looks
+~ Ann turns auto-sync off
+~ Ann pauses auto-sync
+~ Ann picks the folder with a8
+  Ann launches
+  Ann plays a4
+  Ann exits
+  Bob exits
+
+玩完：断网时留下的两份先传
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann goes offline
+  Ann plays a2
+  Ann exits
+  Ann plays a3
+  Ann exits
+  Ann comes online
+  Ann plays a4
+  Bob plays b5
+> Ann exits
+~ Bob exits
+~ Ann plays a8
+~ Ann pauses auto-sync
+~ Ann picks the folder with a8
+  Ann launches
+  Ann plays a7
+  Ann exits
+  Bob launches
+  Bob exits
+
+玩完：别的设备也有新进度
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a3
+  Ann exits
+  Bob plays b2
+  Ann plays a4
+> Bob exits
+~ Ann exits
+~ Bob plays b8
+~ Bob picks the folder with b8
+  Bob launches, keeps its own
+  Bob plays b5
+  Bob exits
+  Ann exits
+
+玩完：模拟器第一次玩，Switch 那边也有存档
+Ann: Switch sky
+Bob: Eden sky-9
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Ann plays a3
+> Bob exits
+~ Ann exits
+~ Bob plays b8
+~ Bob looks
+~ Bob keeps games apart
+  Bob launches, takes the cloud's
+  Bob plays b5
+  Bob exits
+  Ann exits
+
+「立即同步」：两边都有新进度，选「使用云端存档」
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a3
+  Ann exits
+  Bob plays b2
+  Ann plays a4
+> Bob syncs, takes the cloud's
+~ Ann exits
+~ Bob plays b8
+~ Bob pauses auto-sync
+~ Bob picks the folder with b8
+  Bob plays b5
+  Bob exits
+  Ann exits
+
+「立即同步」：Switch 和模拟器，两边都有新进度，选「使用本机存档」
+Ann: Switch sky
+Bob: Eden sky-9
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a3
+  Ann exits
+  Bob plays b2
+  Ann plays a4
+> Bob syncs, keeps its own
+~ Ann exits
+~ Bob plays b8
+  Bob plays b5
+  Bob exits
+  Ann exits
+
+「全部同步」：上传本机的
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Bob plays b3
+> Ann syncs all
+~ Bob exits
+~ Ann plays a8
+~ Ann turns auto-sync off
+~ Ann pauses auto-sync
+~ Ann picks the folder with a8
+  Ann plays a4
+  Ann exits
+  Bob exits
+
+「全部同步」：云端的更新，留给用户取
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a3
+  Ann exits
+  Ann plays a4
+> Bob syncs all
+~ Ann exits
+~ Bob plays b8
+~ Bob picks the folder with b8
+  Bob launches
+  Bob plays b5
+  Bob exits
+  Ann exits
+
+恢复旧的一份：本机的都传过
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a3
+  Ann exits
+  Bob launches
+  Bob plays b2
+> Ann restores a1
+~ Bob exits
+~ Ann plays a8
+~ Ann pauses auto-sync
+~ Ann picks the folder with a8
+  Ann plays a4
+  Ann exits
+  Bob exits
+
+恢复旧的一份：本机的还没传过
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a3
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Ann plays a4
+> Ann restores a1
+~ Bob exits
+~ Ann plays a8
+~ Ann takes the card out
+~ Ann picks the folder with a8
+  Ann plays a5
+  Ann exits
+  Bob exits
+
+在页面上选「使用云端存档」
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a3
+  Ann exits
+  Bob plays b2
+  Bob exits
+  Bob looks
+  Ann plays a4
+> Bob answers the page, takes the cloud's
+~ Ann exits
+~ Bob plays b8
+~ Bob pauses auto-sync
+~ Bob picks the folder with b8
+  Bob plays b5
+  Bob exits
+  Ann exits
+
+后台：上传断网时留下的
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann goes offline
+  Ann plays a2
+  Ann exits
+  Ann plays a3
+  Ann exits
+  Ann comes online
+  Bob plays b5
+> Ann works in the background
+~ Bob exits
+~ Ann plays a8
+~ Ann looks
+~ Ann pauses auto-sync
+~ Ann picks the folder with a8
+  Ann plays a4
+  Ann exits
+  Bob launches
+  Bob exits
+
+后台：上传断网时留下的，别的设备也有新进度
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob plays b3
+  Bob exits
+  Bob comes online
+  Ann plays a3
+  Ann exits
+  Ann plays a4
+> Bob works in the background
+~ Ann exits
+~ Bob plays b8
+~ Bob looks
+~ Bob pauses auto-sync
+~ Bob picks the folder with b8
+  Bob launches, keeps its own
+  Bob plays b5
+  Bob exits
+  Ann exits
+
+玩完：上传以后顺手清理旧的
+Old versions are let go soon.
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Ann plays a4
+  Ann exits
+  100 days pass
+  Ann plays a5
+  Bob plays b7
+> Ann exits
+~ Bob exits
+~ Bob launches
+  Ann plays a8
+  Ann exits
+  Bob launches
+
+玩的时候也备份
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann launches
+  Ann plays a2
+  Bob plays b3
+> Ann uploads while playing
+~ Ann plays a8
+~ Ann turns auto-sync off
+~ Bob exits
+~ Ann pauses auto-sync
+~ Ann picks the folder with a8
+  Ann plays a4
+  Ann exits
+  Bob exits
+
+手动备份
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Bob plays b3
+> Ann keeps its saves
+~ Bob exits
+~ Ann plays a8
+~ Ann pauses auto-sync
+~ Ann picks the folder with a8
+  Ann plays a4
+  Ann exits
+  Bob exits
+
+从 Steam 云接管
+Ann: Steam sky
+Bob: Steam sky, synced
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Bob plays b3
+> Ann goes to sync
+~ Bob exits
+~ Ann plays a8
+~ Ann pauses auto-sync
+  Ann launches
+  Ann plays a4
+  Ann exits
+  Bob exits
+
+交还给 Steam 云
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Bob plays b3
+> Ann goes to backup
+~ Bob exits
+~ Ann plays a8
+~ Ann pauses auto-sync
+  Ann launches
+  Ann plays a4
+  Ann exits
+  Bob exits
+
+关掉和 Switch 的同步：断网时玩的还没传
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob comes online
+  Bob plays b3
+  Ann plays a4
+> Bob turns Switch off
+~ Ann exits
+~ Bob plays b8
+~ Bob looks
+~ Bob pauses auto-sync
+  Bob exits
+  Ann exits
+  Ann plays a5
+  Ann exits
+
+打开和 Switch 的同步：两边各自玩过，断网时玩的还没传
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob turns Switch off
+  Ann plays a3
+  Ann exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob comes online
+  Bob plays b4
+  Ann plays a5
+> Bob turns Switch on
+~ Ann exits
+~ Bob plays b8
+~ Bob looks
+~ Bob pauses auto-sync
+  Bob launches, takes the cloud's
+  Bob plays b5
+  Bob exits
+  Ann exits
+
+跟着另一台同样的模拟器，打开和 Switch 的同步
+Ann: Switch sky
+Bob: Eden sky
+Cat: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob turns Switch off
+  Cat launches
+  Bob plays b2
+  Bob exits
+  Cat launches
+  Bob turns Switch on
+  Bob launches, takes the cloud's
+  Cat plays c3
+> Cat reads the cards
+~ Cat exits
+~ Cat plays c8
+~ Bob turns Switch off
+  Cat exits
+  Cat launches, takes the cloud's
+  Cat plays c5
+  Cat exits
+  Ann launches
+
+添加只在云端的游戏
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+> Bob adds the game from the cloud
+~ Ann exits
+~ Bob plays b8
+  Bob launches
+  Bob plays b3
+  Bob exits
+  Ann exits
+
+移除以后再加回来
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Bob plays b3
+> Ann adds the game again
+~ Bob exits
+~ Ann plays a8
+  Ann launches
+  Ann plays a4
+  Ann exits
+  Bob exits
+
+看一眼页面
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a3
+  Ann exits
+  Bob plays b2
+  Ann plays a4
+> Bob looks
+~ Ann exits
+~ Bob plays b8
+~ Bob exits
+~ Bob picks the folder with b8
+  Bob exits
+  Bob launches, takes the cloud's
+  Ann exits
