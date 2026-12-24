@@ -226,6 +226,9 @@ pub struct Said {
     pub outcome: Option<Outcome>,
     pub asked: Vec<Asked>,
     pub page: Option<StatusReport>,
+    /// What the user chose on the page was turned back, and the page still
+    /// shows the same.
+    pub for_nothing: bool,
     /// The saves the game wrote, and what was there before.
     pub played: Option<(String, Here)>,
     /// What was here once the user had done something by hand: deleted the
@@ -663,6 +666,7 @@ impl Device {
                 let older = matches!(page.status, Status::CloudNewer | Status::CanRestore | Status::SavesMissing);
                 let Some(head) = page.head.filter(|_| asks || (older && *side == Side::Cloud)) else { return idle() };
                 let seen = page.local_hash.map(|local| Seen { cloud: head.id.clone(), local });
+                let shown = (page.status, head.id.clone(), seen.clone().map(|s| s.local));
                 if asks {
                     said.borrow_mut().asked.push(Asked { mine, shown: head.id, took: Some(*side), done: None, before: true });
                 }
@@ -671,6 +675,10 @@ impl Device {
                     Side::Own => Resolution::UseLocal(seen),
                 };
                 let done = sync::sync(&ctx, &game, choice, Trigger::SyncNow)?;
+                if matches!(done, Outcome::Changed { .. }) {
+                    let now = sync::check(&ctx, &game);
+                    said.borrow_mut().for_nothing = now.head.map(|h| (now.status, h.id, now.local_hash)) == Some(shown);
+                }
                 if let Some(asked) = said.borrow_mut().asked.last_mut() {
                     asked.done = Some(done.clone());
                 }

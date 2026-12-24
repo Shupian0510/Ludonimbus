@@ -868,6 +868,10 @@ impl Model {
         if self.on[n].mode == Some(StoreMode::Backup) && !matches!(done.act, Act::ToSync) && asks {
             return wrong(Rule::Choice, format!("{name} left the saves to Steam, and is asked about them"));
         }
+        // What couldn't be read for once looks like a change.
+        if done.said.for_nothing && done.said.came.is_none() {
+            return wrong(Rule::Choice, format!("{name} takes what the page shows, is told that it changed, and the page shows the same"));
+        }
         for Asked { mine: here, shown, took, done: came, before } in &done.said.asked {
             let mine = match before {
                 true => Self::node(here, &self.on[n].page),

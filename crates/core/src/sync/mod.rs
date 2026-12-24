@@ -416,10 +416,20 @@ impl Outcome {
 /// The cloud's version a comparison of the saves here (`local`) with the
 /// line is about, `action` being what [`decide::decide`] said: the one a
 /// pull takes, the one a conflict sets against the saves here
-/// ([`queue::other_side`]), else the line's newest. A version marked as
-/// missing a pack is never it ([`LineView::usable`]).
-pub(crate) fn offered(action: &Action, view: &LineView, local: &Local, device: &str) -> Option<String> {
+/// ([`queue::other_side`]), else the line's newest. For a game that Steam
+/// Cloud `keeps` that is the one that goes with these saves, if any does
+/// ([`decide::newest_with_these`]). A version marked as missing a pack is
+/// never it ([`LineView::usable`]).
+///
+/// The page shows this one, and a choice made there names it: a sync must
+/// find the same, or it turns the choice back for good ([`changed_since`]).
+///
+/// [`changed_since`]: run::changed_since
+pub(crate) fn offered(keeps: bool, action: &Action, view: &LineView, local: &Local, device: &str) -> Option<String> {
     let usable = view.usable();
+    if let Some(with_these) = decide::newest_with_these(local, &usable).filter(|_| keeps) {
+        return Some(with_these.id.clone());
+    }
     match action {
         Action::Pull { id } | Action::Adopt { id } => Some(id.clone()),
         Action::Conflict { .. } => queue::other_side(&usable, local, device),

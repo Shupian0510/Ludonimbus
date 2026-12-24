@@ -353,9 +353,8 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     };
     let mut loc = local_in(game, &local, &st, &seen);
     let mut action = holding(decide::decide(&loc, &seen), &loc, &seen);
-    // The cloud's version a question would be about, and the one a side
-    // picked without saying which is taken against.
-    let about = offered(&action, &seen, &loc, ctx.device().0);
+    // The cloud's version a question would be about, as the page shows it.
+    let about = offered(game.backup_only(), &action, &seen, &loc, ctx.device().0);
     // A side the user picked, from what they saw: only while that holds.
     if let Some(shown) = resolution.seen() {
         if let Some(changed) = changed_since(shown, matches!(resolution, Resolution::UseCloud(_)), &action, &seen, about.as_deref(), &local) {
@@ -363,10 +362,14 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             return Ok(changed);
         }
     }
+    // The one a side picked without saying which is taken against: that too,
+    // unless it is what is here, as a game that Steam Cloud keeps may show.
+    let here = |id: &String| local.unseen.is_empty() && seen.get(id).is_some_and(|s| s.content_hash == local.hash);
+    let unbound = about.clone().filter(|id| !here(id)).or_else(|| offered(false, &action, &seen, &loc, ctx.device().0));
     // 「用本机的」 where the files missing here are what differs, and what the
     // user was shown: the saves here are all there are then. With changes
     // here too the question was about those, and what is missing goes along.
-    if matches!(resolution, Resolution::UseLocal(_)) && !local.unseen.is_empty() && !matches!(action, Action::Push { .. } | Action::Conflict { .. }) {
+    if matches!(resolution, Resolution::UseLocal(_)) && !local.unseen.is_empty() && missing_is_shown(status_of(game, &action, &loc, &seen)) {
         log(format!("{}: {} file(s) missing here were given up for the saves that are here", game.key, local.unseen.len()));
         local = local.all_there_is();
         loc = local_in(game, &local, &st, &seen);
@@ -439,7 +442,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
                 Some(shown) => Some(shown.cloud.clone()),
                 // Unbound: what the comparison is about now. Not the version
                 // the conflict noted: the saves here may have gone on since.
-                None => about.clone(),
+                None => unbound,
             };
             let Some(target) = target else {
                 bail!(crate::tr!("云端还没有这个游戏的存档", "The cloud has no saves of this game yet"));
@@ -452,7 +455,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             if local.is_empty() {
                 bail!(crate::tr!("本地没有存档，不能以本地为准", "There are no local saves to keep"));
             }
-            let shown = shown.as_ref().map(|s| s.cloud.clone()).or(about).unwrap_or_default();
+            let shown = shown.as_ref().map(|s| s.cloud.clone()).or(unbound).unwrap_or_default();
             let Action::Push { bases, parent, knows } = decide::over(&loc, &seen, &shown) else { return Ok(Outcome::NothingToSave) };
             let comment = crate::tr!("冲突时选择保留本地存档", "Kept this PC's saves in a conflict");
             let local = s.over_shown(local.clone(), &shown)?;
@@ -848,9 +851,7 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
     // The version the comparison is about: what the app shows as the
     // cloud's side and a choice made from it carries. Without a usable
     // one, the line's newest.
-    let with_these = game.backup_only().then(|| decide::newest_with_these(&loc, &view.usable()).map(|h| h.id.clone())).flatten();
-    report.head = with_these
-        .or_else(|| offered(&action, &view, &loc, ctx.device().0))
+    report.head = offered(game.backup_only(), &action, &view, &loc, ctx.device().0)
         .and_then(|id| summary_of(&view, &id))
         .or_else(|| view.heads.last().and_then(|&i| view.snapshots.get(i)).map(|s| SnapshotSummary::of(s, true)));
     if let Some(head) = &report.head {
@@ -860,17 +861,29 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
             report.too_new = head.game_version.clone();
         }
     }
-    report.status = match game.backup_only() {
-        true => decide::Status::of_steams(&action, &loc, &view),
-        false => decide::Status::of(&action, &loc, &view),
-    }
-    .into();
+    report.status = status_of(game, &action, &loc, &view);
     if report.status == Status::Conflict {
         report.older_app = decide::older_app(&loc, &view);
     }
-    // Changes here are uploaded first, and a conflict is settled first.
-    if matches!(report.status, Status::CanRestore | Status::CloudNewer | Status::Synced) && missing_here(&local, &st) {
+    if missing_is_shown(report.status) && missing_here(&local, &st) {
         report.status = Status::SavesMissing;
     }
     report
+}
+
+/// How the page shows the saves of `game` ([`Local`]) against the line,
+/// `action` being what [`decide::decide`] said.
+fn status_of(game: &GameEntry, action: &Action, local: &Local, view: &LineView) -> Status {
+    match game.backup_only() {
+        true => decide::Status::of_steams(action, local, view),
+        false => decide::Status::of(action, local, view),
+    }
+    .into()
+}
+
+/// Whether the page shows that saves are missing here, where some are
+/// ([`Status::SavesMissing`]), instead of `status`: changes here are uploaded
+/// first, and a conflict is settled first.
+fn missing_is_shown(status: Status) -> bool {
+    matches!(status, Status::CanRestore | Status::CloudNewer | Status::Synced)
 }

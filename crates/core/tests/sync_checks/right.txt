@@ -817,3 +817,18 @@ Cat: Ryujinx sky-8
   Bob launches, takes the cloud's
   Cat launches, takes the cloud's
   Cat exits
+
+#367 选了「备份」的设备落后了，云端正好有两份最新：页面上列的是哪一份，按下去拿到的就是哪一份
+Ann: Steam sky
+Bob: Steam sky
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Cat plays c3
+  Cat exits
+  Ann looks
+  Ann answers the page, takes the cloud's
+  Ann looks

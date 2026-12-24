@@ -18,7 +18,7 @@ use ludonimbus_core::played::Sitting;
 use ludonimbus_core::snapshot::{self, SnapshotSummary, Trigger};
 use ludonimbus_core::steam::{self, WrapperHealth};
 use ludonimbus_core::steamcloud::{self, Polled, State, SteamHands};
-use ludonimbus_core::sync::{self, Ctx, Kept, Outcome, Resolution, Skip, Terms};
+use ludonimbus_core::sync::{self, Ctx, Kept, Outcome, Resolution, Seen, Skip, Status, Terms};
 use ludonimbus_core::{catchup, paths, pause, state, vdf};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -2893,6 +2893,77 @@ fn an_old_save_on_a_device_that_only_backs_up_replaces_nothing() {
         line_now.push((kept, true));
         assert_eq!(line(&a, &key), (line_now, 0));
     }
+}
+
+/// The page of a game that is only backed up here shows one of the cloud's
+/// newest versions: the one that goes on from these saves, or is them. What
+/// the user chooses there is done, though the other devices would be asked
+/// about another one. So it is with files that are missing here: they are
+/// written back, or given up.
+#[test]
+fn what_the_page_shows_can_be_chosen() {
+    let (_one, tmp, _) = bench();
+    let store = Logged::default();
+    // The game keeps saves in a folder of its own too.
+    let profile = |name: &str| tmp.path().join(format!("profile {name}"));
+    let [a, b, c] = ["A", "B", "C"].map(|name| {
+        let d = Device::new(tmp.path(), &store, name);
+        d.add();
+        write(&profile(name).join("profile.dat"), "the profile");
+        games::update_game(KEY, |g| {
+            g.saves.push("{profile}/**".into());
+            g.roots.insert("profile".into(), profile(name).to_string_lossy().into_owned());
+            Ok(())
+        })
+        .unwrap();
+        d
+    });
+    let page = |d: &Device| {
+        let page = sync::check(&d.ctx(), &d.entry());
+        (page.status, Seen { cloud: page.head.unwrap().id, local: page.local_hash.unwrap() })
+    };
+    let newest = |d: &Device| d.versions().into_iter().filter(|v| v.head).map(|v| v.id).collect::<Vec<_>>();
+
+    // B goes on from what A has, C from nothing that is in the cloud.
+    a.activate();
+    uploaded(a.play("a1"));
+    b.activate();
+    b.steam.save("slot1.sav", "a1");
+    let on = uploaded(b.play("b2"));
+    c.activate();
+    c.steam.save("slot1.sav", "c3");
+    let beside = uploaded(c.sync());
+    a.activate();
+    assert_eq!(newest(&a), [on.clone(), beside.clone()]);
+    let (status, shown) = page(&a);
+    assert_eq!((status, &shown.cloud), (Status::CloudNewer, &on));
+    assert!(matches!(a.sync_with(Resolution::UseCloud(Some(shown))), Outcome::Pulled { id, .. } if id == on));
+    assert_eq!((a.steam.read_save("slot1.sav").unwrap().as_str(), page(&a).0), ("b2", Status::Synced));
+
+    // One of the folders is gone.
+    let missing = || {
+        fs::remove_dir_all(profile("A")).unwrap();
+        let (status, shown) = page(&a);
+        assert_eq!((status, &shown.cloud), (Status::SavesMissing, &on));
+        Some(shown)
+    };
+    assert!(matches!(a.sync_with(Resolution::UseCloud(missing())), Outcome::Pulled { id, .. } if id == on));
+    assert!(profile("A").join("profile.dat").is_file());
+    assert_eq!(page(&a).0, Status::Synced);
+    let without = uploaded(a.sync_with(Resolution::UseLocal(missing())));
+    assert_eq!((page(&a).0, a.files_of(&without).len()), (Status::Synced, 1));
+    assert_eq!(newest(&a), [beside, without.clone()]);
+
+    // Chosen without saying which: what the page shows, and where that is what
+    // is here already, the other one.
+    c.activate();
+    c.steam.save("slot1.sav", "c5");
+    let beside = uploaded(c.sync());
+    b.activate();
+    assert_eq!((newest(&b), page(&b).1.cloud), (vec![without.clone(), beside], without.clone()));
+    assert!(matches!(b.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { id, .. } if id == without));
+    let last = uploaded(b.sync_with(Resolution::UseLocal(None)));
+    assert_eq!(newest(&b), [last]);
 }
 
 /// Where the saves are when nothing else knows: the files Steam notes it
