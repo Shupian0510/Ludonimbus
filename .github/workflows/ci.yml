@@ -1,0 +1,44 @@
+name: CI
+
+# Throwaway branch for #360, never to be merged: how long the lock file in
+# front of the database of the trial takes on Windows, and where the time
+# goes, with the virus scanner off and on. Nothing of the product runs here.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lock-file:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cargo build --release --manifest-path locktime/Cargo.toml --target-dir target
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --release --manifest-path dbtrial/Cargo.toml --target-dir target
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\dbtrial" | Out-Null
+          Copy-Item target\release\*.exe "$env:LOCALAPPDATA\dbtrial"
+      - name: Machine
+        run: |
+          Get-ComputerInfo | Format-List OsName, OsVersion, WindowsVersion, CsNumberOfLogicalProcessors
+          Get-Volume -DriveLetter C | Format-List FileSystemType, Size
+          Get-MpComputerStatus | Format-List AMRunningMode, AMServiceEnabled, RealTimeProtectionEnabled, OnAccessProtectionEnabled, BehaviorMonitorEnabled, IsTamperProtected
+          Get-MpPreference | Format-List DisableRealtimeMonitoring, ExclusionPath
+      - name: Scanner off
+        run: ./run.ps1 off
+      - name: Turn it on
+        run: |
+          Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false
+          (Get-MpPreference).ExclusionPath | ForEach-Object { Remove-MpPreference -ExclusionPath $_ }
+          foreach ($i in 1..60) { if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { break }; Start-Sleep 1 }
+          Get-MpComputerStatus | Format-List AMRunningMode, RealTimeProtectionEnabled, OnAccessProtectionEnabled, BehaviorMonitorEnabled
+          Get-MpPreference | Format-List DisableRealtimeMonitoring, ExclusionPath
+          Start-Sleep 20
+      - name: Scanner on
+        run: ./run.ps1 on

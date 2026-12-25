@@ -1,0 +1,17 @@
+[package]
+name = "dbtrial"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+blake3 = "1"
+rand = "0.8"
+rusqlite = { version = "0.44", features = ["bundled", "backup"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
