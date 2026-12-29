@@ -6,10 +6,15 @@ name: CI
 # wrong. Only with files of its own.
 on:
   workflow_dispatch:
+    inputs:
+      what:
+        description: how-long, all-right or both
+        default: both
 permissions:
   contents: read
 jobs:
   how-long:
+    if: inputs.what != 'all-right'
     runs-on: windows-2025
     timeout-minutes: 40
     defaults:
@@ -31,7 +36,7 @@ jobs:
           Get-MpComputerStatus | Format-List AMRunningMode, AMServiceEnabled, RealTimeProtectionEnabled, OnAccessProtectionEnabled, BehaviorMonitorEnabled, IsTamperProtected
           Get-MpPreference | Format-List DisableRealtimeMonitoring, ExclusionPath
       - name: Scanner off
-        run: ./time.ps1 off
+        run: ./time.ps1 off short
       - name: Turn it on
         run: |
           Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false
@@ -41,8 +46,9 @@ jobs:
           Get-MpPreference | Format-List DisableRealtimeMonitoring, ExclusionPath
           Start-Sleep 20
       - name: Scanner on
-        run: ./time.ps1 on
+        run: ./time.ps1 on short
   all-right:
+    if: inputs.what != 'how-long'
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:

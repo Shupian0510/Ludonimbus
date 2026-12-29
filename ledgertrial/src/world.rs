@@ -118,6 +118,50 @@ fn old_now(path: &Path) -> Result<Value> {
     old_file(path)
 }
 
+/// Whether a name is the one looked for, without keeping it.
+struct Named<'a>(&'a str);
+impl<'de> serde::de::DeserializeSeed<'de> for Named<'_> {
+    type Value = bool;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<bool, D::Error> {
+        d.deserialize_str(self)
+    }
+}
+impl serde::de::Visitor<'_> for Named<'_> {
+    type Value = bool;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a name")
+    }
+    fn visit_str<E>(self, s: &str) -> Result<bool, E> {
+        Ok(s == self.0)
+    }
+}
+/// What an old file says of one game. All the others are read through, not kept: so it is still noticed when the file is damaged.
+struct Picked<'a>(&'a str);
+impl<'de> serde::de::Visitor<'de> for Picked<'_> {
+    type Value = Option<Value>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("the games")
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Self::Value, A::Error> {
+        let mut out = None;
+        while let Some(it_is) = m.next_key_seed(Named(self.0))? {
+            if it_is {
+                out = Some(m.next_value()?);
+            } else {
+                m.next_value::<serde::de::IgnoredAny>()?;
+            }
+        }
+        Ok(out)
+    }
+}
+fn pick(path: &Path, g: &str) -> Result<Option<Value>> {
+    let b = read(path)?;
+    let mut d = serde_json::Deserializer::from_slice(&b);
+    let v = serde::Deserializer::deserialize_map(&mut d, Picked(g))?;
+    d.end()?;
+    Ok(v)
+}
+
 /// About as long as a record with thirty versions in it (design 2.2: 300 bytes each).
 fn past(n: u64) -> Value {
     Value::Array((0..30).map(|i| json!({ "n": n.saturating_sub(i), "print": format!("{:064x}", n * 31 + i), "by": 3, "from": n.saturating_sub(i + 1), "came": "played", "at": "2026-12-24T04:00:00Z", "parts": { "saves": format!("{:064x}", n * 17 + i) }, "out": [] })).collect())
@@ -177,6 +221,12 @@ impl World {
     pub fn old(&self, g: &str) -> Result<Old> {
         let (s, c) = (old_now(&self.state())?, old_now(&self.config())?);
         Ok(Old { last: s[g]["last"].as_u64(), follows: c[g]["follows"].as_u64(), sure: s[g]["unknown"].is_null(), rev: s[g]["ledger"].as_u64() })
+    }
+
+    /// The same, and only this game picked out of the two files. Damaged or gone: read again as above.
+    pub fn old_picked(&self, g: &str) -> Result<Old> {
+        let (Ok(Some(s)), Ok(Some(c))) = (pick(&self.state(), g), pick(&self.config(), g)) else { return self.old(g) };
+        Ok(Old { last: s["last"].as_u64(), follows: c["follows"].as_u64(), sure: s["unknown"].is_null(), rev: s["ledger"].as_u64() })
     }
 
     /// What 1.1.1 does when it notes a version: it knows nothing of the records, and what it doesn't know in state.json
@@ -387,7 +437,12 @@ impl World {
 
     /// What the places say now: the queue, the record, state.json, config.json.
     pub fn says(&self, g: &str) -> Result<Vec<u64>> {
-        let old = self.old(g)?;
+        self.say(g, self.old(g)?)
+    }
+    pub fn says_picked(&self, g: &str) -> Result<Vec<u64>> {
+        self.say(g, self.old_picked(g)?)
+    }
+    fn say(&self, g: &str, old: Old) -> Result<Vec<u64>> {
         let none = || anyhow!("the old files say nothing of {g}");
         let mut v = vec![self.queued(g)?];
         if self.way != Way::Files {

@@ -130,7 +130,7 @@ fn main() -> Result<()> {
         "who" => who::who(),
         "fill" => fill::fill(n(1)),
         "time" => time::time(Way::parse(s(1)), n(2)),
-        "open" => time::open(Path::new(s(2)), Way::parse(s(1)), s(3)),
+        "open" => time::open(Path::new(s(2)), Way::parse(s(1)), s(3), a.get(4).is_some_and(|x| x == "picked")),
         _ => {
             println!("SQLite {}, step 3a's module at {}", rusqlite::version(), include_str!("../3a-commit.txt").trim());
             Ok(())
