@@ -38,6 +38,12 @@ fn plan() -> (Do, u64) {
     })
 }
 
+/// Whether something is to go wrong, or the changes are counted.
+pub fn watching() -> bool {
+    static W: OnceLock<bool> = OnceLock::new();
+    *W.get_or_init(|| plan().0 != Do::Nothing || std::env::var_os("COUNT").is_some())
+}
+
 pub fn tell() {
     if let Some(p) = std::env::var_os("COUNT") {
         let _ = std::fs::write(p, format!("{} {}", COUNT.load(Ordering::SeqCst), SYNCS.load(Ordering::SeqCst)));
@@ -176,23 +182,29 @@ unsafe extern "C" fn delete(v: *mut ffi::sqlite3_vfs, name: *const c_char, dir: 
     if step(false).is_err() { ffi::SQLITE_IOERR_DELETE } else { (*b).xDelete.unwrap()(b, name, dir) }
 }
 
-/// The VFS that counts, over the one called `base` ("" is the usual one). Its name.
-pub fn vfs(base: &str) -> &'static str {
-    static USUAL: OnceLock<&'static str> = OnceLock::new();
-    static NONE: OnceLock<&'static str> = OnceLock::new();
-    (if base.is_empty() { &USUAL } else { &NONE }).get_or_init(|| unsafe {
-        let (name, c) = (format!("steps-{base}"), CString::new(base).unwrap());
-        assert_eq!(ffi::sqlite3_initialize(), ffi::SQLITE_OK);
-        let b = ffi::sqlite3_vfs_find(if base.is_empty() { std::ptr::null() } else { c.as_ptr() });
-        assert!(!b.is_null(), "no VFS {base}");
-        let mut v = *b;
-        v.szOsFile = (*b).szOsFile + std::mem::size_of::<Ours>() as c_int;
-        v.pNext = std::ptr::null_mut();
-        v.zName = CString::new(name.clone()).unwrap().into_raw();
-        v.pAppData = b.cast();
-        v.xOpen = Some(open);
-        v.xDelete = Some(delete);
-        assert_eq!(ffi::sqlite3_vfs_register(Box::leak(Box::new(v)), 0), ffi::SQLITE_OK);
-        Box::leak(name.into_boxed_str())
-    })
+/// From now on whatever SQLite writes goes through here: ours takes the place of the usual VFS, and of the one without locks, under their names, so
+/// that the module that opens the database needn't know. Not when nothing is to go wrong: then it is as in the product.
+pub fn install() {
+    if !watching() {
+        return;
+    }
+    for base in ["", if cfg!(windows) { "win32-none" } else { "unix-none" }] {
+        unsafe {
+            assert_eq!(ffi::sqlite3_initialize(), ffi::SQLITE_OK);
+            let name = CString::new(base).unwrap();
+            let b = ffi::sqlite3_vfs_find(if base.is_empty() { std::ptr::null() } else { name.as_ptr() });
+            assert!(!b.is_null(), "no VFS {base}");
+            if !base.is_empty() {
+                assert_eq!(ffi::sqlite3_vfs_unregister(b), ffi::SQLITE_OK);
+            }
+            let mut v = *b;
+            v.szOsFile = (*b).szOsFile + std::mem::size_of::<Ours>() as c_int;
+            v.pNext = std::ptr::null_mut();
+            v.zName = if base.is_empty() { c"steps".as_ptr() } else { (*b).zName };
+            v.pAppData = b.cast();
+            v.xOpen = Some(open);
+            v.xDelete = Some(delete);
+            assert_eq!(ffi::sqlite3_vfs_register(Box::leak(Box::new(v)), c_int::from(base.is_empty())), ffi::SQLITE_OK);
+        }
+    }
 }

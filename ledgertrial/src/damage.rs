@@ -1,37 +1,19 @@
 //! The database or the old files are damaged, lost or put back as they were earlier, in every way that comes to mind.
 //! For each game after that: its record as it was, or rebuilt from the old files and marked as unsure (asks once).
 //! Never: a wrong one taken for right.
-use crate::store::{Mode, Row, Trouble};
-use crate::world::{key, lock, old_file, said, Way, World};
+use crate::store::Row;
+use crate::world::{key, old_file, said, Way, World};
 use crate::{copy, fresh};
 use anyhow::Result;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use std::collections::BTreeMap;
 
-/// What mending does: nothing unless the content is damaged. Only one program at a time, and it looks again first.
+/// Mends the records when they are damaged, with the module's own function. It goes by what the old files know of each game.
 pub fn mend(w: &World) -> Result<&'static str> {
-    let s = w.store();
-    match s.check() {
-        Err(Trouble::Broken(_)) => {}
-        Ok(()) => return Ok("whole"),
-        Err(t) => return Err(said(t)),
-    }
-    let _held = lock(&w.dir.join("sync.db.mend"))?;
-    match s.check() {
-        Err(Trouble::Broken(_)) => {}
-        Ok(()) => return Ok("mended by another program"),
-        Err(t) => return Err(said(t)),
-    }
     let state = old_file(&w.state())?;
-    let keys: Vec<String> = state.as_object().unwrap().keys().cloned().collect();
-    // One that is older than what the old files say was written since is no use.
-    let rows: Vec<(String, Row)> = s.salvage(&keys).into_iter().filter(|(k, r)| state[k]["ledger"].as_u64().is_none_or(|n| r.rev >= n)).collect();
-    // Kept to look at. No connection is open in this program: closing a second one would drop its locks.
-    std::fs::copy(&s.path, s.path.with_extension("db.broken"))?;
-    s.replace(&rows).map_err(said)?;
-    s.check().map_err(said)?;
-    Ok("mended")
+    let known = state.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v["ledger"].as_u64().unwrap_or(0))).collect();
+    Ok(if w.store().mend(&known).map_err(said)? { "mended" } else { "whole" })
 }
 
 /// The files at one moment, and what was true then.
@@ -43,8 +25,8 @@ struct Then {
 }
 
 fn now(w: &World) -> Result<Then> {
-    let truth = w.store().all().map_err(said)?.into_iter().map(|(k, r)| (k, r.unwrap())).collect();
-    Ok(Then { db: std::fs::read(w.store().path)?, state: std::fs::read(w.state())?, config: std::fs::read(w.config())?, truth })
+    let truth = w.store().all().map_err(said)?;
+    Ok(Then { db: std::fs::read(w.store().path())?, state: std::fs::read(w.state())?, config: std::fs::read(w.config())?, truth })
 }
 
 type Break = fn(&mut StdRng, &[u8], &[u8]) -> Option<Vec<u8>>;
@@ -76,7 +58,7 @@ const OLD: &[(&str, bool, Break)] = &[
 
 pub fn damage(games: usize, times: usize) -> Result<()> {
     let start = fresh("start");
-    let w = World::new(&start, Way::Db(Mode::Truncate));
+    let w = World::new(&start, Way::Ledger);
     w.make(games)?;
     let mut rng = StdRng::seed_from_u64(7);
     // Every other game has its versions sent at once: nothing in the queue tells of them.
@@ -115,7 +97,7 @@ pub fn damage(games: usize, times: usize) -> Result<()> {
         let (mut noticed, mut kept, mut look, mut as_new, mut rebuilt, mut then, mut wrong, mut failed) = (0, 0, 0, 0, 0, 0, 0, 0);
         for _ in 0..n {
             copy(&start, &dir);
-            let w = World::new(&dir, Way::Db(Mode::Truncate));
+            let w = World::new(&dir, Way::Ledger);
             let mut last: BTreeMap<String, u64> = t3.truth.iter().map(|(k, r)| (k.clone(), r.record["last"].as_u64().unwrap())).collect();
             let mut by_old = |g: &[usize]| -> Result<()> {
                 for i in g {
@@ -129,7 +111,7 @@ pub fn damage(games: usize, times: usize) -> Result<()> {
             };
             by_old(before)?;
             let mut r = StdRng::seed_from_u64(rng.gen());
-            for (p, b) in [w.store().path, w.state(), w.config()].iter().zip(tell(&mut r)) {
+            for (p, b) in [w.store().path(), w.state(), w.config()].iter().zip(tell(&mut r)) {
                 match b {
                     Some(b) if b == b"-gone-" => std::fs::remove_file(p)?,
                     Some(b) => std::fs::write(p, b)?,
@@ -238,14 +220,14 @@ fn journal(start: &std::path::Path, dir: &std::path::Path, g: &str) -> Result<us
         let (mut times, mut left, mut noticed, mut rebuilt, mut wrong, mut failed) = (0, 0, 0, 0, 0, 0);
         for k in 1.. {
             copy(start, dir);
-            let w = World::new(dir, Way::Db(Mode::Truncate));
+            let w = World::new(dir, Way::Ledger);
             let truth: BTreeMap<String, Row> = now(&w)?.truth;
-            let o = crate::with_fault("db-truncate", dir, g, &["once"], "end", k).output()?;
+            let o = crate::with_fault("ledger", dir, g, &["once"], "end", k).output()?;
             if o.status.success() {
                 break;
             }
             times += 1;
-            let j = w.store().path.with_extension("db-journal");
+            let j = w.store().path().with_extension("db-journal");
             let b = std::fs::read(&j).unwrap_or_default();
             left += usize::from(!b.is_empty());
             match what {

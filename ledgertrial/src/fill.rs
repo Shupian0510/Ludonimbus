@@ -1,5 +1,5 @@
 //! A disk that is really full, to the last byte. WHERE has to be on a small disk of its own.
-use crate::store::{Mode, Trouble};
+use crate::store::Trouble;
 use crate::world::{key, Way, World};
 use crate::{fresh, look, Seen};
 use anyhow::{bail, Result};
@@ -27,7 +27,7 @@ fn take_all(p: &Path) -> Result<u64> {
 
 pub fn fill(games: usize) -> Result<()> {
     let dir = fresh("fill");
-    let w = World::new(&dir, Way::Db(Mode::Truncate));
+    let w = World::new(&dir, Way::Ledger);
     w.make(games)?;
     let (mut seen, mut said, mut read, mut not_read) = (Seen::default(), std::collections::BTreeMap::new(), 0, 0);
     let filler = dir.join("filler");

@@ -1,9 +1,9 @@
-//! What one operation writes, in three ways: today's three files, one file per game, one database.
+//! What one operation writes, in two ways: today's three files, or the records of step 3a (`ledger`) and then today's files after them.
 //! The operation is always the same: a new save version is made, and has to be noted.
 use crate::lock::{hold, Held, No};
 use crate::steps::{step, synced};
-use crate::store::{Locks, Mode, Row, Store, Trouble};
-use anyhow::{anyhow, bail, Context, Result};
+use crate::store::{Row, Store, Trouble};
+use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Map, Value};
 use std::fs::File;
 use std::io::Write;
@@ -12,16 +12,15 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Way {
     Files,
-    PerGame,
-    Db(Mode),
+    Ledger,
 }
 
 impl Way {
     pub fn parse(s: &str) -> Way {
         match s {
             "files" => Way::Files,
-            "pergame" => Way::PerGame,
-            _ => Way::Db(Mode::parse(s.strip_prefix("db-").unwrap_or(s)).expect("way")),
+            "ledger" => Way::Ledger,
+            _ => panic!("{s}: files or ledger"),
         }
     }
 }
@@ -29,8 +28,6 @@ impl Way {
 pub struct World {
     pub dir: PathBuf,
     pub way: Way,
-    /// How long another program that is writing is waited for.
-    pub wait: std::time::Duration,
 }
 
 fn wait_of(name: &str, else_ms: u64) -> std::time::Duration {
@@ -90,12 +87,6 @@ pub fn lock(path: &Path) -> Result<Held> {
     })
 }
 
-/// Whether the file system knows locks, by a try: what decided how the database was opened until 24 December.
-fn os_locks(dir: &Path) -> bool {
-    let probe = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(dir.join("state.lock.guard"));
-    std::env::var_os("NO_LOCKS").is_none() && probe.is_ok_and(|f| !matches!(f.try_lock_shared(), Err(std::fs::TryLockError::Error(_))))
-}
-
 pub fn read_json(path: &Path) -> Result<Value> {
     serde_json::from_slice(&read(path).with_context(|| path.display().to_string())?).with_context(|| path.display().to_string())
 }
@@ -150,16 +141,11 @@ pub struct Old {
 
 impl World {
     pub fn new(dir: &Path, way: Way) -> World {
-        World { dir: dir.to_path_buf(), way, wait: wait_of("DB_WAIT", 10_000) }
+        World { dir: dir.to_path_buf(), way }
     }
     pub fn store(&self) -> Store {
-        let Way::Db(m) = self.way else { panic!("no database this way") };
-        let mut s = Store::new(&self.dir, m);
-        s.wait = self.wait;
-        if std::env::var("LOCKS").as_deref() == Ok("either") {
-            s.locks = Locks::Either { none: !os_locks(&self.dir) };
-        }
-        s
+        assert!(self.way == Way::Ledger, "no records this way");
+        Store::new(&self.dir)
     }
     pub fn state(&self) -> PathBuf {
         self.dir.join("state.json")
@@ -170,12 +156,9 @@ impl World {
     fn waiting(&self, g: &str, n: u64) -> PathBuf {
         self.dir.join("pending").join(g).join(format!("{n}.json"))
     }
-    fn one(&self, g: &str) -> PathBuf {
-        self.dir.join("ledger").join(format!("{g}.json"))
-    }
 
     pub fn make(&self, games: usize) -> Result<()> {
-        std::fs::create_dir_all(self.dir.join("ledger"))?;
+        std::fs::create_dir_all(&self.dir)?;
         let (mut s, mut c) = (Map::new(), Map::new());
         for i in 0..games {
             let g = key(i);
@@ -220,13 +203,6 @@ impl World {
         Ok(n)
     }
 
-    /// Whether the records are from before what the old files say: an older copy of the database was put in its place.
-    pub fn put_back(&self) -> Result<bool> {
-        let Way::Db(_) = self.way else { return Ok(false) };
-        let s = old_now(&self.state())?;
-        Ok(self.store().revs().map_err(said)?.iter().any(|(k, r)| s[k]["ledger"].as_u64().is_some_and(|x| *r < x)))
-    }
-
     fn write_old(&self, g: &str, n: u64, sure: bool, rev: Option<u64>) -> Result<()> {
         for (path, l, field) in [(self.state(), "state.lock", "last"), (self.config(), "config.lock", "follows")] {
             let _held = lock(&self.dir.join(l))?;
@@ -261,39 +237,21 @@ impl World {
     /// Something that only the record knows: a place is missing, saves are about to be replaced. The old files first
     /// follow, then it goes on.
     pub fn tell(&self, g: &str, f: impl FnOnce(&mut Value)) -> Result<()> {
-        let mut rec = self.record(g)?.ok_or_else(|| anyhow!("no record of {g}"))?.record;
+        let Row { rev, record: mut rec } = self.record(g)?.ok_or_else(|| anyhow!("no record of {g}"))?;
         let n = rec["last"].as_u64().unwrap();
         f(&mut rec);
         let sure = Self::sure(&rec);
-        let rev = self.set(g, rec)?;
+        let rev = self.set(g, Some(rev), &rec)?;
         self.write_old(g, n, sure, Some(rev))
     }
 
     fn record(&self, g: &str) -> Result<Option<Row>> {
-        match self.way {
-            Way::Files => Ok(None),
-            Way::PerGame => match std::fs::read(self.one(g)) {
-                Ok(b) => {
-                    let v: Value = serde_json::from_slice(&b).map_err(|e| anyhow!("BROKEN {g}: {e}"))?;
-                    Ok(Some(Row { rev: v["rev"].as_u64().unwrap_or(0), record: v["record"].clone() }))
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(e.into()),
-            },
-            Way::Db(_) => self.store().read(g).map_err(said),
-        }
+        self.store().read(g).map_err(said)
     }
 
-    fn set(&self, g: &str, record: Value) -> Result<u64> {
-        match self.way {
-            Way::Files => bail!("no record this way"),
-            Way::PerGame => {
-                let rev = self.record(g)?.map_or(0, |r| r.rev) + 1;
-                replace(&self.one(g), json!({ "rev": rev, "record": record }).to_string().as_bytes())?;
-                Ok(rev)
-            }
-            Way::Db(_) => Ok(self.store().change(g, |_| Some(record)).map_err(said)?.unwrap().rev),
-        }
+    /// `was`: the number of the row it was made from. Says the new one.
+    fn set(&self, g: &str, was: Option<u64>, record: &Value) -> Result<u64> {
+        self.store().write(g, was, 0, record).map_err(said)
     }
 
     pub fn queued(&self, g: &str) -> Result<u64> {
@@ -322,21 +280,10 @@ impl World {
         }
         let mut did = "nothing";
         let old = self.old(g)?;
-        // An older copy of the database was put back: of no game it is certain that its place wasn't missing meanwhile.
-        if self.put_back()? {
-            let s = self.store();
-            for (k, _) in s.revs().map_err(said)? {
-                s.change(&k, |r| {
-                    let mut rec = r?.record;
-                    let again = rec["gone"] != true;
-                    rec["gone"] = true.into();
-                    again.then_some(rec)
-                })
-                .map_err(said)?;
-            }
-        }
         let row = match self.record(g)? {
-            // The old files know of a later one than this: it is from an older copy.
+            // The old files know of a later one than this: it is from an older copy of the database. Only this record is made
+            // anew, no other one is touched: a write gives a record a number of today, and one that is out of date would
+            // look as if it were the latest (the first form of this wrote "its place may have been missing" into all).
             Some(r) if old.rev.is_none_or(|x| r.rev >= x) => r,
             lost => {
                 // The first time, or lost. The old file says which: `ledger` is only there when this version wrote last.
@@ -344,16 +291,13 @@ impl World {
                 let last = old.last.or(old.follows).unwrap_or(0).max(self.queued(g)?);
                 let rec = json!({ "last": last, "waits": null, "doing": null, "unsure": unsure, "here": past(last), "mirror": { "was": last, "to": null } });
                 // Goes on counting from the higher one, or the old files would still know of a later one.
-                let mut rev = self.set(g, rec.clone())?;
-                while old.rev.is_some_and(|x| rev < x) {
-                    rev = self.set(g, rec.clone())?;
-                }
+                let rev = self.store().write(g, lost.map(|r| r.rev), old.rev.unwrap_or(0), &rec).map_err(said)?;
                 // From now on the old files say that there is a record.
                 self.write_old(g, last, !unsure, Some(rev))?;
                 return Ok(if unsure { "rebuilt" } else { "taken over" });
             }
         };
-        let mut rec = row.record;
+        let Row { mut rev, record: mut rec } = row;
         if let Some(n) = rec["doing"]["store"].as_u64() {
             if self.waiting(g, n).is_file() {
                 rec["last"] = n.into();
@@ -362,7 +306,7 @@ impl World {
                 rec["mirror"]["to"] = n.into();
             }
             rec["doing"] = Value::Null;
-            self.set(g, rec.clone())?;
+            rev = self.set(g, Some(rev), &rec)?;
             did = "halfway, put right";
         }
         // One in the queue that the record doesn't know: 1.1.1 put it there, or the record is from before it.
@@ -376,7 +320,7 @@ impl World {
                 rec["unsure"] = true.into();
             }
             let sure = Self::sure(&rec);
-            let rev = self.set(g, rec)?;
+            let rev = self.set(g, Some(rev), &rec)?;
             self.write_old(g, top, sure, Some(rev))?;
             return Ok("one more in the queue, taken in");
         }
@@ -400,19 +344,18 @@ impl World {
             rec["here"] = past(n);
             rec["mirror"] = json!({ "was": n, "to": null });
             let sure = Self::sure(&rec);
-            let rev = self.set(g, rec)?;
+            let rev = self.set(g, Some(rev), &rec)?;
             self.write_old(g, n, sure, Some(rev))?;
             return Ok("1.1.1 was here, taken in");
         }
         // The doubt in the old file outlives the number, which 1.1.1 drops: then the record is from an older copy.
         if old.rev.is_none() && old.last.is_some() && (!old.sure || back) && sure {
             rec["unsure"] = true.into();
-            let rev = self.set(g, rec)?;
+            let rev = self.set(g, Some(rev), &rec)?;
             self.write_old(g, want, false, Some(rev))?;
             return Ok("in doubt, as the old file says");
         }
         // In every other case the record is right: a write was cut off, or an older file was put back, or it is gone.
-        let rev = self.record(g)?.unwrap().rev;
         self.write_old(g, want, sure, Some(rev))?;
         Ok(if did == "nothing" { "old files behind, put right" } else { did })
     }
@@ -424,13 +367,13 @@ impl World {
             replace(&self.waiting(g, n), version.as_bytes())?;
             return self.write_old(g, n, true, None);
         }
-        let mut rec = self.record(g)?.ok_or_else(|| anyhow!("no record of {g}"))?.record;
+        let Row { rev, record: mut rec } = self.record(g)?.ok_or_else(|| anyhow!("no record of {g}"))?;
         // The old files are as they were to be: that is noted along, not with a write of its own.
         if let Some(to) = rec["mirror"]["to"].as_u64() {
             rec["mirror"] = json!({ "was": to, "to": null });
         }
         rec["doing"] = json!({ "store": n });
-        self.set(g, rec.clone())?;
+        let rev = self.set(g, Some(rev), &rec)?;
         replace(&self.waiting(g, n), version.as_bytes())?;
         rec["doing"] = Value::Null;
         rec["last"] = n.into();
@@ -438,7 +381,7 @@ impl World {
         rec["here"] = past(n);
         rec["mirror"]["to"] = n.into();
         let sure = Self::sure(&rec);
-        let rev = self.set(g, rec)?;
+        let rev = self.set(g, Some(rev), &rec)?;
         self.write_old(g, n, sure, Some(rev))
     }
 

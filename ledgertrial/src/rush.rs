@@ -1,5 +1,4 @@
 //! Several programs work with the records at the same time: how long does one of them wait for the others?
-use crate::store::Mode;
 use crate::world::{key, said, Way, World};
 use crate::{fresh, me, say};
 use anyhow::Result;
@@ -12,11 +11,13 @@ use std::time::{Duration, Instant};
 pub fn one(dir: &Path, g: &str) -> Result<()> {
     let ms = |k: &str| std::env::var(k).unwrap().parse::<u64>().unwrap();
     let (pause, end) = (Duration::from_millis(ms("PAUSE")), Instant::now() + Duration::from_secs(ms("SECONDS")));
-    let s = World::new(dir, Way::Db(Mode::Truncate)).store();
+    let s = World::new(dir, Way::Ledger).store();
     let mut took = Vec::new();
+    let mut r = s.read(g).map_err(said)?.unwrap();
     while Instant::now() < end {
+        r.record["time"] = took.len().into();
         let t = Instant::now();
-        s.change(g, |r| Some(r.unwrap().record)).map_err(said)?;
+        r.rev = s.write(g, Some(r.rev), 0, &r.record).map_err(said)?;
         took.push(t.elapsed().as_micros().to_string());
         std::thread::sleep(pause);
     }
@@ -26,9 +27,9 @@ pub fn one(dir: &Path, g: &str) -> Result<()> {
 
 pub fn queue(programs: usize, pause: u64, seconds: u64) -> Result<()> {
     let dir = fresh("queue");
-    World::new(&dir, Way::Db(Mode::Truncate)).make(100)?;
+    World::new(&dir, Way::Ledger).make(100)?;
     let kids: Vec<_> = (0..programs)
-        .map(|i| Command::new(me()).args(["in-queue", "db-truncate", dir.to_str().unwrap(), &key(i)]).env("PAUSE", pause.to_string()).env("SECONDS", seconds.to_string()).stdout(Stdio::piped()).spawn().unwrap())
+        .map(|i| Command::new(me()).args(["in-queue", "ledger", dir.to_str().unwrap(), &key(i)]).env("PAUSE", pause.to_string()).env("SECONDS", seconds.to_string()).stdout(Stdio::piped()).spawn().unwrap())
         .collect();
     let mut all = Vec::new();
     for mut k in kids {

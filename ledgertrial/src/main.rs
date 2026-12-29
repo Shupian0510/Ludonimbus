@@ -1,35 +1,53 @@
-//! Tries for keeping the sync records of a device in one database (design 2.2, 3.1, #360).
-//!   dbtrial kill <way> <games> <times>     ended at a random moment, as often as said; what the places say after
-//!   dbtrial each <way> <games>             ended before each single change to a file, one after the other
-//!   dbtrial full|fail <way> <games>        the disk full from each such change on; one of them failing
-//!   dbtrial many <way> <programs> <times> [<without>]
-//!                                          several programs at once, one of them ended at a time; `without`: so many of
-//!                                          them find that the system has no locks, the others find that it has
-//!   dbtrial damage <games> <n>             the database or the old files damaged, gone or put back, in every way; mended
-//!   dbtrial mend <programs> <n> [<without>]
-//!                                          damaged while several programs work with it, all mend, one of them is ended
-//!   dbtrial stop <way> <games>             one program stands still in the middle of a write, what the others get
-//!   dbtrial queue <programs> <pause> <seconds>
-//!                                          how long one waits for the others when each writes every so many ms
-//!   dbtrial fill <games>                   WHERE is on a small disk of its own, which is filled to the last byte
-//!   dbtrial time <way> <games>             how long
-//!   dbtrial make|look                      used by blocktrial, which does the same on a real file system
-//!   dbtrial power <way> <operations> <n>   the power goes at any moment: n random ways of what had reached the disk.
-//!                                          Only on Linux, through io.so (io.c): beside the program, or where IO_SO says
-//! ways: files (today), pergame, db-delete, db-truncate, db-persist, db-wal
-//! EVERY=<n>     each, full, fail and stop: only every n-th change, to see quickly whether they run
-//! LOCKS=either  the way it was until 24 December: SQLite's own locks, or the lock file where a try finds none
+//! The sync records of step 3a (`src/ledger/`, as it is in the product) tried where they will run: on Windows, a Linux PC, a Steam Deck, DroidDeck.
+//! It works with files of its own in a folder of its own, and never touches a real save, a setting or a cloud drive.
+//!   who                                what a lock file can say of a program here, and which locks there are
+//!   kill <way> <games> <times>         ended at a random moment, as often as said; what the places say after
+//!   each <way> <games>                 ended before each single change to a file, one after the other
+//!   full|fail <way> <games>            the disk full from each such change on; one of them failing
+//!   many <way> <programs> <times> [<without>]
+//!                                      several programs at once, one of them ended at a time; `without`: so many of
+//!                                      them find that the system has no locks, the others find that it has
+//!   damage <games> <n>                 the database or the old files damaged, gone or put back, in every way; mended
+//!   mend <programs> <n> [<without>]    damaged while several programs work with it, all mend, one of them is ended
+//!   stop <way> <games>                 one program stands still in the middle of a write, what the others get
+//!   left <programs> <times>            what programs that were ended leave of the lock files, and who goes on after them
+//!   queue <programs> <pause> <seconds> how long one waits for the others when each writes every so many ms
+//!   fill <games>                       WHERE is on a small disk of its own, which is filled to the last byte
+//!   time <way> <games>                 how long
+//!   make|look                          used by blocktrial, which does the same on a real file system
+//!   power <way> <operations> <n>       the power goes at any moment: n random ways of what had reached the disk.
+//!                                      Only on Linux, through io.so (io.c): beside the program, or where IO_SO says
+//! ways: files (today), ledger (step 3a)
+//! WHERE=<folder>   where it works; else the folder for temporary files
+//! EVERY=<n>        each, full, fail and stop: only every n-th change, to see quickly whether they run
+//! SANDBOX=1        many, left: every second program sees no processes but its own, as in a Flatpak (needs `unshare`)
+//! NO_LOCKS, NO_GUARD   see moment.rs
+#![allow(dead_code)] // step 3a's module has more than is used here
+/// As in the product: Chinese or English. English here.
+#[macro_export]
+macro_rules! tr {
+    ($zh:literal, $en:literal $(, $arg:expr)* $(,)?) => {
+        if false { format!($zh $(, $arg)*) } else { format!($en $(, $arg)*) }
+    };
+}
 mod damage;
 mod fill;
+mod ledger;
 mod left;
 mod lock;
+mod logger;
 mod many;
 mod mending;
+mod moment;
+mod paths;
 mod power;
-mod queue;
+mod process;
+mod rush;
 mod steps;
 mod store;
 mod time;
+mod util;
+mod who;
 mod world;
 use anyhow::Result;
 use rand::Rng;
@@ -46,7 +64,7 @@ pub fn shim() -> PathBuf {
     std::env::var_os("IO_SO").map(PathBuf::from).unwrap_or_else(|| me().with_file_name("io.so"))
 }
 pub fn fresh(name: &str) -> PathBuf {
-    let d = std::env::var_os("WHERE").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join(format!("dbtrial-{}-{name}", std::process::id()));
+    let d = std::env::var_os("WHERE").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join(format!("ledgertrial-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -82,10 +100,11 @@ fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let s = |i: usize| a.get(i).map(String::as_str).unwrap_or_default();
     let n = |i: usize| s(i).parse::<usize>().expect("a number");
-    if cfg!(not(target_os = "linux")) && (s(0) == "power" || matches!(s(0), "each" | "full" | "fail" | "stop") && s(1).starts_with("db-wal")) {
-        println!("{} {}: only on Linux, it works through io.so", s(0), s(1));
+    if cfg!(not(target_os = "linux")) && s(0) == "power" {
+        println!("power: only on Linux, it works through io.so");
         return Ok(());
     }
+    steps::install();
     let or0 = |i: usize| if a.len() > i { n(i) } else { 0 };
     let done = match s(0) {
         "writer" => writer(Path::new(s(2)), Way::parse(s(1)), s(3)),
@@ -104,15 +123,16 @@ fn main() -> Result<()> {
         "mend" => mending::mending(n(1), n(2), or0(3)),
         "stop" => mending::stop(Way::parse(s(1)), n(2)),
         "worker" => mending::worker(Path::new(s(2)), s(3)),
-        "queue" => queue::queue(n(1), n(2) as u64, n(3) as u64),
-        "in-queue" => queue::one(Path::new(s(2)), s(3)),
-        "left" => left::left(n(1), n(2), or0(3)),
+        "queue" => rush::queue(n(1), n(2) as u64, n(3) as u64),
+        "in-queue" => rush::one(Path::new(s(2)), s(3)),
+        "left" => left::left(n(1), n(2)),
         "in-left" => left::one(Path::new(s(1)), n(2) as u64),
+        "who" => who::who(),
         "fill" => fill::fill(n(1)),
         "time" => time::time(Way::parse(s(1)), n(2)),
         "open" => time::open(Path::new(s(2)), Way::parse(s(1)), s(3)),
         _ => {
-            println!("SQLite {}", rusqlite::version());
+            println!("SQLite {}, step 3a's module at {}", rusqlite::version(), include_str!("../3a-commit.txt").trim());
             Ok(())
         }
     };
@@ -228,10 +248,14 @@ pub fn look(w: &World, g: &str, acked: u64, seen: &mut Seen) {
             eprintln!("{e:#}");
         }
     }
-    if let Way::Db(_) = w.way {
-        if let Err(t) = w.store().check() {
-            seen.unreadable += 1;
-            eprintln!("{t:?}");
+    if w.way == Way::Ledger {
+        // Looks at all that is in the file. When something was wrong it is mended now, and counts all the same.
+        match damage::mend(w) {
+            Ok("whole") => {}
+            other => {
+                seen.unreadable += 1;
+                eprintln!("{g}: {other:?}");
+            }
         }
     }
 }
@@ -246,9 +270,20 @@ fn look_at(w: &World, games: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// This program once more. `apart`: it sees no processes but its own, as in a Flatpak.
+pub fn another(apart: bool) -> Command {
+    if !(apart && std::env::var_os("SANDBOX").is_some()) {
+        return Command::new(me());
+    }
+    let mut c = Command::new("unshare");
+    // Ended along with `unshare`, which only waits for it.
+    c.args(["--user", "--map-current-user", "--pid", "--fork", "--mount-proc", "--kill-child"]).arg(me());
+    c
+}
+
 /// `without`: it finds that the system has no locks.
-pub fn spawn(way: &str, dir: &Path, g: &str, role: &str, without: bool) -> std::process::Child {
-    let mut c = Command::new(me());
+pub fn spawn(way: &str, dir: &Path, g: &str, role: &str, without: bool, apart: bool) -> std::process::Child {
+    let mut c = another(apart);
     c.args([role, way, dir.to_str().unwrap(), g]).stdout(Stdio::piped());
     if without {
         c.env("NO_LOCKS", "1");
@@ -259,8 +294,7 @@ pub fn spawn(way: &str, dir: &Path, g: &str, role: &str, without: bool) -> std::
 fn name(way: Way) -> String {
     match way {
         Way::Files => "files".into(),
-        Way::PerGame => "pergame".into(),
-        Way::Db(m) => format!("db-{}", format!("{m:?}").to_lowercase()),
+        Way::Ledger => "ledger".into(),
     }
 }
 
@@ -272,7 +306,7 @@ fn kill(way: Way, games: usize, times: usize) -> Result<()> {
     let mut seen = Seen::default();
     let mut done = 0;
     for _ in 0..times {
-        let mut p = spawn(&name(way), &dir, &g, "writer", false);
+        let mut p = spawn(&name(way), &dir, &g, "writer", false, false);
         let mut out = BufReader::new(p.stdout.take().unwrap());
         let mut line = String::new();
         out.read_line(&mut line)?;
@@ -305,28 +339,19 @@ pub fn with_shim(way: &str, dir: &Path, g: &str, role: &[&str], env: &[(&str, St
 }
 
 /// This program once more, and something goes wrong at its n-th change to a file: "end", "full", "fail" or "stop"
-/// (steps.rs). WAL needs memory that several programs share, which only the system's own VFS has: there io.so does it.
+/// (steps.rs).
 pub fn with_fault(way: &str, dir: &Path, g: &str, role: &[&str], what: &str, at: u64) -> Command {
     let mut c = Command::new(me());
     c.args([role[0], way, dir.to_str().unwrap(), g]).args(&role[1..]);
-    if way.starts_with("db-wal") {
-        let k = match what { "end" => "IO_KILL", "full" => "IO_FULL", "fail" => "IO_FAIL", _ => "IO_STOP" };
-        c.env("LD_PRELOAD", shim()).env("IO_ROOT", dir).env(k, at.to_string());
-    } else {
-        c.env("DO", what).env("AT", at.to_string()).env("GO", dir.join("go"));
-    }
+    c.env("DO", what).env("AT", at.to_string()).env("GO", dir.join("go"));
     c
 }
 
 /// How many changes to files the program makes this way, and how often it has the disk write.
 pub fn changes(way: &str, dir: &Path, g: &str, role: &[&str]) -> Result<(u64, u64)> {
-    let count = std::env::temp_dir().join(format!("dbtrial-{}-count", std::process::id()));
+    let count = std::env::temp_dir().join(format!("ledgertrial-{}-count", std::process::id()));
     let _ = std::fs::remove_file(&count);
-    if way.starts_with("db-wal") {
-        with_shim(way, dir, g, role, &[("IO_COUNT", count.display().to_string())]);
-    } else {
-        Command::new(me()).args([role[0], way, dir.to_str().unwrap(), g]).args(&role[1..]).env("COUNT", &count).output()?;
-    }
+    Command::new(me()).args([role[0], way, dir.to_str().unwrap(), g]).args(&role[1..]).env("COUNT", &count).output()?;
     let t = std::fs::read_to_string(&count)?;
     let _ = std::fs::remove_file(&count);
     let mut v = t.split_whitespace().map(|x| x.parse::<u64>());

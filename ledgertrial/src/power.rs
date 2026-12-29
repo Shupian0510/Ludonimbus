@@ -213,9 +213,8 @@ fn empty(dir: &Path) {
 pub fn power(way: Way, times: usize, n: usize) -> Result<()> {
     let dir = fresh("power");
     // The lock file's name can be on the disk and what it says not. Nobody else is running here, so don't wait for him.
-    if std::env::var_os("LOCK_EMPTY").is_none() {
-        std::env::set_var("LOCK_EMPTY", "5");
-    }
+    std::env::set_var("LOCK_EMPTY", "5");
+    std::env::set_var("HASTY", "1");
     World::new(&dir, way).make(12)?;
     let g = key(5);
     assert!(Command::new(crate::me()).args(["run", &name(way), dir.to_str().unwrap(), &g, "3"]).output()?.status.success());

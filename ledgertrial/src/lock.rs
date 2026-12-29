@@ -12,8 +12,6 @@
 //!                version knows this one; and after the power went the clock may be wrong, and then one waits for hours.
 //!                The same goes for the mark (`.break`) of one that was ended while it removed such a file
 //!   TOGETHER=1   all who wait for such a file remove it after the same time
-//!   KEEP=1       the lock file stays open from the moment it is made, on Windows so that nobody else can remove it; it isn't read
-//!                again when done, and removed through the handle. Without it: closed once it is written, read again, removed by name
 //!   SAME=text    a waiter goes by what is written in it only: the next one's file, just made and still empty, looks like the
 //!                empty one that was left behind, and is removed, and then two are in at once
 use crate::steps::step;
@@ -50,8 +48,6 @@ pub enum No {
 
 pub struct Held {
     path: PathBuf,
-    /// Only with KEEP: the lock file, still open.
-    open: Option<File>,
     content: String,
     guard: Option<File>,
     /// The system says that it knows no locks here of the kind that SQLite uses.
@@ -132,7 +128,7 @@ pub fn hold(path: &Path, wait: Duration) -> Result<Held, No> {
     let content = serde_json::to_string(&me).unwrap();
     let (mut failing, mut says_nothing, mut mark) = (None, Watch::default(), Watch::default());
     loop {
-        let made = step(true).and_then(|()| stays(OpenOptions::new().write(true).create_new(true)).open(path));
+        let made = step(true).and_then(|()| OpenOptions::new().write(true).create_new(true).open(path));
         match made {
             Ok(mut f) => {
                 // Empty, it would say nothing of who has it.
@@ -140,13 +136,13 @@ pub fn hold(path: &Path, wait: Duration) -> Result<Held, No> {
                     drop(f);
                     let _ = std::fs::remove_file(path);
                     if e.kind() == ErrorKind::StorageFull && guard.is_some() {
-                        return Ok(Held { path: path.to_path_buf(), open: None, content, guard, unsupported, said: false });
+                        return Ok(Held { path: path.to_path_buf(), content, guard, unsupported, said: false });
                     }
                     return Err(No::Trouble(e));
                 }
-                return Ok(Held { path: path.to_path_buf(), open: set("KEEP").then_some(f), content, guard, unsupported, said: true });
+                return Ok(Held { path: path.to_path_buf(), content, guard, unsupported, said: true });
             }
-            Err(e) if e.kind() == ErrorKind::StorageFull && guard.is_some() => return Ok(Held { path: path.to_path_buf(), open: None, content, guard, unsupported, said: false }),
+            Err(e) if e.kind() == ErrorKind::StorageFull && guard.is_some() => return Ok(Held { path: path.to_path_buf(), content, guard, unsupported, said: false }),
             Err(e) => {
                 if e.kind() != ErrorKind::AlreadyExists && !path.exists() {
                     let since = *failing.get_or_insert_with(Instant::now);
@@ -242,11 +238,7 @@ fn left_behind(path: &Path, guarded: bool, says_nothing: &mut Watch, mark: &mut 
 
 impl Drop for Held {
     fn drop(&mut self) {
-        if let Some(f) = self.open.take() {
-            if step(false).is_ok() {
-                remove(f, &self.path);
-            }
-        } else if self.said && std::fs::read_to_string(&self.path).is_ok_and(|b| b == self.content) && step(false).is_ok() {
+        if self.said && std::fs::read_to_string(&self.path).is_ok_and(|b| b == self.content) && step(false).is_ok() {
             let _ = std::fs::remove_file(&self.path);
         }
         if let Some(g) = &self.guard {
@@ -300,36 +292,4 @@ fn started(p: u32) -> Option<u64> {
         sys::CloseHandle(h);
         (ok != 0).then_some(a)
     }
-}
-
-#[cfg(windows)]
-fn stays(o: &mut OpenOptions) -> &mut OpenOptions {
-    use std::os::windows::fs::OpenOptionsExt;
-    if !set("KEEP") {
-        return o;
-    }
-    // To write and to remove; others may read it, and not remove it.
-    o.access_mode(0x4000_0000 | 0x0001_0000).share_mode(1 | 2)
-}
-#[cfg(windows)]
-fn remove(f: File, path: &Path) {
-    use std::os::windows::io::AsRawHandle;
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn SetFileInformationByHandle(h: *mut std::ffi::c_void, class: i32, info: *const std::ffi::c_void, size: u32) -> i32;
-    }
-    let flags: u32 = 1 | 2;
-    if unsafe { SetFileInformationByHandle(f.as_raw_handle() as _, 21, &flags as *const u32 as _, 4) } == 0 {
-        drop(f);
-        let _ = std::fs::remove_file(path);
-    }
-}
-#[cfg(unix)]
-fn stays(o: &mut OpenOptions) -> &mut OpenOptions {
-    o
-}
-#[cfg(unix)]
-fn remove(f: File, path: &Path) {
-    let _ = std::fs::remove_file(path);
-    drop(f);
 }

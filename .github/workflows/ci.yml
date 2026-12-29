@@ -1,16 +1,17 @@
 name: CI
 
-# Throwaway branch for #360, never to be merged: how long the lock file in
-# front of the database of the trial takes on Windows, and where the time
-# goes, with the virus scanner off and on. Nothing of the product runs here.
+# Throwaway branch for #360, never to be merged: the database for the sync
+# records (step 3a, its module as it is) on Windows. How long it takes with the
+# virus scanner off and on, and whether all is right after whatever goes
+# wrong. Only with files of its own.
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  lock-file:
+  how-long:
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 40
     defaults:
       run:
         shell: pwsh
@@ -18,12 +19,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: |
-          cargo build --release --manifest-path locktime/Cargo.toml --target-dir target
+          cargo build --release --manifest-path ledgertrial/Cargo.toml --target-dir target
           if ($LASTEXITCODE) { exit 1 }
-          cargo build --release --manifest-path dbtrial/Cargo.toml --target-dir target
-          if ($LASTEXITCODE) { exit 1 }
-          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\dbtrial" | Out-Null
-          Copy-Item target\release\*.exe "$env:LOCALAPPDATA\dbtrial"
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\ledger" | Out-Null
+          Copy-Item target\release\ledgertrial.exe "$env:LOCALAPPDATA\ledger"
+          & "$env:LOCALAPPDATA\ledger\ledgertrial.exe"
       - name: Machine
         run: |
           Get-ComputerInfo | Format-List OsName, OsVersion, WindowsVersion, CsNumberOfLogicalProcessors
@@ -31,7 +31,7 @@ jobs:
           Get-MpComputerStatus | Format-List AMRunningMode, AMServiceEnabled, RealTimeProtectionEnabled, OnAccessProtectionEnabled, BehaviorMonitorEnabled, IsTamperProtected
           Get-MpPreference | Format-List DisableRealtimeMonitoring, ExclusionPath
       - name: Scanner off
-        run: ./run.ps1 off
+        run: ./time.ps1 off
       - name: Turn it on
         run: |
           Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false
@@ -41,4 +41,20 @@ jobs:
           Get-MpPreference | Format-List DisableRealtimeMonitoring, ExclusionPath
           Start-Sleep 20
       - name: Scanner on
-        run: ./run.ps1 on
+        run: ./time.ps1 on
+  all-right:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cargo build --release --manifest-path ledgertrial/Cargo.toml --target-dir target
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\ledger" | Out-Null
+          Copy-Item target\release\ledgertrial.exe "$env:LOCALAPPDATA\ledger"
+      - name: After whatever goes wrong
+        run: ./right.ps1
