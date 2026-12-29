@@ -120,9 +120,51 @@ pub(super) struct Turn {
     pub until: Instant,
 }
 
+/// Tried on 29 December, evening: whoever writes all the time gets in again
+/// before the others have looked. `FAIR`: "" as it was, `polite` waits a moment
+/// when somebody else is waiting, `always` waits a moment whenever it had a turn
+/// just now, `kernel` (Windows) lets the system hand the lock on.
+fn fair() -> &'static str {
+    static FAIR: OnceLock<String> = OnceLock::new();
+    FAIR.get_or_init(|| std::env::var("FAIR").unwrap_or_default())
+}
+
+/// Everybody who waits for the lock of the system has this file locked,
+/// together with the others who do.
+const WAITING: &str = "sync.lock.wait";
+
+/// When this program let go of its last turn.
+static LEFT_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn waiting(dir: &Path) -> Option<File> {
+    system::stays(OpenOptions::new().write(true).create(true).truncate(false)).open(dir.join(WAITING)).ok()
+}
+
+/// Lets those in who have waited while this program had its turn.
+fn after_you(dir: &Path, look: Duration) {
+    let just_now = LEFT_AT.lock().unwrap().is_some_and(|at| at.elapsed() < look * 20);
+    let pause = just_now
+        && match fair() {
+            "always" => true,
+            "polite" => waiting(dir).is_some_and(|file| match file.try_lock() {
+                Ok(()) => {
+                    let _ = file.unlock();
+                    false
+                }
+                Err(TryLockError::WouldBlock) => true,
+                Err(TryLockError::Error(_)) => false,
+            }),
+            _ => false,
+        };
+    if pause {
+        std::thread::sleep(look * 3);
+    }
+}
+
 impl Turn {
     pub fn take(dir: &Path, patience: Patience) -> Result<Turn, No> {
         let first = dir.join(FIRST);
+        after_you(dir, patience.look);
         // What is wrong with the folder shows when its own file is made.
         let _ = std::fs::create_dir_all(dir);
         let mut wait = Wait { patience, until: Instant::now() + patience.turn, met: false, unsaid: HashMap::new() };
@@ -200,6 +242,7 @@ impl Drop for Turn {
         if let Some(guard) = &self.guard {
             let _ = guard.unlock();
         }
+        *LEFT_AT.lock().unwrap() = Some(Instant::now());
     }
 }
 
@@ -210,13 +253,23 @@ impl Drop for Turn {
 /// That is tried on this file and never on the database: letting go of it there
 /// would let go of SQLite's own (howtocorrupt.html, 2.2).
 fn lock_guard(at: &Path, wait: &mut Wait) -> Result<(Option<File>, bool), No> {
+    #[cfg(windows)]
+    if fair() == "kernel" {
+        return system::in_turn(at, wait.until);
+    }
+    let mut waits: Option<File> = None;
     let opened = moment::before(What::Write, at).and_then(|()| system::stays(OpenOptions::new().write(true).create(true).truncate(false)).open(at));
     let Ok(guard) = opened else { return Ok((None, false)) };
     let no_locks = moment::before(What::Lock, at).and_then(|()| system::try_sqlites_lock(&guard)).is_err_and(|e| unsupported(&e));
     loop {
         match moment::before(What::Lock, at).map_err(TryLockError::Error).and_then(|()| guard.try_lock()) {
             Ok(()) => return Ok((Some(guard), no_locks)),
-            Err(TryLockError::WouldBlock) => wait.again(No::Busy)?,
+            Err(TryLockError::WouldBlock) => {
+                if waits.is_none() && fair() == "polite" {
+                    waits = waiting(at.parent().unwrap()).filter(|file| file.try_lock_shared().is_ok());
+                }
+                wait.again(No::Busy)?;
+            }
             Err(TryLockError::Error(_)) => return Ok((None, no_locks)),
         }
     }
@@ -707,6 +760,41 @@ mod system {
     use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 
     pub const NO_SUCH_LOCKS: [i32; 2] = [ERROR_INVALID_FUNCTION as i32, ERROR_NOT_SUPPORTED as i32];
+
+    /// The lock of the system, handed on by the system itself: it keeps those
+    /// who wait in the order in which they came.
+    pub fn in_turn(at: &Path, until: std::time::Instant) -> Result<(Option<File>, bool), super::No> {
+        use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, ERROR_LOCK_VIOLATION};
+        use windows_sys::Win32::Storage::FileSystem::{LockFileEx, FILE_FLAG_OVERLAPPED, LOCKFILE_EXCLUSIVE_LOCK};
+        use windows_sys::Win32::System::Threading::CreateEventW;
+        use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+        let opened = stays(OpenOptions::new().write(true).create(true).truncate(false)).custom_flags(FILE_FLAG_OVERLAPPED).open(at);
+        let Ok(guard) = opened else { return Ok((None, false)) };
+        // SAFETY: the file and the event are open, `how` lives until the system is done with it.
+        unsafe {
+            let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
+            let mut how: OVERLAPPED = std::mem::zeroed();
+            how.hEvent = event;
+            let handle = guard.as_raw_handle();
+            let mut had = LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK, 0, u32::MAX, u32::MAX, &mut how) != 0;
+            let mut why = if had { 0 } else { GetLastError() };
+            if !had && (why == ERROR_IO_PENDING || why == ERROR_LOCK_VIOLATION) {
+                let left = until.saturating_duration_since(std::time::Instant::now()).as_millis() as u32;
+                if WaitForSingleObject(event, left) != WAIT_OBJECT_0 {
+                    CancelIoEx(handle, &how);
+                }
+                let mut n = 0;
+                had = GetOverlappedResult(handle, &how, &mut n, 1) != 0;
+                why = if had { 0 } else { ERROR_LOCK_VIOLATION };
+            }
+            CloseHandle(event);
+            match (had, why) {
+                (true, _) => Ok((Some(guard), false)),
+                (false, ERROR_LOCK_VIOLATION) => Err(super::No::Busy),
+                (false, code) => Ok((None, NO_SUCH_LOCKS.contains(&(code as i32)))),
+            }
+        }
+    }
 
     /// Whether there are locks here of the kind that SQLite uses. It is the one
     /// that `File::try_lock` has, too.
