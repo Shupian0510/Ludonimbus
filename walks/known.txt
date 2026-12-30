@@ -110,3 +110,4 @@ begun | group | A plays anew, and a program has seen that its saves were gone; s
 begun | taken2 | E plays anew, and a program has seen that its saves were gone; D plays, slept, and Steam put E's saves in meanwhile, which nobody saw
 begun | steam | A plays, and nobody watches; A syncs; E plays; somebody copies E's saves to A by hand, while the game is open; A plays anew, and a program has seen that its saves were gone; somebody copies E's saves to A by hand; A plays anew, and a program has seen that its saves were gone; A is put back on 1.1.1
 begun | takenold | D plays anew, and a program has seen that its saves were gone; E plays, slept, and Steam put D's saves in meanwhile, seen on waking
+begun | taken | D plays, unseen; D: the user goes back to l1; E: the user goes back to d1|l1; D syncs; Steam brings E's saves to D; D syncs; D plays anew, and a program has seen that its saves were gone

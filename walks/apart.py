@@ -523,6 +523,7 @@ def first_of(these):
 @functools.lru_cache(10000)
 def upto(n, name, m): return F((n, name, x) for x in range(1, m + 1))
 RENAMED = [0, 0]; COVERED = [0]
+AGAIN = [0]
 def anewed(n, marks, before): return RULES != "begun" and any("^<" in x and x[0].upper() == n and x not in before for x in marks)      # a program has seen, after those, that this device's saves were gone
 def counted(w, n, i):
     """The numbers of a new version on its line: those of what its list names there, and this device's next one. Has it numbers over all the newest there and doesn't name one of them, then its device counts on under another
@@ -531,9 +532,12 @@ def counted(w, n, i):
     l, marks, k, own, gone = w.v[i]; old = real(w, n); named = lambda j: w.v[j][2] <= k if j in w.v else f"#{j}" in k; has = NONE.union(*[x[1] for j, x in w.c.items() if x[0] == l and j != i and named(j)])
     top = w.by_number(l, i); cnt = w.cnt[n]; name = 0 if old else len(cnt) - 1; c = has | upto(n, name, cnt[name] + 1)
     decided = lambda h: F(x for x in w.v[h][2] - k if x[0] == "!" and x[:4] != "!off")      # what a user has decided there, and this one doesn't name
-    over = [h for h in top if w.c[h][1] <= c and not named(h)]; mine = [h for h in top if w.c[h][2][:2] == (n, name) and not named(h) and (decided(h) if COUNTS == "tags" else (n, name) in w.chose or anewed(n, marks, w.v[h][1]))]      # also where it isn't covered yet: this device's next number covers its own part, and whoever names both this and the rest covers it all
+    after_ = any(anewed(n, marks, w.v[h][1]) for h, x in w.c.items() if h != i and h in w.v and x[2][:2] == (n, name))      # the saves here were gone since something went up under this name
+    held = ANEW != "all" and (n, name, "anew") in w.chose and any(w.c[h][2][0] == n and w.c[h][2][1] != name for h in top)      # this name was begun like that, and what was left then is still among the newest: one at a time, or a game that deletes its saves when somebody dies piles them up
+    over = [h for h in top if w.c[h][1] <= c and not named(h)]; mine = [h for h in top if w.c[h][2][:2] == (n, name) and not named(h) and (decided(h) if COUNTS == "tags" else (n, name) in w.chose or not held and anewed(n, marks, w.v[h][1]))]      # also where it isn't covered yet: this device's next number covers its own part, and whoever names both this and the rest covers it all
     if COUNTS != "first" and not old and (over and all(w.c[h][1] <= c for h in top) or COUNTS in ("1", "tags") and mine or COUNTS == "covered" and any(map(decided, over))):
         name += 1; cnt += (0,); c = has | upto(n, name, 1); RENAMED[0] += 1; RENAMED[1] = max(RENAMED[1], name)
+        if after_: w.chose = w.chose | {(n, name, "anew")}
     w.cnt[n] = cnt[:name] + (cnt[name] + 1,) + cnt[name + 1:]; w.c[i] = (l, c, (n, name, cnt[name] + 1))
     if (n, -1) in w.chose: w.chose = w.chose - {(n, -1)} | {(n, name)}      # a user has decided something here, or this is a copy for another line: from this one on all that go up under this name are told apart
     if old:
@@ -547,6 +551,7 @@ def counted(w, n, i):
             if decided(h) - NONE.union(*[w.v[j][2] for l_ in {x[0] for x in w.c.values()} for j in w.by_number(l_) if j != i]): bad(f"{n}: covers what a user has decided on {by} by the numbers, and says nothing of it")      # nobody will be shown it any more: no other of the newest tells of it either
             if w.v[h][1] <= marks: continue      # the same progress a second time: it was stopped just after it had uploaded that
             COVERED[0] += 1; w.hid = w.hid | {w.v[h][2]}
+            if any("^<" in x for x in w.v[h][1]) and anewed(n, marks, w.v[h][1]): AGAIN[0] += 1; continue      # begun anew, gone again, begun anew: the one from before the first time is kept, those in between are in the history
             if by not in w.steam and by not in w.taken and (by == "*" or f"#{h}" not in w.d[by]["byhand"]): bad(f"{n}: covers one of {by} by the numbers and says nothing of it: {sorted(w.v[h][1] - marks)}")      # nobody has changed anything there past the programs
 def old_fields(w, n):
     """What state.json says while the new version is there, for the day that 1.1.1 is put back: the newest version of the copy's own line that is in
@@ -1223,7 +1228,6 @@ def moves_(w):
                 t = w.copy(); t.plays += 1; e = t.d[n]; m = F([f"{n.lower()}{t.plays}^<" + "|".join(sorted(e["marks"]))]); lost_ = d["unsent"] and bool(d["marks"] - NONE.union(*[v[1] for v in w.v.values()]))
                 e.update(knows=m, marks=m, own=m, base=NONE, me=NONE, start=NONE, chain=False, before=NONE, same=NONE, slept=False, woke=None, hidden=NONE, asked=None, want=None, again=False, last=NONE, mid=None, unsent=True, lost=e["lost"] or lost_)
                 e["ends"] = d["ends"] | {tuple(sorted(e["marks"]))}
-                if RULES != "begun" and COUNTS: t.chose = t.chose | {(n, len(t.cnt[n]) - 1)}      # 2.2, no. 11: what this device has uploaded under this name isn't in it
                 yield f"{n} plays anew, and a program has seen that its saves were gone", t
         if d["doing"]:
             t = w.copy()
