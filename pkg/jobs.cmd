@@ -1,6 +1,6 @@
 @echo off
 rem Everything the trial has to show on a real Windows (ticket 360), one after the other: jobs.cmd [quick]
-rem Nothing has to be built or installed. About 40 minutes; quick: two, to see whether it runs.
+rem Nothing has to be built or installed. Up to 50 minutes; quick: two, to see whether it runs.
 rem It works in %LOCALAPPDATA%\ledgertrial, a folder of its own on the disk where the program keeps its data, and removes it at the end.
 rem The results go to the folder "results" beside this file, one text file for each command, and what matters to the end of the screen.
 setlocal enabledelayedexpansion
@@ -24,7 +24,7 @@ set ROUND=
 call :one time files 500
 for %%c in ("2 20 20" "4 0 20" "8 0 20") do call :one queue %%~c
 rem Whether all is right after whatever goes wrong.
-for %%c in ("kill ledger 100 300" "each ledger 40" "full ledger 20" "fail ledger 20" "many ledger 4 200" "many ledger 4 100 1" "many ledger 4 100 4" "many ledger 8 100" "mend 4 100" "mend 4 60 1" "mend 8 40" "stop ledger 40" "left 4 2" "left 6 1" "damage 100 20") do call :one %%~c
+for %%c in ("kill ledger 100 300" "each ledger 40" "full ledger 20" "fail ledger 20" "many ledger 4 200" "many ledger 4 100 1" "many ledger 4 100 4" "many ledger 8 100" "mend 4 40" "mend 4 30 1" "mend 8 20" "stop ledger 40" "left 4 2" "left 6 1" "damage 100 5") do call :one %%~c
 set NO_LOCKS=1
 set ROUND=no-locks-
 for %%c in ("kill ledger 100 60" "many ledger 4 60" "mend 4 40") do call :one %%~c

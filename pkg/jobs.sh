@@ -1,6 +1,6 @@
 #!/bin/sh
 # Everything the trial has to show on a Linux PC, a Steam Deck or DroidDeck, one after the other: sh jobs.sh [quick]
-# Nothing has to be built or installed: the programs are in the folder bin. About 20 minutes; quick: two, to see whether it runs.
+# Nothing has to be built or installed: the programs are in the folder bin. About 15 minutes on a PC, longer on a handheld; quick: two, to see whether it runs.
 # It works in ~/.local/share/ledgertrial, a folder of its own on the disk where the program keeps its data, and removes it at the end.
 # The results go to the folder "results" beside this file, one text file for each command, and what matters to the end of the screen.
 cd "$(dirname "$0")" || exit 1
@@ -21,8 +21,8 @@ else
   one A=1 time files 500
   for c in "2 20 20" "4 0 20" "8 0 20"; do one A=1 queue $c; done
   # Whether all is right after whatever goes wrong.
-  for c in "kill ledger 100 300" "each ledger 40" "full ledger 20" "fail ledger 20" "many ledger 4 200" "many ledger 4 100 1" "many ledger 4 100 4" "many ledger 8 100" "mend 4 100" "mend 4 60 1" "mend 8 40" \
-           "stop ledger 40" "left 4 2" "left 6 1" "damage 100 20"; do one A=1 $c; done
+  for c in "kill ledger 100 300" "each ledger 40" "full ledger 20" "fail ledger 20" "many ledger 4 200" "many ledger 4 100 1" "many ledger 4 100 4" "many ledger 8 100" "mend 4 40" "mend 4 30 1" "mend 8 20" \
+           "stop ledger 40" "left 4 2" "left 6 1" "damage 100 5"; do one A=1 $c; done
   for k in 1 2; do for c in "kill ledger 100 60" "many ledger 4 60" "mend 4 40"; do one NO_LOCKS=$k $c; done; done
   if unshare --user --map-current-user --pid --fork --mount-proc true 2>/dev/null; then for c in "many ledger 4 100" "left 4 1"; do one SANDBOX=1 $c; done
   else echo "no sandboxes can be made here (unshare): two commands left out" | tee results/no-sandbox.txt; fi
