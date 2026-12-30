@@ -347,10 +347,11 @@ fn same_saves<'a>(hash: &'a str, line: &'a LineView) -> impl DoubleEndedIterator
 /// by name: the saves here didn't change and one version is newest, and only
 /// because 1.1.1 or older made that version, or one before it, nobody can tell
 /// whether what is here is in it ([`LineView::unsaid`]). `None` for any other
-/// question, when there is none, and when that device has uploaded with a newer
-/// Ludonimbus since. A Switch doesn't upload by itself, and its versions don't
-/// say which PC did it. Nor when the question would come all the same, as Steam
-/// may have changed the saves here ([`Local::maybe_steams`]).
+/// question, when there is none, when that device has uploaded with a newer
+/// Ludonimbus since, and when that version is cleaned up: which device made it
+/// nobody can tell then. A Switch doesn't upload by itself, and its versions
+/// don't say which PC did it. Nor when the question would come all the same, as
+/// Steam may have changed the saves here ([`Local::maybe_steams`]).
 pub fn older_app(local: &Local, line: &LineView) -> Option<String> {
     if local.maybe_steams {
         return None;
@@ -360,7 +361,7 @@ pub fn older_app(local: &Local, line: &LineView) -> Option<String> {
     let Action::Conflict { candidates, local_is_candidate: true } = decide_on(&local, line) else { return None };
     let [newest] = &candidates[..] else { return None };
     let base = went_from(&local, line).filter(|b| local.content_hash.as_ref() == Some(&b.content_hash))?;
-    let by = line.unsaid(newest, &base)?;
+    let by = line.unsaid(newest, &base).filter(|s| !line.has(&s.id, &base))?;
     let theirs = line.snapshots.iter().filter(|s| !s.is_side() && s.device_id == by.device_id);
     let updated = theirs.max_by_key(|s| s.own().1).is_some_and(|last| last.knows().is_some());
     (!updated && !by.device_id.starts_with("nx-")).then(|| by.device_name.clone())
@@ -1153,6 +1154,13 @@ mod tests {
         assert_eq!(who(&["steam a1", "old steam b1 on a1", "c1"], |l| at(l, "a1", "a1")), "", "two newest ones");
         // It has a newer Ludonimbus by now.
         assert_eq!(who(&["steam a1", "old steam b1 on a1", "steam c1 on b1", "steam b2 on c1"], |l| at(l, "a1", "a1")), "");
+        // And what it made with 1.1.1 is cleaned up. The version this device is
+        // at is 1.1.1's, too, but it isn't what leaves it open: nobody to update,
+        // this device itself least of all.
+        let l = line(&["old steam a1", "old steam b1 on a1", "steam b2 on b1"]).forget(&["b1"]);
+        let here = at(&l, "a1", "a1");
+        assert!(matches!(decide(&here, &l), Action::Conflict { local_is_candidate: true, .. }));
+        assert_eq!((older_app(&here, &l), who_changed(&here, &l, "a", "b2")), (None, WhoChanged::Unknown));
         // Nothing to ask, nobody to update.
         let l = line(&["steam a1", "old steam a2 on a1"]);
         assert_eq!((decide(&at(&l, "a1", "a1"), &l), older_app(&at(&l, "a1", "a1"), &l)), (Action::Pull { id: "a2".into() }, None));
