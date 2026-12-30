@@ -2566,13 +2566,18 @@ fn what_was_cleaned_up_since(root: &Path) {
 /// saves are, and doesn't say what is in it. The user of S gives up S's for
 /// it. What is played on there has both sides in it then: T, which is still
 /// at S's old version, isn't asked the same again.
+///
+/// S and T are told to update K. K itself, set up anew by now, isn't.
 fn what_was_given_up_for_a_version_of_1_1_1(root: &Path) {
     let store = Logged::default();
     let (s, k) = synced_and_kept(root, &store);
     let t = synced(root, &store, "Third");
+    let anew = synced(&root.join("anew"), &store, "Kept");
     s.steam.save("slot1.sav", "s1");
     let s1 = uploaded(s.sync());
-    assert!(matches!(t.sync(), Outcome::Pulled { id, .. } if id == s1));
+    for d in [&t, &anew] {
+        assert!(matches!(d.sync(), Outcome::Pulled { id, .. } if id == s1));
+    }
     k.steam.save("slot1.sav", "k1");
     let k1 = uploaded(k.sync());
     let line = |file: &str| format!("games/{KEY}/saves/main/{file}.json");
@@ -2584,9 +2589,13 @@ fn what_was_given_up_for_a_version_of_1_1_1(root: &Path) {
     store.inner.write(&line(&k1), made.to_string().as_bytes()).unwrap();
     store.inner.remove(&line("index")).unwrap();
 
-    let asked =
-        |d: &Device| matches!(d.sync_as(Trigger::PreLaunch), Outcome::Conflict { cloud, older_app: Some(name), .. } if cloud.id == k1 && name == "Kept");
-    assert!(asked(&s) && asked(&t));
+    let to_update = |d: &Device| {
+        let Outcome::Conflict { cloud, older_app, .. } = d.sync_as(Trigger::PreLaunch) else { panic!("not asked") };
+        let page = sync::check(&d.ctx(), &d.entry());
+        assert_eq!((&cloud.id, page.status, &page.older_app), (&k1, sync::Status::Conflict, &older_app));
+        older_app
+    };
+    assert_eq!([&s, &t, &anew].map(to_update), [Some("Kept".to_string()), Some("Kept".to_string()), None]);
     assert!(matches!(s.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { id, .. } if id == k1));
     s.steam.save("slot1.sav", "s2");
     let s2 = uploaded(s.sync());

@@ -349,10 +349,13 @@ fn same_saves<'a>(hash: &'a str, line: &'a LineView) -> impl DoubleEndedIterator
 /// whether what is here is in it ([`LineView::unsaid`]). `None` for any other
 /// question, when there is none, when that device has uploaded with a newer
 /// Ludonimbus since, and when that version is cleaned up: which device made it
-/// nobody can tell then. A Switch doesn't upload by itself, and its versions
-/// don't say which PC did it. Nor when the question would come all the same, as
-/// Steam may have changed the saves here ([`Local::maybe_steams`]).
-pub fn older_app(local: &Local, line: &LineView) -> Option<String> {
+/// nobody can tell then. Never the one that asks, `device` (id and name): it has
+/// this Ludonimbus, whatever it made its versions with. A device that was set up
+/// anew has another id, so the name counts as well, for either. A Switch doesn't
+/// upload by itself, and its versions don't say which PC did it. Nor when the
+/// question would come all the same, as Steam may have changed the saves here
+/// ([`Local::maybe_steams`]).
+pub fn older_app(local: &Local, line: &LineView, device: (&str, &str)) -> Option<String> {
     if local.maybe_steams {
         return None;
     }
@@ -361,9 +364,11 @@ pub fn older_app(local: &Local, line: &LineView) -> Option<String> {
     let Action::Conflict { candidates, local_is_candidate: true } = decide_on(&local, line) else { return None };
     let [newest] = &candidates[..] else { return None };
     let base = went_from(&local, line).filter(|b| local.content_hash.as_ref() == Some(&b.content_hash))?;
-    let by = line.unsaid(newest, &base).filter(|s| !line.has(&s.id, &base))?;
-    let theirs = line.snapshots.iter().filter(|s| !s.is_side() && s.device_id == by.device_id);
-    let updated = theirs.max_by_key(|s| s.own().1).is_some_and(|last| last.knows().is_some());
+    let asks = |s: &IndexEntry| s.device_id == device.0 || s.device_name == device.1;
+    let by = line.unsaid(newest, &base).filter(|s| !asks(s) && !line.has(&s.id, &base))?;
+    let (mut made, id) = (line.snapshots.iter().filter(|s| !s.is_side()), &by.device_id);
+    let last = made.clone().filter(|s| s.device_id == *id).max_by_key(|s| s.own().1);
+    let updated = last.is_some_and(|s| s.knows().is_some()) || made.any(|s| s.device_id != *id && s.device_name == by.device_name && s.knows().is_some());
     (!updated && !by.device_id.starts_with("nx-")).then(|| by.device_name.clone())
 }
 
@@ -1138,11 +1143,12 @@ mod tests {
 
     #[test]
     fn which_device_to_update_so_that_it_isnt_asked_again() {
+        const A: (&str, &str) = ("a", "the PC of a");
         let who = |versions: &[&str], here: fn(&LineView) -> Local| {
             let l = line(versions);
             let here = here(&l);
             assert!(matches!(decide(&here, &l), Action::Conflict { local_is_candidate: true, .. }), "{versions:?}");
-            older_app(&here, &l).unwrap_or_default()
+            older_app(&here, &l, A).unwrap_or_default()
         };
         let old = ["steam a1", "old steam b1 on a1"];
         assert_eq!(who(&old, |l| at(l, "a1", "a1")), "the PC of b");
@@ -1154,22 +1160,40 @@ mod tests {
         assert_eq!(who(&["steam a1", "old steam b1 on a1", "c1"], |l| at(l, "a1", "a1")), "", "two newest ones");
         // It has a newer Ludonimbus by now.
         assert_eq!(who(&["steam a1", "old steam b1 on a1", "steam c1 on b1", "steam b2 on c1"], |l| at(l, "a1", "a1")), "");
+        assert_eq!(who(&["steam a1", "steam b1", "old steam b2 on a1"], |l| at(l, "a1", "a1")), "the PC of b", "it went back to 1.1.1");
+        // So it has under another id, as it was set up anew.
+        for (c1, name) in [("steam c1 on b1", None), ("old steam c1 on b1", Some("the PC of b"))] {
+            let mut l = line(&["steam a1", "old steam b1 on a1", c1]);
+            l.snapshots.iter_mut().filter(|s| s.device_id == "c").for_each(|s| s.device_name = "the PC of b".into());
+            assert_eq!(older_app(&at(&l, "a1", "a1"), &l, A).as_deref(), name);
+        }
         // And what it made with 1.1.1 is cleaned up. The version this device is
         // at is 1.1.1's, too, but it isn't what leaves it open: nobody to update,
-        // this device itself least of all.
-        let l = line(&["old steam a1", "old steam b1 on a1", "steam b2 on b1"]).forget(&["b1"]);
-        let here = at(&l, "a1", "a1");
-        assert!(matches!(decide(&here, &l), Action::Conflict { local_is_candidate: true, .. }));
-        assert_eq!((older_app(&here, &l), who_changed(&here, &l, "a", "b2")), (None, WhoChanged::Unknown));
+        // whoever made it.
+        for (is_at, made) in [("a1", ["old steam a1", "old steam b1 on a1"]), ("c1", ["old steam c1", "old steam b1 on c1"])] {
+            let l = line(&[made[0], made[1], "steam b2 on b1"]).forget(&["b1"]);
+            let here = at(&l, is_at, is_at);
+            assert!(matches!(decide(&here, &l), Action::Conflict { local_is_candidate: true, .. }));
+            assert_eq!((older_app(&here, &l, A), who_changed(&here, &l, "a", "b2")), (None, WhoChanged::Unknown), "{is_at}");
+        }
+        // This device made it itself, before it was updated, given another name or
+        // set up anew. What is here is an older version, and its record is gone.
+        for l in [line(&["b1", "old steam a1 on b1"]), line(&["b1", "old a1 on b1", "old a2 on a1"]).forget(&["a1"])] {
+            let here = forgot("b1");
+            assert!(matches!(decide(&here, &l), Action::Conflict { local_is_candidate: true, .. }));
+            let who = |id, name| older_app(&here, &l, (id, name));
+            assert_eq!([who("a", "the PC of a"), who("a", "renamed"), who("d", "the PC of a")], [None, None, None]);
+            assert_eq!(who("c", "the PC of c").as_deref(), Some("the PC of a"));
+        }
         // Nothing to ask, nobody to update.
         let l = line(&["steam a1", "old steam a2 on a1"]);
-        assert_eq!((decide(&at(&l, "a1", "a1"), &l), older_app(&at(&l, "a1", "a1"), &l)), (Action::Pull { id: "a2".into() }, None));
+        assert_eq!((decide(&at(&l, "a1", "a1"), &l), older_app(&at(&l, "a1", "a1"), &l, A)), (Action::Pull { id: "a2".into() }, None));
         // A Switch, whichever PC sent its saves.
         let mut l = line(&old);
         l.snapshots = serde_json::from_str(&serde_json::to_string(&l.snapshots).unwrap().replace("\"b\"", "\"nx-b\"")).unwrap();
         let here = at(&l, "a1", "a1");
         assert!(matches!(decide(&here, &l), Action::Conflict { .. }) && l.unsaid("b1", &l.at("a1")).is_some());
-        assert_eq!(older_app(&here, &l), None);
+        assert_eq!(older_app(&here, &l, A), None);
     }
 
     /// Steam Cloud kept the saves before, and nobody saw what the ones here went

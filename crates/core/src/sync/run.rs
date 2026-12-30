@@ -506,7 +506,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             if let Some(mine) = decide::mine(&loc, &seen).filter(|_| loc.base.is_none()) {
                 s.adopt(&local, mine, &seen)?;
             }
-            let older_app = decide::older_app(&loc, &seen);
+            let older_app = decide::older_app(&loc, &seen, ctx.device());
             let who_changed = decide::who_changed(&loc, &seen, ctx.device().0, about.as_deref().unwrap_or_default());
             s.conflict(&local, Question { about, candidates, local_is_candidate, older_app, who_changed }, trigger)?
         }
@@ -1045,7 +1045,7 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
     }
     report.status = status_of(game, &action, &loc, &view);
     if report.status == Status::Conflict {
-        report.older_app = decide::older_app(&loc, &view);
+        report.older_app = decide::older_app(&loc, &view, ctx.device());
         report.who_changed = Some(decide::who_changed(&loc, &view, ctx.device().0, report.head.as_ref().map_or("", |h| &h.id)));
     }
     if missing_is_shown(report.status) && missing_here(&local, &st) {
