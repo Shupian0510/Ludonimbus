@@ -1,12 +1,331 @@
-R guess three 800 7 MODEL=apart-q.py
-L newest hand 4000 81 MODEL=apart-q.py
-L newest oldhand 4000 81 MODEL=apart-q.py
-L parent fresh 4000 81 MODEL=apart-q.py
-L parent hand 4000 81 MODEL=apart-q.py
-L parent oldhand 4000 81 MODEL=apart-q.py
-S once hand 2000 81 MODEL=apart-q.py
-S once newold 2000 81 MODEL=apart-q.py
-S once oldhand 2000 81 MODEL=apart-q.py
+F apart newold 8000 81
+F apart newold 8000 101
+F apart newold 8000 141
+F apart newold 8000 161
+S apart hand 4000 81
+S apart hand 4000 101
+S apart oldhand 4000 81
+S apart oldhand 4000 101
+S apart newold 4000 81
+S apart newold 4000 101
+S apart fresh 4000 81
+S apart fresh 4000 101
+S apart freshold 4000 81
+S apart freshold 4000 101
+S apart steam 4000 81
+S apart steam 4000 101
+H apart hand 4000 81
+H apart hand 4000 101
+H apart oldhand 4000 81
+H apart oldhand 4000 101
+H apart newold 4000 81
+H apart newold 4000 101
+H apart fresh 4000 81
+H apart fresh 4000 101
+H apart freshold 4000 81
+H apart freshold 4000 101
+H apart steam 4000 81
+H apart steam 4000 101
+H apart hand 4000 121
+H apart hand 4000 141
+H apart hand 4000 161
+H apart oldhand 4000 121
+H apart oldhand 4000 141
+H apart oldhand 4000 161
+H apart steam 4000 121
+H apart steam 4000 141
+H apart steam 4000 161
+H apart oldsteam 4000 81
+H apart oldsteam 4000 101
+H apart oldsteam 4000 121
+H apart fresh 4000 121
+H apart fresh 4000 141
+H apart freshsteam 4000 81
+H apart freshsteam 4000 101
+H apart freshsteam 4000 121
+H apart freshold 4000 121
+H apart freshold 4000 141
+H apart newold 4000 121
+H apart newold 4000 141
+N apart hand 8000 81
+N apart oldhand 8000 81
+N apart steam 8000 81
+F apart fresh 8000 161
+F apart empty 8000 161
+F apart freshold 8000 161
+F apart freshsteam 8000 161
+F apart hand 8000 161
+F apart oldhand 8000 161
+F apart steam 8000 161
+F apart oldsteam 8000 161
+F apart steam2 8000 161
+F apart fresh 8000 141
+F apart empty 8000 141
+F apart freshold 8000 141
+F apart freshsteam 8000 141
+F apart hand 8000 141
+F apart oldhand 8000 141
+F apart steam 8000 141
+F apart oldsteam 8000 141
+F apart steam2 8000 141
+F apart fresh 8000 181
+F apart empty 8000 181
+F apart freshold 8000 181
+F apart freshsteam 8000 181
+F apart hand 8000 181
+F apart oldhand 8000 181
+F apart steam 8000 181
+F apart oldsteam 8000 181
+F apart steam2 8000 181
+F apart fresh 8000 201
+F apart empty 8000 201
+F apart freshold 8000 201
+F apart freshsteam 8000 201
+F apart hand 8000 201
+F apart oldhand 8000 201
+F apart steam 8000 201
+F apart oldsteam 8000 201
+F apart steam2 8000 201
+F apart fresh 8000 221
+F apart empty 8000 221
+F apart freshold 8000 221
+F apart freshsteam 8000 221
+F apart hand 8000 221
+F apart oldhand 8000 221
+F apart steam 8000 221
+F apart oldsteam 8000 221
+F apart steam2 8000 221
+F apart fresh 8000 81
+F apart empty 8000 81
+F apart freshold 8000 81
+F apart freshsteam 8000 81
+F apart hand 8000 81
+F apart oldhand 8000 81
+F apart steam 8000 81
+F apart oldsteam 8000 81
+F apart steam2 8000 81
+F apart fresh 8000 101
+F apart empty 8000 101
+F apart freshold 8000 101
+F apart freshsteam 8000 101
+F apart hand 8000 101
+F apart oldhand 8000 101
+F apart steam 8000 101
+F apart oldsteam 8000 101
+F apart steam2 8000 101
+F apart fresh 8000 121
+F apart empty 8000 121
+F apart freshold 8000 121
+F apart freshsteam 8000 121
+F apart hand 8000 121
+F apart oldhand 8000 121
+F apart steam 8000 121
+F apart oldsteam 8000 121
+F apart steam2 8000 121
+P apart fresh 7 0 5000
+P apart fresh 7 5000 10000
+P apart fresh 7 10000 15000
+P apart fresh 7 15000 20000
+P apart empty 7 0 5000
+P apart empty 7 5000 10000
+P apart empty 7 10000 15000
+P apart empty 7 15000 20000
+P apart freshold 7 0 5000
+P apart freshold 7 5000 10000
+P apart freshold 7 10000 15000
+P apart freshold 7 15000 20000
+P apart freshsteam 7 0 5000
+P apart freshsteam 7 5000 10000
+P apart freshsteam 7 10000 15000
+P apart freshsteam 7 15000 20000
+P apart steam 7 0 5000
+P apart steam 7 5000 10000
+P apart steam 7 10000 15000
+P apart steam 7 15000 20000
+P apart hand 7 0 5000
+P apart hand 7 5000 10000
+P apart hand 7 10000 15000
+P apart hand 7 15000 20000
+P apart twice 7 0 5000
+P apart twice 7 5000 10000
+P apart twice 7 10000 15000
+P apart twice 7 15000 20000
+P apart group 7 0 5000
+P apart group 7 5000 10000
+P apart group 7 10000 15000
+P apart group 7 15000 20000
+P apart three 7 0 5000
+P apart three 7 5000 10000
+P apart three 7 10000 15000
+P apart three 7 15000 20000
+P apart old 7 0 5000
+P apart old 7 5000 10000
+P apart old 7 10000 15000
+P apart old 7 15000 20000
+P apart player 7 0 5000
+P apart player 7 5000 10000
+P apart player 7 10000 15000
+P apart player 7 15000 20000
+P apart both 7 0 5000
+P apart both 7 5000 10000
+P apart both 7 10000 15000
+P apart both 7 15000 20000
+P apart counts 7 0 5000
+P apart counts 7 5000 10000
+P apart counts 7 10000 15000
+P apart counts 7 15000 20000
+P apart oldhand 7 0 5000
+P apart oldhand 7 5000 10000
+P apart oldhand 7 10000 15000
+P apart oldhand 7 15000 20000
+P apart oldsteam 7 0 5000
+P apart oldsteam 7 5000 10000
+P apart oldsteam 7 10000 15000
+P apart oldsteam 7 15000 20000
+P apart cards 7 0 5000
+P apart cards 7 5000 10000
+P apart cards 7 10000 15000
+P apart cards 7 15000 20000
+D apart 3
+U apart 3
+T apart old 2000 81
+T apart old 2000 101
+T apart both 2000 81
+T apart both 2000 101
+T apart oldhand 2000 81
+T apart oldhand 2000 101
+T apart newold 2000 81
+T apart newold 2000 101
+E apart hand 4 2 0 0
+E apart both 4 2 0 0
+E apart old 4 2 0 0
+E apart player 4 2 0 0
+E apart group 4 2 0 0
+E apart three 4 2 0 0
+E apart twice 4 2 0 0
+E apart counts 5 2 0 0
+E apart steam 5 2 0 0
+E apart steam 6 0 0 0
+E apart counts 4 2 1 0
+E apart both 4 2 1 0
+E apart steam 4 2 1 0
+E apart old 4 1 1 0
+E apart player 4 1 1 0
+E apart hand 4 1 1 0
+E apart hand 3 1 0 1
+E apart steam 3 0 0 1
+E apart old 3 1 1 1
+E apart counts 4 2 0 1
+P apart newold 7 0 5000
+P apart newold 7 5000 10000
+P apart newold 7 10000 15000
+P apart newold 7 15000 20000
+L apart hand 4000 81
+L apart hand 4000 83
+L apart oldhand 4000 81
+L apart oldhand 4000 83
+L apart fresh 4000 81
+L apart fresh 4000 83
+L apart freshold 4000 81
+L apart freshold 4000 83
+L apart newold 4000 81
+L apart newold 4000 83
+L apart steam 4000 81
+L apart steam 4000 83
+F apart steamold 8000 81
+F apart steamold 8000 101
+H apart steamold 4000 81
+H apart steamold 4000 101
+L apart steamold 4000 81
+E apart steamold 4 2 0 0
+E apart steamold 5 0 0 0
+P apart steamold 7 0 5000
+P apart steamold 7 5000 10000
+F apart steamlate 8000 81 CONFLICT=1
+F apart steamlate 8000 101 CONFLICT=1
+H apart steamlate 4000 81 CONFLICT=1
+H apart steamlate 4000 101 CONFLICT=1
+L apart steamlate 4000 81 CONFLICT=1
+E apart steamlate 4 2 0 0 CONFLICT=1
+E apart steamlate 5 0 0 0 CONFLICT=1
+P apart steamlate 7 0 5000 CONFLICT=1
+P apart steamlate 7 5000 10000 CONFLICT=1
+V apart 3 0
+V apart 3 1
+V apart 3 2
+V apart 3 3
+V apart 3 4
+V apart 3 5
+V apart 3 6
+V narrow 3 0
+V narrow 3 1
+V narrow 3 2
+V narrow 3 3
+V narrow 3 4
+V narrow 3 5
+V narrow 3 6
+D narrow 3
+U narrow 3
+G steam 420 300
+G steam2 420 301
+G steamlate 420 302 CONFLICT=1
+G newold 420 303
+G freshsteam 420 304
+G steamold 420 305
+G oldhand 420 306
+G hand 420 307
+G freshold 420 308
+G oldsteam 420 309
+G fresh 420 310
+G group 420 311
+G steam 420 312 MIXED=1
+G steam2 420 313 MIXED=1
+G steamlate 420 314 CONFLICT=1 MIXED=1
+G newold 420 315 MIXED=1
+G freshsteam 420 316 MIXED=1
+G steamold 420 317 MIXED=1
+G oldhand 420 318 MIXED=1
+G hand 420 319 MIXED=1
+G freshold 420 320 MIXED=1
+G oldsteam 420 321 MIXED=1
+G fresh 420 322 MIXED=1
+G group 420 323 MIXED=1
+G steam 420 324
+G steam2 420 325
+G steamlate 420 326 CONFLICT=1
+G newold 420 327
+G freshsteam 420 328
+G steamold 420 329
+G oldhand 420 330
+G hand 420 331
+G freshold 420 332
+G oldsteam 420 333
+G fresh 420 334
+G group 420 335
+G steam 420 336 MIXED=1
+G steam2 420 337 MIXED=1
+G steamlate 420 338 CONFLICT=1 MIXED=1
+G newold 420 339 MIXED=1
+G freshsteam 420 340 MIXED=1
+G steamold 420 341 MIXED=1
+G oldhand 420 342 MIXED=1
+G hand 420 343 MIXED=1
+G freshold 420 344 MIXED=1
+G oldsteam 420 345 MIXED=1
+G fresh 420 346 MIXED=1
+G group 420 347 MIXED=1
+G steam 420 348
+G steam2 420 349
+G steamlate 420 350 CONFLICT=1
+G newold 420 351
+G freshsteam 420 352
+G steamold 420 353
+G oldhand 420 354
+G hand 420 355
+G freshold 420 356
+G oldsteam 420 357
+G fresh 420 358
+G group 420 359
 F apart+cut fresh 3000 111
 F apart+cut empty 3000 111
 F apart+cut freshold 3000 111
@@ -30,3 +349,21 @@ F apart+cut steam2 3000 111
 F apart+cut newold 3000 111
 F apart+cut steamold 3000 111
 F apart+cut steamlate 3000 111 CONFLICT=1
+M none 3 0
+M all 3 0
+M none 3 1
+M all 3 1
+M none 3 2
+M all 3 2
+M none 3 3
+M all 3 3
+M none 3 4
+M all 3 4
+M none 3 5
+M all 3 5
+M none 3 6
+M all 3 6
+M none 3 7
+M all 3 7
+M none 3 8
+M all 3 8

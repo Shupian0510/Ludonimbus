@@ -174,7 +174,8 @@ FALSEPLAY = os.environ.get("FALSEPLAY", "1")    # for the judge: whoever goes on
 WAITLOST = os.environ.get("WAITLOST", "1")      # ... also when what goes up is what waited here, while the cloud has the same contents already
 CONFLICT = os.environ.get("CONFLICT", "")       # Steam brings those of another device also when they don't hold what is here: its own question about that has been answered over there
 UNTOLD = os.environ.get("UNTOLD", "1")          # for the judge: what was given up on a device that has told nobody of it yet doesn't come along when its saves are carried elsewhere by hand
-NEARSTEAM = os.environ.get("NEARSTEAM", "add")      # step 8: what Steam may put in while a device sleeps goes by who syncs the device it was played on: "add" to what is newest next to the start, "only" that
+NEARSTEAM = os.environ.get("NEARSTEAM", "all")      # step 8: what Steam may put in while a device sleeps, beside what was newest next to the start: "all" that has turned up since its last session and that the start doesn't hold, whoever's it is. "add": only of devices that Steam keeps ("said": by what each version says, not by whose the device is now). "only", "onlyall": without what was newest
+if NEARSTEAM == "none": NEARSTEAM = ""
 if RULES == "laid": TOOK = ""
 if RULES in ("narrow", "tops"): NEARSTEAM = ""        # without the fourth step of what Steam may have put in while the device slept (from step 8 on); without the second one only that shows
 if RULES == "label": NEARSTEAM = "said"                 # only what each version says of whose its device was then, not whose it is by now
@@ -616,14 +617,15 @@ def level(w, d, lines, knows=None, had=NONE):
             d["scar"] = F(x for x in d["scar"] - old if x[0] == "#" and not (x[1:].isdigit() and int(x[1:]) in w.v and w.v[int(x[1:])][1] in like))
 def put_in(w, n, d, all_):
     """What Steam may have put in while this device slept, so what was there then doesn't count as there before (step 8). Beside what was newest next to the start (d["near"], since step 2):
-    whatever another device of Steam's has uploaded that has turned up since this one's last session here began and that the start doesn't hold, also when it isn't the newest any more or
-    somebody has given it up: and what has the same contents. Whose a device is: the version says so, and what says nothing (1.1.1) may be; or the device itself says so by now."""
+    whatever has turned up since this one's last session here began and that the start doesn't hold, whoever has uploaded it, also when it isn't the newest any more or somebody has given it
+    up; and what has the same contents. Going by whose a device is ("add") asks as often, needs a field in each version, and that one is easily written wrong when a device changes hands."""
     if not NEARSTEAM: return d["near"]
     theirs = NONE.union(*[x["mine"] for m, x in w.d.items() if m != n and m in w.steam], [f"#{i}" for i in all_ if len(w.x[i]) > 6 and f"#{i}" not in d["mine"]] if NEARSTEAM != "new" else NONE)
     if NEARSTEAM == "said": theirs = theirs - w.ludo
+    if NEARSTEAM in ("all", "onlyall"): theirs = F(f"#{i}" for i in all_ if f"#{i}" not in d["mine"])      # whoever's: nobody has to know whose a device is, or was
     held = d["past"].union(d["start"], d["me"]); has = {w.v[i][1] for i in all_ if f"#{i}" in d["start"] or f"#{i}" in d["me"]}
     news = F(f"#{i}" for i in all_ if f"#{i}" in theirs - held and w.v[i][1] not in has); like = {w.v[int(x[1:])][1] for x in news}
-    return news | F(f"#{i}" for i in all_ if w.v[i][1] in like and f"#{i}" not in d["start"]) | (NONE if NEARSTEAM == "only" else d["near"])
+    return news | F(f"#{i}" for i in all_ if w.v[i][1] in like and f"#{i}" not in d["start"]) | (NONE if NEARSTEAM in ("only", "onlyall") else d["near"])
 def seen_all(w, d, lines):
     d["there"] = d["there"] | {f"#{i}" for i, x in w.v.items() if x[0].lstrip("~") in lines}
     if d["bin"]: d["there"] = d["there"] | {f"#{i}" for i, l, c in w.bin if l in lines}; d["bin"] = False

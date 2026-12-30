@@ -1,7 +1,7 @@
 """Walks the small model of the sync design on several machines at once: go.py <list> <part> <of> <workers>
 
 Each line of the list is one run: "R rules world walks seed", "F ..." (no switches, 9 to 14 steps), "S ..." (a small game that comes back to its earlier saves by itself), "H ..." (many copies by hand), "L ..." (an ordinary game: something new nearly every time, now and then it comes back to its earlier saves), "T ..." (a small game with the switches, and with records lost on 1.1.1), "N ..." (as F, but whether somebody has had these contents before isn't looked at), "E rules world depth switches puts clears" (every
-order of events), "D rules seeds" (thirty ordinary days), "U rules seeds" (three more ways of it), "P rules world seed from to" (some of the walks of an R), "G world seconds seed" (walks near the known stories, every rule in), "V rules seeds which" (ordinary days asleep, with one on 1.1.1). Settings of the model may stand behind each of them, as in "F apart steamlate 8000 81 CONFLICT=1". This part takes every <of>-th
+order of events), "D rules seeds" (thirty ordinary days), "U rules seeds" (three more ways of it), "P rules world seed from to" (some of the walks of an R), "G world seconds seed" (walks near the known stories, every rule in), "V rules seeds which" (ordinary days asleep, with one on 1.1.1). "M none|add|all seeds which" (ordinary days in which the others play and upload too). Settings of the model may stand behind each of them, as in "F apart steamlate 8000 81 CONFLICT=1". This part takes every <of>-th
 line. What a run has found is printed the moment it is over, so that nothing is lost when the job ends early."""
 import os, queue, subprocess, sys, threading, time
 here = os.path.dirname(os.path.abspath(__file__)); part, of, workers = map(int, sys.argv[2:5]); say = threading.Lock(); q = queue.Queue()
@@ -23,6 +23,7 @@ def one(j):
     if k == "P": c = ["part.py", *a]; f = "apart-random-" + "-".join(a[:4])
     if k == "G": c = ["near.py", *a[:3]]; f = f"near/{a[0]}-{a[2]}"
     if k == "V": c = ["slept111.py", *a[:2]]; f = f"slept111-{a[0]}-{a[2]}"; env.update(ONLY=a[2])
+    if k == "M": c = ["more.py", a[1]]; f = f"more-{a[0]}-{a[2]}"; env.update(NEARSTEAM=a[0], ONLY=a[2])
     env.update(x.split("=", 1) for x in sets); f += "".join("-" + x.split("=")[0].lower() for x in sets if k != "G")
     r = subprocess.run(["pypy3", *c], cwd=here, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     with say: print(f"=== {f} {'failed' if r.returncode else 'fine'}\n{r.stdout.rstrip()}\n=== end", flush=True)
