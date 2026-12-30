@@ -188,12 +188,7 @@ pub fn note_end(game: &GameEntry, sitting: &Sitting) {
 /// writing. The syncs of this process wait for it ([`wait_for_note`]).
 pub fn note_end_soon(game: &GameEntry, sitting: &Sitting) {
     let ended = Ended::seen(game, sitting);
-    std::thread::spawn(move || {
-        // The device slept meanwhile: what is here now may be something else.
-        if process::rest(FINISHES_WITHIN).is_zero() {
-            ended.note();
-        }
-    });
+    std::thread::spawn(move || ended.note_after(|| process::rest(FINISHES_WITHIN)));
 }
 
 /// This process has looked at what runs: of the sessions it watches, `on`
@@ -227,6 +222,15 @@ impl Ended {
         let (id, since, slept) = (id(&game.key), sitting.since, slept_in(sitting));
         watching().insert(id.clone(), Session { since, slept, ended: true });
         Ended { id, game: game.clone(), since, slept }
+    }
+
+    /// [`Ended::note`] once the game had its moment (`rest`, which says how long
+    /// the device slept meanwhile). Not when it did: what is here then may be
+    /// something else.
+    fn note_after(self, rest: impl FnOnce() -> Duration) {
+        if rest().is_zero() {
+            self.note();
+        }
     }
 
     fn note(self) {
@@ -547,6 +551,28 @@ mod tests {
         assert_eq!(slept(), Some(true));
         save("3");
         assert_eq!(slept(), None);
+    }
+
+    /// The device sleeps while the background waits for the game to finish
+    /// writing: Steam may have brought others by then, so the saves that are
+    /// here aren't what the session left.
+    #[test]
+    fn what_is_here_once_the_device_slept_isnt_what_a_session_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = paths::TestEnv::new();
+        let (game, save) = kept_by_steam(&mut env, tmp.path());
+        let left = |slept: Duration| {
+            let sitting = Sitting::new(Utc::now());
+            save("1");
+            note_start(&game, sitting.since);
+            save("2");
+            Ended::seen(&game, &sitting).note_after(|| slept);
+            // Either way no sync waits for it any more.
+            wait_for_note(&game);
+            state::game("g").watched.unwrap().after
+        };
+        assert_eq!(left(Duration::ZERO), Some(here(&game).hash));
+        assert_eq!(left(Duration::from_secs(8 * 3600)), None);
     }
 
     /// What the cloud has as a game starts counts with the saves it began with, as
