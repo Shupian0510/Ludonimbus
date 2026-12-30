@@ -1,11 +1,141 @@
-D chosen 3
-D wide 3
-D hold 3
-D asks 3
-D named 3
-D copies 3
-D upload 3
-D itself 3
-U hold 3
-U asks 3
-U named 3
+F apart steam 8000 301 ANEW=1
+G newold 420 801 ANEW=1
+H apart steamold 4000 301 ANEW=1
+L apart oldhand 4000 301 ANEW=1
+F apart oldsteam 8000 304 ANEW=1
+F apart takenold 8000 303 ANEW=1
+F apart taken 8000 302 ANEW=1
+F apart newold 8000 303 ANEW=1
+L apart freshold 4000 301 ANEW=1
+L apart steam 4000 301 ANEW=1
+F apart taken 8000 305 CONFLICT=1 ANEW=1
+G steam 420 803 CONFLICT=1 ANEW=1
+G oldsteam 420 802 ANEW=1
+F apart steamold 8000 301 ANEW=1
+F apart group 8000 303 ANEW=1
+F apart steamlate 8000 302 CONFLICT=1 ANEW=1
+G newold 420 802 ANEW=1
+G takenold 420 802 ANEW=1
+G steamlate 420 803 CONFLICT=1 ANEW=1
+L apart steamold 4000 301 ANEW=1
+F apart steam2 8000 301 ANEW=1
+F apart takenold 8000 304 ANEW=1
+F apart steamold 8000 302 ANEW=1
+F apart oldsteam 8000 303 ANEW=1
+F apart oldhand 8000 301 ANEW=1
+N apart hand 8000 301 ANEW=1
+L apart taken 4000 301 ANEW=1
+G steamold 420 804 MIXED=1 ANEW=1
+F apart newold 8000 304 ANEW=1
+G oldhand 420 802 ANEW=1
+G oldsteam 420 801 ANEW=1
+F apart hand 8000 304 ANEW=1
+F apart oldsteam 8000 301 ANEW=1
+H apart fresh 4000 301 ANEW=1
+F apart steam 8000 305 CONFLICT=1 ANEW=1
+R apart hand 1500 301 ANEW=1
+L apart fresh 4000 301 ANEW=1
+F apart steam2 8000 303 ANEW=1
+F apart steamlate 8000 303 CONFLICT=1 ANEW=1
+F apart taken2 8000 303 ANEW=1
+F apart taken2 8000 302 ANEW=1
+G steam 420 804 MIXED=1 ANEW=1
+F apart freshold 8000 301 ANEW=1
+H apart freshsteam 4000 301 ANEW=1
+F apart fresh 8000 301 ANEW=1
+H apart group 4000 301 ANEW=1
+L apart taken2 4000 301 ANEW=1
+G fresh 420 804 MIXED=1 ANEW=1
+H apart newold 4000 301 ANEW=1
+G steamold 420 802 ANEW=1
+F apart oldhand 8000 302 ANEW=1
+H apart steam2 4000 301 ANEW=1
+E apart taken 3 2 0 0 ANEW=1
+F apart group 8000 304 ANEW=1
+G hand 420 804 MIXED=1 ANEW=1
+H apart steam 4000 301 ANEW=1
+N apart steam 8000 301 ANEW=1
+F apart freshold 8000 304 ANEW=1
+H apart taken2 4000 301 ANEW=1
+F apart steamold 8000 304 ANEW=1
+G takenold 420 803 CONFLICT=1 ANEW=1
+E apart group 3 2 0 0 ANEW=1
+G fresh 420 801 ANEW=1
+F begun group 8000 301 ANEW=1
+F apart group 8000 302 ANEW=1
+F apart taken2 8000 305 CONFLICT=1 ANEW=1
+G taken 420 801 ANEW=1
+R apart group 1500 301 ANEW=1
+G takenold 420 801 ANEW=1
+F apart takenold 8000 305 CONFLICT=1 ANEW=1
+H apart hand 4000 301 ANEW=1
+F apart steam 8000 304 ANEW=1
+F apart fresh 8000 303 ANEW=1
+G taken 420 802 ANEW=1
+F apart taken2 8000 304 ANEW=1
+G hand 420 801 ANEW=1
+H apart freshold 4000 301 ANEW=1
+G taken2 420 803 CONFLICT=1 ANEW=1
+F apart taken 8000 304 ANEW=1
+F apart group 8000 301 ANEW=1
+F apart steamold 8000 303 ANEW=1
+F apart steam2 8000 302 ANEW=1
+G group 420 802 ANEW=1
+F apart fresh 8000 304 ANEW=1
+F apart steam2 8000 304 ANEW=1
+F apart takenold 8000 301 ANEW=1
+F apart oldhand 8000 303 ANEW=1
+G freshsteam 420 802 ANEW=1
+G group 420 804 MIXED=1 ANEW=1
+N apart oldhand 8000 301 ANEW=1
+F begun taken 8000 301 ANEW=1
+G steam2 420 802 ANEW=1
+L apart newold 4000 301 ANEW=1
+L apart takenold 4000 301 ANEW=1
+H apart oldsteam 4000 301 ANEW=1
+F apart fresh 8000 302 ANEW=1
+G freshold 420 804 MIXED=1 ANEW=1
+F apart hand 8000 303 ANEW=1
+G freshsteam 420 801 ANEW=1
+F apart freshsteam 8000 302 ANEW=1
+G taken 420 803 CONFLICT=1 ANEW=1
+G steamold 420 801 ANEW=1
+G taken 420 804 MIXED=1 ANEW=1
+G oldhand 420 801 ANEW=1
+F apart taken 8000 301 ANEW=1
+G freshold 420 801 ANEW=1
+F apart takenold 8000 302 ANEW=1
+F apart steamlate 8000 301 CONFLICT=1 ANEW=1
+G taken2 420 802 ANEW=1
+L apart hand 4000 301 ANEW=1
+F apart steam 8000 302 ANEW=1
+F apart hand 8000 301 ANEW=1
+G group 420 801 ANEW=1
+G takenold 420 804 MIXED=1 ANEW=1
+F apart oldsteam 8000 302 ANEW=1
+F apart freshsteam 8000 304 ANEW=1
+G steam2 420 801 ANEW=1
+G steam 420 802 ANEW=1
+G hand 420 802 ANEW=1
+F apart hand 8000 302 ANEW=1
+F apart freshsteam 8000 303 ANEW=1
+F apart oldhand 8000 304 ANEW=1
+F apart newold 8000 302 ANEW=1
+R apart both 1500 301 ANEW=1
+F apart taken2 8000 301 ANEW=1
+F apart steam 8000 303 ANEW=1
+H apart oldhand 4000 301 ANEW=1
+F apart freshold 8000 302 ANEW=1
+G steam 420 801 ANEW=1
+E apart steam 3 2 0 0 ANEW=1
+G freshold 420 802 ANEW=1
+G taken2 420 801 ANEW=1
+F apart taken 8000 303 ANEW=1
+F apart freshold 8000 303 ANEW=1
+F apart newold 8000 301 ANEW=1
+H apart taken 4000 301 ANEW=1
+G fresh 420 802 ANEW=1
+F apart freshsteam 8000 301 ANEW=1
+F begun steam 8000 301 ANEW=1
+R apart steam 1500 301 ANEW=1
+H apart takenold 4000 301 ANEW=1

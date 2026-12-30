@@ -184,6 +184,7 @@ COPIES = os.environ.get("COPIES", "1")          # what has turned up since a dev
                                                 # (put_in). What the start was chosen over (level) isn't counted when its contents are only a copy of something older, unless somebody has put that in the place of the very contents this session starts from: without this exemption two of Steam's
                                                 # by turns are asked 43.7 times a month instead of 9.7. "": the exemption in both places (the wording until 30 December, 07:46); "place": in both places but for those put in their place (07:46 to 08:40)
 STEAMOLD = os.environ.get("STEAMOLD", "")      # 2.4, how long a newest one of a device of Steam's stays: "" for ever, "1" as long as it is that device's last, "based" and as long as another device stands at it
+ANEW = os.environ.get("ANEW", "")              # also: a program has seen that the saves are gone, and a new game is begun. That goes on from nothing, for sure
 COUNTS = os.environ.get("COUNTS", "1")          # 2.3, which are the newest: every line is first put in order by its numbers (`vv`), and only then by what each version says it has seen. So a later one covers an earlier one of the same device's that it doesn't name.
                                                 # "1": and a version that would cover all the newest of its line without naming them, or that doesn't name one of the newest that this device has uploaded under its name since a user decided something here, counts under another name of its device (2.2, no. 11, step 8). "tags": the second only when what was decided isn't named (30 December, 10:06 to 10:40). "all": only when it covers all. "covered": or when one that a user has decided on is covered already. "first": never (until step 8). "": only by what they say (this model until 30 December, 09:10)
 REMEMBERS = os.environ.get("REMEMBERS", "1")    # what says that it has seen a version with the start's contents that has been cleared out of the cloud, but that this device was at once, counts the same as when that one is still there
@@ -488,7 +489,7 @@ class W:
         s.files = NONE; s.asked = {}; s.plays = 0; s.late = 0; s.done = s.went = (); s.gave = s.kept = s.excused = s.truly = NONE; s.again = (); s.forgot = 0; s.steam = STEAM; s.ludo = s.false = s.taken = NONE
         s.recs = {n: (START[n], NONE) for n in NAMES}
         s.d = {n: dict(line=START[n], marks=at[START[n]], knows=F([no[START[n]]]), own=at[START[n]], base=at[START[n]], lev=F([no[START[n]]]), me=F([no[START[n]]]), start=F([no[START[n]]]), there=F(f"#{i}" for i, x in s.v.items() if x[0] == START[n]), chain=True, swap=False, at=None, before=None, run=NONE, mine=NONE, near=NONE, past=F([no[START[n]]]), slept=False, woke=None, hidden=NONE, same=NONE, gone=NONE, offs=NONE, saw=NONE, back=False, came=at[START[n]], scar=NONE, prior=NONE, bin=False,
-                       view=tuple(START[m] for m in NAMES), want=None, asked=None, todo=None, doing=None, over=NONE, was=None, mid=None, ends=NONE, older=NONE, again=False, lost=False, left=(), sawit=None, last=NONE, stood=F([no[START[n]]]), pos=(F([no[START[n]]]), at[START[n]]), unsent=False, only=False, st=0, anc=F([0]), sy=(0, at[START[n]]), hid=NONE, hid2=NONE, byhand=NONE, was_at=NONE) for n in NAMES}
+                       view=tuple(START[m] for m in NAMES), want=None, asked=None, todo=None, doing=None, over=NONE, was=None, mid=None, ends=NONE, older=NONE, again=False, lost=False, left=(), sawit=None, last=NONE, stood=F([no[START[n]]]), pos=(F([no[START[n]]]), at[START[n]]), unsent=False, only=False, st=0, anc=F([0]), sy=(0, at[START[n]]), hid=NONE, hid2=NONE, hid3=NONE, byhand=NONE, was_at=NONE) for n in NAMES}
         for n in NAMES:
             if n == "O": s.d[n]["at"] = (int(no[START[n]][1:]), at[START[n]])
         for n in NEW:
@@ -522,6 +523,7 @@ def first_of(these):
 @functools.lru_cache(10000)
 def upto(n, name, m): return F((n, name, x) for x in range(1, m + 1))
 RENAMED = [0, 0]; COVERED = [0]
+def anewed(n, marks, before): return RULES != "begun" and any("^<" in x and x[0].upper() == n and x not in before for x in marks)      # a program has seen, after those, that this device's saves were gone
 def counted(w, n, i):
     """The numbers of a new version on its line: those of what its list names there, and this device's next one. Has it numbers over all the newest there and doesn't name one of them, then its device counts on under another
     name (2.2, no. 11). A 1.1.1 has no list: whatever its numbers cover counts as named by it."""
@@ -529,7 +531,7 @@ def counted(w, n, i):
     l, marks, k, own, gone = w.v[i]; old = real(w, n); named = lambda j: w.v[j][2] <= k if j in w.v else f"#{j}" in k; has = NONE.union(*[x[1] for j, x in w.c.items() if x[0] == l and j != i and named(j)])
     top = w.by_number(l, i); cnt = w.cnt[n]; name = 0 if old else len(cnt) - 1; c = has | upto(n, name, cnt[name] + 1)
     decided = lambda h: F(x for x in w.v[h][2] - k if x[0] == "!" and x[:4] != "!off")      # what a user has decided there, and this one doesn't name
-    over = [h for h in top if w.c[h][1] <= c and not named(h)]; mine = [h for h in top if w.c[h][2][:2] == (n, name) and not named(h) and (decided(h) if COUNTS == "tags" else (n, name) in w.chose)]      # also where it isn't covered yet: this device's next number covers its own part, and whoever names both this and the rest covers it all
+    over = [h for h in top if w.c[h][1] <= c and not named(h)]; mine = [h for h in top if w.c[h][2][:2] == (n, name) and not named(h) and (decided(h) if COUNTS == "tags" else (n, name) in w.chose or anewed(n, marks, w.v[h][1]))]      # also where it isn't covered yet: this device's next number covers its own part, and whoever names both this and the rest covers it all
     if COUNTS != "first" and not old and (over and all(w.c[h][1] <= c for h in top) or COUNTS in ("1", "tags") and mine or COUNTS == "covered" and any(map(decided, over))):
         name += 1; cnt += (0,); c = has | upto(n, name, 1); RENAMED[0] += 1; RENAMED[1] = max(RENAMED[1], name)
     w.cnt[n] = cnt[:name] + (cnt[name] + 1,) + cnt[name + 1:]; w.c[i] = (l, c, (n, name, cnt[name] + 1))
@@ -541,6 +543,7 @@ def counted(w, n, i):
     for h in top:
         if w.c[h][1] <= c and not named(h):      # a later one of the same device's doesn't name it: that device had it in its hands, and Steam has put others there since, or somebody by hand. Nobody is asked about it from now on; it stays in the history
             by = w.c[h][2][0]
+            if any("^<" in x and x[0].upper() == n for x in marks) and not any("^<" in x for x in w.v[h][1]) and by == n and w.v[h][3] - own - gone and not any(w.v[h][1] <= w.v[j][1] for l_ in {x[0] for x in w.c.values()} for j in w.by_number(l_) if j not in (i, h)): bad(f"{n}: a new game covers what was here before by the numbers, and nobody is told of it")
             if decided(h) - NONE.union(*[w.v[j][2] for l_ in {x[0] for x in w.c.values()} for j in w.by_number(l_) if j != i]): bad(f"{n}: covers what a user has decided on {by} by the numbers, and says nothing of it")      # nobody will be shown it any more: no other of the newest tells of it either
             if w.v[h][1] <= marks: continue      # the same progress a second time: it was stopped just after it had uploaded that
             COVERED[0] += 1; w.hid = w.hid | {w.v[h][2]}
@@ -568,7 +571,7 @@ def send_waiting(w, n, u):
     for k, was in enumerate(all_):
         now = as_is(d); keep = {k: d[k] for k in ("chain", "swap", "unsent", "sawit", "mid", "again", "lost", "left", "before", "same", "last")}
         if was[0] == "N":
-            e = dict(was[1], was=None, left=(), asked=None); e["knows"] = e["knows"] | mine; w.d[n] = e; old = w.old; w.old = old - {n}; put(w, n, e["line"], u, asked=True); w.old = old; w.d[n] = d; i = max(w.v); mine = mine | {f"#{i}"}; d["mine"] = d["mine"] | mine
+            e = dict(was[1], was=None, left=(), asked=None); e["knows"] = e["knows"] | F(j for j in mine if not anewed(n, e["marks"], w.v[int(j[1:])][1])); w.d[n] = e; old = w.old; w.old = old - {n}; put(w, n, e["line"], u, asked=True); w.old = old; w.d[n] = d; i = max(w.v); mine = mine | {f"#{i}"}; d["mine"] = d["mine"] | mine
             same = d["marks"] == w.v[i][1]; d["marks"] = w.v[i][1]; now_at(w, d, i)
             if same: continue
         else:
@@ -643,7 +646,7 @@ def told_there(w, d, on, all_):
 def nobody_told(w, d, lines):
     """For the judge: this device slept, Steam put other saves in, and what had been here before that was given up over there by a user of whose decision no version in these lines tells."""
     if not SLEPTBACK or not d["slept"]: return NONE
-    return d["hid"] - (NONE if SLEPTBACK == "always" else NONE.union(*[v[4] for v in w.v.values() if v[0].lstrip("~") in lines]))
+    return d["hid"] - (NONE if SLEPTBACK == "always" else NONE.union(*[v[4] for v in w.v.values() if v[0].lstrip("~") in lines])) | F(y for x, y in d["hid3"] if not any(x in v[1] for v in w.v.values() if v[0].lstrip("~") in lines))      # or the saves were gone over there and a new game was begun, and that one isn't in these lines yet
 def put(w, n, line, over, asked=False, waits=False, parent=None, origin=None):
     """The saves here as a new version. over: the lines whose newest versions it goes on from or beside."""
     d = w.d[n]; says = names(d["knows"]); d["back"] = d["unsent"] = False; seen = d["chain"] and not d["slept"] and "?" not in d["knows"] and n not in w.old and any(x[0] not in "#!?" for x in d["knows"]) and not d["again"]
@@ -1201,7 +1204,7 @@ def moves_(w):
                         if o_ != n and o_ in w.steam and comes(w, n, o_):
                             for woke in (w.d[o_]["marks"], None):
                                 e = t.copy(); o = w.d[o_]; e.d[n].update(slept=True, woke=woke, hidden=NONE if woke else d["start"], marks=o["marks"] | m, own=o["own"] | m, gone=o["gone"] | in_steam(e, w, d, o))
-                                e.d[n].update(hid=(d["own"] - o["own"]) & o["gone"] | (d["hid"] if d["slept"] else NONE) if SLEPTBACK else NONE, hid2=NONE)      # what somebody has given up over there: see nobody_told. Seen on waking: the same only when the cloud doesn't have these by the time this goes up
+                                e.d[n].update(hid=(d["own"] - o["own"]) & o["gone"] | (d["hid"] if d["slept"] else NONE) if SLEPTBACK else NONE, hid2=NONE, hid3=F((x, y) for x in o["marks"] - d["marks"] if "^<" in x for y in told_of(w, d["marks"], d["own"], d["gone"]) - o["own"]) | (d["hid3"] if d["slept"] else NONE))      # what somebody has given up over there: see nobody_told. Seen on waking: the same only when the cloud doesn't have these by the time this goes up
                                 if SLEPTBACK and not woke:
                                     if CONFLICT and not d["marks"] < o["marks"] and any(v[1] == o["marks"] for i, v in w.v.items() if f"#{i}" in d["there"]): e.d[n]["hid2"] = o["marks"] - d["marks"]      # both had been changed, and Steam's own question was answered for those that had been there before this one's last session: rule "past" goes by Steam putting in nothing older
                                 if RULES == "list" and not woke: e.d[n].update(knows=m, base=NONE, me=NONE, start=NONE, chain=False, before=NONE, slept=False, hidden=NONE)      # Steam's own list says that it has put something in
@@ -1215,6 +1218,13 @@ def moves_(w):
                     t = w.copy(); t.plays += 1; e = t.d[n]; m = F([f"{n.lower()}{t.plays}<" + "|".join(sorted(e["marks"]))])
                     e["gone"] = told_of(t, e["marks"], e["own"], e["gone"], OWNBOOK); e["knows"] = e["knows"] | m; e["marks"] = m; e["own"] = m; e["asked"] = None; e["want"] = None; e["last"] = NONE; e["chain"] = False; e["unsent"] = n not in w.old; e["swap"] = True; e["before"] = e["same"] = NONE
                     nobody_saw(d, e); yield f"{n} plays anew, the saves were gone and nobody watches", t
+            if ANEW and n not in w.old and not any("<" in x for x in w.d[n]["marks"]):
+                # A program saw that nothing was left, and then this one, begun from nothing. Nobody has given anything up by that: a folder can be lost. As a session nobody saw on a device of Steam's it says nothing of where it comes from
+                t = w.copy(); t.plays += 1; e = t.d[n]; m = F([f"{n.lower()}{t.plays}^<" + "|".join(sorted(e["marks"]))]); lost_ = d["unsent"] and bool(d["marks"] - NONE.union(*[v[1] for v in w.v.values()]))
+                e.update(knows=m, marks=m, own=m, base=NONE, me=NONE, start=NONE, chain=False, before=NONE, same=NONE, slept=False, woke=None, hidden=NONE, asked=None, want=None, again=False, last=NONE, mid=None, unsent=True, lost=e["lost"] or lost_)
+                e["ends"] = d["ends"] | {tuple(sorted(e["marks"]))}
+                if RULES != "begun" and COUNTS: t.chose = t.chose | {(n, len(t.cnt[n]) - 1)}      # 2.2, no. 11: what this device has uploaded under this name isn't in it
+                yield f"{n} plays anew, and a program has seen that its saves were gone", t
         if d["doing"]:
             t = w.copy()
             try: what = go_on(t, n); yield f"{n} goes on: {what}", t

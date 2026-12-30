@@ -104,3 +104,9 @@ whosenow | taken | E plays; E syncs; A syncs; A: the user goes back to l1; A syn
 wokefirst | taken | E plays; E syncs; A syncs; A: the user goes back to l1; A syncs; D syncs; D plays, slept, and Steam put E's saves in meanwhile, seen on waking; Steam brings D's saves to E; E syncs
 decided | steam | D plays, unseen; somebody copies D's saves to A by hand, while the game is open; A: the user goes back to l1; A syncs; E plays, unseen; somebody copies D's saves to A by hand; E syncs
 decided | taken | D plays, unseen; D: the user goes back to l1; A: the user goes back to d1|l1; D syncs; E: the user goes back to d1|l1; Steam brings E's saves to D; D syncs
+begun | steam | D plays, unseen; D syncs; D plays anew, and a program has seen that its saves were gone; D syncs
+begun | taken | E plays, unseen; E syncs; E plays anew, and a program has seen that its saves were gone; E syncs
+begun | group | A plays anew, and a program has seen that its saves were gone; somebody copies D's saves to A by hand; A syncs; A plays anew, and a program has seen that its saves were gone
+begun | taken2 | E plays anew, and a program has seen that its saves were gone; D plays, slept, and Steam put E's saves in meanwhile, which nobody saw
+begun | steam | A plays, and nobody watches; A syncs; E plays; somebody copies E's saves to A by hand, while the game is open; A plays anew, and a program has seen that its saves were gone; somebody copies E's saves to A by hand; A plays anew, and a program has seen that its saves were gone; A is put back on 1.1.1
+begun | takenold | D plays anew, and a program has seen that its saves were gone; E plays, slept, and Steam put D's saves in meanwhile, seen on waking
