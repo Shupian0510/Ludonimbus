@@ -1,308 +1,506 @@
-P apart group 7 0 5000
-P apart group 7 15000 20000
-P apart group 7 5000 10000
-E apart steam 6 0 0 0
-E apart group 4 2 0 0
-E apart steam 3 0 0 1
-P apart group 7 10000 15000
-F apart steam2 8000 121
-F apart taken2 8000 121
-P apart freshsteam 7 10000 15000
+F apart freshsteam 8000 101
+F apart taken2 8000 101
+F apart freshsteam 8000 141
+F apart freshsteam 8000 161
 P apart freshsteam 7 5000 10000
-P apart freshsteam 7 0 5000
-P apart freshsteam 7 15000 20000
+P apart hand 7 15000 20000
+P apart freshold 7 15000 20000
+F apart empty 8000 141
+F apart fresh 8000 201
+F apart fresh 8000 121
+P apart group 7 0 5000
+F apart freshsteam 8000 81
+L apart fresh 4000 83
+P apart group 7 15000 20000
+F apart fresh 8000 141
+L apart fresh 4000 81
+E apart group 4 2 0 0
+E apart steam 5 2 0 0
+E apart steamlate 4 2 0 0 CONFLICT=1
+E apart steamlate 5 0 0 0 CONFLICT=1
+F back111 takenold 8000 81
+F parallel taken2 8000 81
+F apart takenold 8000 101
+F apart steam2 8000 221
+F apart freshold 8000 181
+F asides steam2 8000 81
+F apart hand 8000 81
+E apart steam 6 0 0 0
+E apart steamold 5 0 0 0
+E apart twice 4 2 0 0
+L apart taken2 4000 81
 F apart steam2 8000 81
-G fresh 420 658
-G hand 420 655
-G freshold 420 644 MIXED=1
-G oldhand 420 606
-G newold 420 603
-G fresh 420 622 MIXED=1
-G freshold 420 608
-G hand 420 607
-G newold 420 615 MIXED=1
-G freshold 420 620 MIXED=1
-G fresh 420 610
-G hand 420 619 MIXED=1
-G oldhand 420 618 MIXED=1
-G newold 420 627
-G steam2 420 625
-G oldsteam 420 621 MIXED=1
-G steam2 420 613 MIXED=1
-G newold 420 639 MIXED=1
-G fresh 420 634
-G freshold 420 656
-G hand 420 643 MIXED=1
-G oldhand 420 642 MIXED=1
-G fresh 420 646 MIXED=1
-G hand 420 631
-G freshold 420 632
-G oldhand 420 654
-G newold 420 651
-G oldhand 420 630
-G freshsteam 420 652
-G steam2 420 649
-G freshsteam 420 640 MIXED=1
-G steamold 420 605
-G freshsteam 420 604
-G steam 420 624
-G steam 420 612 MIXED=1
-G oldsteam 420 609
-G steamlate 420 614 CONFLICT=1 MIXED=1
+P apart steamold 7 0 5000
+E apart takenold 4 0 0 0
+F whosenow taken 8000 81
+P apart steamlate 7 0 5000 CONFLICT=1
+F keepspast taken2 8000 81
+E apart hand 4 2 0 0
+P apart three 7 10000 15000
+N apart hand 8000 81
+P apart three 7 15000 20000
+F apart freshold 8000 161
+P apart freshsteam 7 15000 20000
+F apart taken 8000 81
+F apart fresh 8000 81
+F parallel taken 8000 81
+E apart counts 5 2 0 0
+P apart empty 7 10000 15000
+P apart newold 7 0 5000
+F apart steam2 8000 121
+F apart empty 8000 121
+F apart oldhand 8000 181
+P apart old 7 5000 10000
+L apart newold 4000 81
+P apart twice 7 0 5000
+F apart hand 8000 121
+P apart oldsteam 7 5000 10000
+E apart hand 4 1 1 0
+P apart cards 7 10000 15000
+F apart takenold 8000 81
+F apart empty 8000 221
+P apart freshold 7 0 5000
+F givenup taken2 8000 81
+L apart oldhand 4000 83
+P apart player 7 15000 20000
+L apart steamlate 4000 81 CONFLICT=1
+F apart taken2 8000 81
+L apart oldhand 4000 81
+F asideused steam2 8000 81
+P apart oldhand 7 15000 20000
+P apart freshsteam 7 0 5000
+F apart hand 8000 181
+P apart counts 7 0 5000
+P apart cards 7 5000 10000
+G takenold 420 723 MIXED=1
+L apart freshold 4000 81
+F apart steamold 8000 101
+G takenold 420 733 CONFLICT=1 MIXED=1
+G takenold 420 743
+L apart freshold 4000 83
+G taken 420 711 CONFLICT=1
+G taken2 420 712 CONFLICT=1
+G taken2 420 702
+G steamold 420 629
+G taken2 420 742
+G takenold 420 703
+G taken 420 701
+G steamold 420 653
+G taken2 420 722 MIXED=1
+G taken 420 721 MIXED=1
+G steamold 420 617 MIXED=1
+G steamold 420 641 MIXED=1
+G taken2 420 732 CONFLICT=1 MIXED=1
+G taken 420 741
+G takenold 420 713 CONFLICT=1
+G taken 420 731 CONFLICT=1 MIXED=1
 G steam2 420 601
 G steamlate 420 602 CONFLICT=1
-G steamold 420 617 MIXED=1
-G freshsteam 420 616 MIXED=1
-G steam 420 600
-G takenold 420 713 CONFLICT=1
-G taken2 420 742
-G taken2 420 702
-G steam 420 636 MIXED=1
-G oldsteam 420 633
-G steamlate 420 650 CONFLICT=1
+G steam2 420 649
+G steam 420 612 MIXED=1
 G steamlate 420 638 CONFLICT=1 MIXED=1
-G steam2 420 637 MIXED=1
-G steamold 420 641 MIXED=1
-G freshsteam 420 628
-G steamold 420 629
+G steamlate 420 650 CONFLICT=1
 G steam 420 648
-G oldsteam 420 645 MIXED=1
+G steam 420 636 MIXED=1
+G steamlate 420 614 CONFLICT=1 MIXED=1
+G steam2 420 613 MIXED=1
+G steam 420 600
+G steam 420 624
 G steamlate 420 626 CONFLICT=1
-G group 420 659
-G takenold 420 723 MIXED=1
-G takenold 420 733 CONFLICT=1 MIXED=1
-G taken 420 721 MIXED=1
-G taken 420 711 CONFLICT=1
-G takenold 420 703
-G taken 420 741
-G taken 420 731 CONFLICT=1 MIXED=1
-G taken2 420 712 CONFLICT=1
+G steam2 420 637 MIXED=1
+G steamold 420 605
+G steam2 420 625
+G oldhand 420 354
+G oldhand 420 654
+G oldhand 420 642 MIXED=1
+G oldhand 420 306
+G oldsteam 420 633
+G oldsteam 420 645 MIXED=1
+G oldhand 420 342 MIXED=1
+G oldhand 420 330
+G oldsteam 420 609
+G oldhand 420 606
+G newold 420 651
+G oldhand 420 318 MIXED=1
+G oldsteam 420 621 MIXED=1
+G oldhand 420 630
 G oldsteam 420 657
-G taken 420 701
-G taken2 420 732 CONFLICT=1 MIXED=1
-G taken2 420 722 MIXED=1
-G steamold 420 653
-E apart steamlate 5 0 0 0 CONFLICT=1
-E apart takenold 4 0 0 0
-E apart steam 4 2 1 0
-E apart steam 5 2 0 0
-E apart steamold 5 0 0 0
-E apart steamlate 4 2 0 0 CONFLICT=1
-E apart taken2 4 0 0 0
-P apart steamlate 7 0 5000 CONFLICT=1
-P apart steamlate 7 5000 10000 CONFLICT=1
+G oldhand 420 618 MIXED=1
+G hand 420 643 MIXED=1
+G newold 420 339 MIXED=1
+G newold 420 327
+G hand 420 355
+G newold 420 615 MIXED=1
+G newold 420 627
+G hand 420 631
+G hand 420 619 MIXED=1
+G newold 420 351
+G hand 420 655
+G hand 420 343 MIXED=1
+G hand 420 607
+G newold 420 603
+G newold 420 315 MIXED=1
+G newold 420 639 MIXED=1
+G newold 420 303
+G freshsteam 420 628
 G group 420 635
-G group 420 647 MIXED=1
 G group 420 623 MIXED=1
+G freshold 420 644 MIXED=1
+G hand 420 307
+G hand 420 319 MIXED=1
+G freshsteam 420 616 MIXED=1
+G freshsteam 420 604
+G group 420 647 MIXED=1
+G freshsteam 420 640 MIXED=1
+G freshold 420 632
+G freshold 420 656
+G group 420 659
 G group 420 611
-G takenold 420 743
-F asides steam2 8000 81
-F asideused steam2 8000 81
-P apart steamold 7 5000 10000
-F apart steam2 8000 141
-F apart steam2 8000 161
-F apart steam2 8000 221
-F apart steam2 8000 201
-L apart steamlate 4000 81 CONFLICT=1
-F back111 steamold 8000 81
-E apart steamold 4 2 0 0
-F apart steamold 8000 101
-F apart steamold 8000 81
-F told111 steamold 8000 81
-F apart freshsteam 8000 81
-F whosenow taken 8000 81
-F asides taken 8000 81
-F keepspast taken 8000 81
-F noted taken 8000 81
-F givenup taken 8000 81
-F parallel taken 8000 81
-F narrow taken 8000 81
-P apart steam 7 5000 10000
-F apart taken 8000 121
-F apart taken 8000 101
-P apart steamold 7 0 5000
-P apart steam 7 15000 20000
-F apart taken 8000 141 CONFLICT=1
-F apart taken 8000 81
-F apart freshsteam 8000 141
-F apart+cut freshsteam 3000 111
-F apart freshsteam 8000 201
-F apart freshsteam 8000 121
-F apart freshsteam 8000 221
-F apart freshsteam 8000 101
-F apart freshsteam 8000 181
-P apart oldsteam 7 0 5000
-U narrow 3
-F asideused taken 8000 81
-U apart 3 STEAMREC=newest
-U apart 3 NEARSTEAM=none
-F wokefirst taken 8000 81
-U apart 3
-F back111 takenold 8000 81
-P apart steam 7 10000 15000
-F told111 takenold 8000 81
-F apart takenold 8000 121
-F apart takenold 8000 141 CONFLICT=1
-F apart takenold 8000 101
-F apart steam2 8000 181
-F apart takenold 8000 81
-H apart steamlate 4000 81 CONFLICT=1
-F apart+cut steam 8000 81
-P apart oldsteam 7 10000 15000
-P apart oldsteam 7 15000 20000
-F apart oldsteam 8000 121
-H apart steamlate 4000 101 CONFLICT=1
-F apart oldsteam 8000 181
-F apart oldsteam 8000 101
-F apart oldsteam 8000 141
-N apart steam 8000 81
-F apart steam 8000 161
+G hand 420 331
+G freshsteam 420 652
+G fresh 420 622 MIXED=1
+G freshold 420 320 MIXED=1
+G freshold 420 308
+G fresh 420 334
+G freshold 420 356
+G freshold 420 608
+G fresh 420 610
+G fresh 420 358
+G freshold 420 332
+G fresh 420 634
+G fresh 420 322 MIXED=1
+G fresh 420 346 MIXED=1
+G freshold 420 344 MIXED=1
+G fresh 420 658
+G freshold 420 620 MIXED=1
+G fresh 420 646 MIXED=1
+P apart oldhand 7 0 5000
+S apart fresh 4000 101
+P apart player 7 10000 15000
+P apart empty 7 15000 20000
+P apart both 7 15000 20000
+P apart empty 7 0 5000
+P apart hand 7 5000 10000
 F apart oldsteam 8000 221
-F whosenow taken2 8000 81
-F keepspast taken2 8000 81
+F apart fresh 8000 221
+F apart newold 8000 101
+P apart oldhand 7 5000 10000
+F apart steamlate 8000 101 CONFLICT=1
+F apart freshold 8000 201
+P apart player 7 5000 10000
+G fresh 420 310
+E apart taken2 4 0 0 0
+F apart empty 8000 161
+L apart taken 4000 81
+F apart taken2 8000 121
+P apart oldhand 7 10000 15000
 F apart taken2 8000 141 CONFLICT=1
-F noted taken2 8000 81
-F parallel taken2 8000 81
-F apart taken2 8000 81
-F givenup taken2 8000 81
-F apart taken2 8000 101
-V narrow 3 3
-V narrow 3 2
-V narrow 3 4
-V narrow 3 6
-V narrow 3 5
-V narrow 3 0
-D apart 3 NEARSTEAM=none
-D apart 3 STEAMREC=newest
-F apart oldsteam 8000 201
-F apart steam2 8000 101
-D apart 3
-H apart steamold 4000 81
-D narrow 3
-F apart freshsteam 8000 161
-V apart 3 5 NEARSTEAM=none
-V apart 3 6
-V apart 3 5 STEAMREC=newest
-V apart 3 2 NEARSTEAM=none
-V told111 3 5
-V apart 3 0
-V apart 3 0 STEAMREC=newest
-V apart 3 1 NEARSTEAM=none
-V apart 3 2
-V narrow 3 1
-V apart 3 1
-V apart 3 6 NEARSTEAM=none
-V apart 3 1 STEAMREC=newest
-V apart 3 0 NEARSTEAM=none
-V told111 3 1
-V told111 3 2
+P apart steamlate 7 5000 10000 CONFLICT=1
+P apart twice 7 15000 20000
+P apart twice 7 5000 10000
+F apart empty 8000 201
+P apart oldsteam 7 10000 15000
+P apart old 7 15000 20000
+F apart oldsteam 8000 181
+F apart fresh 8000 181
+P apart hand 7 0 5000
+E apart taken 4 0 0 0
+P apart twice 7 10000 15000
+P apart oldsteam 7 0 5000
+F told111 steamold 8000 81
+E apart three 4 2 0 0
+P apart old 7 0 5000
+P apart steam 7 0 5000
+H apart fresh 4000 121
+H apart steamlate 4000 101 CONFLICT=1
+F apart oldhand 8000 221
+H apart freshsteam 4000 121
+F wokefirst taken 8000 81
+F apart oldsteam 8000 81
+L apart steam 4000 83
+H apart freshold 4000 101
+S apart freshold 4000 81
+F apart freshold 8000 101
+F apart taken 8000 141 CONFLICT=1
+F decided steam 8000 81
+F decided taken2 8000 81
+F apart freshold 8000 141
+F decided taken 8000 81
+P apart steam 7 5000 10000
+S apart newold 4000 101
+F apart steamlate 8000 81 CONFLICT=1
+P apart counts 7 15000 20000
+F apart steamold 8000 81
+F apart steam 8000 201
+E apart steamold 4 2 0 0
+F apart hand 8000 141
+F asides taken 8000 81
+F apart hand 8000 161
+F apart oldhand 8000 161
+H apart hand 4000 101
+V told111 3 2 SLEEPS=0
+V told111 3 5 SLEEPS=0
 V told111 3 4
-V told111 3 3
-V apart 3 0 SLEEPS=0
-V apart 3 3 STEAMREC=newest
-V apart 3 4
-V apart 3 2 STEAMREC=newest
-V apart 3 3
-V apart 3 5
-V apart 3 6 STEAMREC=newest
-V apart 3 4 STEAMREC=newest
-V apart 3 4 NEARSTEAM=none
-V apart 3 3 NEARSTEAM=none
+V told111 3 5
+V told111 3 1
+V told111 3 0
+V told111 3 2
+H apart newold 4000 81
+V told111 3 6 SLEEPS=0
+V told111 3 6
+V narrow 3 6
 V told111 3 4 SLEEPS=0
 V told111 3 3 SLEEPS=0
-V told111 3 5 SLEEPS=0
 V told111 3 1 SLEEPS=0
-V told111 3 6 SLEEPS=0
-V apart 3 2 SLEEPS=0
-V apart 3 3 SLEEPS=0
-V apart 3 5 SLEEPS=0
 V told111 3 0 SLEEPS=0
-V apart 3 6 SLEEPS=0
-V apart 3 1 SLEEPS=0
-V told111 3 6
-V told111 3 0
+V told111 3 3
+V apart 3 6 NEARSTEAM=none
+V narrow 3 3
+V narrow 3 0
+V narrow 3 2
+V apart 3 5 NEARSTEAM=none
+V apart 3 4 STEAMREC=newest
+V apart 3 6
+V apart 3 5 STEAMREC=newest
+V narrow 3 5
+V narrow 3 4
 V apart 3 4 SLEEPS=0
-L apart steam 4000 83
-L apart steam 4000 81
-F apart oldsteam 8000 161
-H apart steam 4000 101
-F apart+cut steam2 3000 111
-E apart taken 4 0 0 0
-L apart takenold 4000 81
-L apart taken 4000 81
-L apart steamold 4000 81
-V told111 3 2 SLEEPS=0
-L apart taken2 4000 81
-F apart steamlate 8000 81 CONFLICT=1
-F apart steamlate 8000 101 CONFLICT=1
-P apart oldsteam 7 5000 10000
-S apart steam 4000 81
-S apart steam 4000 101
-H apart freshsteam 4000 101
-H apart freshsteam 4000 81
-H apart takenold 4000 101
-H apart freshsteam 4000 121
-H apart steam 4000 161
-H apart taken 4000 81
-H apart taken 4000 101
-H apart taken2 4000 81
-P apart steam 7 0 5000
-H apart takenold 4000 81
-H apart taken2 4000 101
-H apart steam 4000 81
-H apart oldsteam 4000 81
-H apart oldsteam 4000 121
-M none 3 1
-F apart steam 8000 81
-F apart steam 8000 181
-F apart steam 8000 121
-H apart oldsteam 4000 101
-F wokefirst steam 8000 81
-F apart steam 8000 141
-F apart steam 8000 221
-F apart steam 8000 201
-F narrow steam 8000 81
-F apart steam 8000 101
-F apart oldsteam 8000 81
-M none 3 4
+V narrow 3 1
+V apart 3 6 STEAMREC=newest
+V apart 3 5 SLEEPS=0
+V apart 3 5
+V apart 3 6 SLEEPS=0
+V apart 3 2 NEARSTEAM=none
+V apart 3 3 STEAMREC=newest
+V apart 3 3
+V apart 3 3 SLEEPS=0
+V apart 3 1 NEARSTEAM=none
+V apart 3 0 STEAMREC=newest
+V apart 3 2
+V apart 3 1 STEAMREC=newest
+V apart 3 4 NEARSTEAM=none
+V apart 3 4
+V apart 3 0 SLEEPS=0
+V apart 3 3 NEARSTEAM=none
+V apart 3 2 STEAMREC=newest
+V apart 3 1 SLEEPS=0
+V apart 3 1
+V apart 3 2 SLEEPS=0
 M none 3 6
-M all 3 4
-M all 3 1
-M all 3 0
-M all 3 1 STEAMREC=newest
-M all 3 2
-M all 3 5
+U narrow 3
+U apart 3
+U apart 3 STEAMREC=newest
+M none 3 2
 M none 3 0
 M none 3 5
-M all 3 6
-M all 3 5 STEAMREC=newest
-M all 3 0 STEAMREC=newest
-M all 3 4 STEAMREC=newest
-H apart steamold 4000 101
-F apart+cut steamlate 3000 111 CONFLICT=1
-M none 3 7
-M all 3 3
-M all 3 2 STEAMREC=newest
-M all 3 6 STEAMREC=newest
+M none 3 4
+V apart 3 0 NEARSTEAM=none
+V apart 3 0
 M all 3 8 STEAMREC=newest
-M all 3 7 STEAMREC=newest
-M none 3 3
-M all 3 7
-M none 3 2
+U apart 3 NEARSTEAM=none
 M none 3 8
+M none 3 3
+M none 3 1
+M none 3 7
+M all 3 4
+M all 3 7
+M all 3 5 STEAMREC=newest
+M all 3 6 STEAMREC=newest
+M all 3 2
+M all 3 1
 M all 3 3 STEAMREC=newest
+M all 3 3
 M all 3 8
-# nothing
-# nothing
-# nothing
-H apart steam 4000 141
+M all 3 7 STEAMREC=newest
+M all 3 0 STEAMREC=newest
+M all 3 6
+M all 3 5
+M all 3 2 STEAMREC=newest
+M all 3 1 STEAMREC=newest
+M all 3 4 STEAMREC=newest
+H apart newold 4000 121
+D apart 3 STEAMREC=newest
+H apart hand 4000 81
+D apart 3 NEARSTEAM=none
+P apart fresh 7 5000 10000
+F apart steam 8000 121
+H apart taken2 4000 101
+H apart fresh 4000 141
+M all 3 0
+D narrow 3
+E apart old 4 1 1 0
+D apart 3
+P apart group 7 5000 10000
+S apart fresh 4000 81
+H apart freshold 4000 141
+P apart group 7 10000 15000
+P apart steam 7 10000 15000
+F apart+cut hand 8000 81
+F apart empty 8000 81
+P apart steam 7 15000 20000
+T apart oldhand 2000 101
+F apart oldhand 8000 201
+F apart oldhand 8000 121
+T apart old 2000 101
+F apart oldsteam 8000 121
+P apart hand 7 10000 15000
+F apart steam 8000 101
+L apart steamold 4000 81
+P apart oldsteam 7 15000 20000
+E apart old 4 2 0 0
+F apart oldhand 8000 141
+H apart oldhand 4000 121
+P apart freshsteam 7 10000 15000
+P apart three 7 5000 10000
+F apart oldhand 8000 101
+F apart taken 8000 121
+P apart fresh 7 10000 15000
+P apart old 7 10000 15000
+P apart cards 7 0 5000
+H apart fresh 4000 81
+P apart cards 7 15000 20000
+P apart three 7 0 5000
+S apart steam 4000 81
+F apart oldsteam 8000 101
+P apart fresh 7 15000 20000
+H apart steamold 4000 101
+P apart empty 7 5000 10000
+F back111 steamold 8000 81
+F apart empty 8000 181
+F whosenow taken2 8000 81
+E apart player 4 1 1 0
+F apart+cut freshold 3000 111
+P apart fresh 7 0 5000
+F wokefirst steam 8000 81
+P apart freshold 7 5000 10000
+F apart freshsteam 8000 221
+L apart steam 4000 81
+F apart freshold 8000 121
+F apart empty 8000 101
+F apart hand 8000 101
+F apart freshsteam 8000 181
+F noted taken2 8000 81
+F apart freshsteam 8000 121
+H apart fresh 4000 101
+L apart newold 4000 83
+F apart fresh 8000 101
+F apart fresh 8000 161
+E apart player 4 2 0 0
+F apart takenold 8000 121
+F apart steam2 8000 141
+H apart takenold 4000 81
+F apart freshsteam 8000 201
+H apart taken 4000 81
+F narrow steam 8000 81
+F apart steam2 8000 161
+F apart+cut hand 3000 111
+F apart hand 8000 201
+H apart oldsteam 4000 81
+H apart hand 4000 161
+H apart steam 4000 81
+T apart both 2000 101
+P apart newold 7 15000 20000
+F told111 takenold 8000 81
+F apart steam2 8000 101
+H apart oldhand 4000 161
+P apart freshold 7 10000 15000
+T apart old 2000 81
+P apart steamold 7 5000 10000
+F apart takenold 8000 141 CONFLICT=1
+P apart newold 7 5000 10000
+F apart hand 8000 221
+F apart steam2 8000 201
+P apart counts 7 10000 15000
+P apart player 7 0 5000
+P apart newold 7 10000 15000
+F apart oldsteam 8000 201
+F narrow taken 8000 81
+F apart steam2 8000 181
+T apart both 2000 81
+F apart steam 8000 141
+L apart hand 4000 81
+F apart freshold 8000 221
+F noted taken 8000 81
+N apart oldhand 8000 81
+F apart freshold 8000 81
+L apart hand 4000 83
+L apart takenold 4000 81
+H apart steamlate 4000 81 CONFLICT=1
+H apart oldhand 4000 81
+F apart taken 8000 101
+F keepspast taken 8000 81
+F apart+cut fresh 3000 111
+T apart newold 2000 101
+F apart newold 8000 141
+F asideused taken 8000 81
+F apart+cut freshsteam 3000 111
+H apart hand 4000 141
+H apart newold 4000 141
+F givenup taken 8000 81
+P apart both 7 10000 15000
+S apart freshold 4000 101
+F apart newold 8000 161
+P apart counts 7 5000 10000
+F apart+cut empty 3000 111
+H apart steam 4000 121
+H apart steamold 4000 81
+F apart newold 8000 81
+H apart hand 4000 121
+H apart taken 4000 101
+S apart steam 4000 101
+H apart taken2 4000 81
+S apart oldhand 4000 101
+N apart steam 8000 81
+H apart oldsteam 4000 121
+F apart+cut steam 8000 81
+F apart oldsteam 8000 141
+S apart hand 4000 81
+F apart oldhand 8000 81
+F apart+cut steamlate 3000 111 CONFLICT=1
+F apart steam 8000 161
+P apart both 7 0 5000
+S apart oldhand 4000 81
+T apart newold 2000 81
+P apart both 7 5000 10000
+F apart oldsteam 8000 161
+S apart hand 4000 101
+F apart steam 8000 221
+H apart freshold 4000 81
+H apart freshsteam 4000 81
+F apart+cut oldhand 3000 111
+E apart steam 4 2 1 0
+H apart takenold 4000 101
+H apart newold 4000 101
+H apart freshsteam 4000 101
+H apart oldhand 4000 141
+F apart steam 8000 181
+H apart freshold 4000 121
+S apart newold 4000 81
+F apart steam 8000 81
+H apart oldhand 4000 101
 F apart+cut oldsteam 3000 111
 R apart+cut group 400 12
-R apart+cut steam 400 12
-# nothing
-F apart+cut steamold 3000 111
-# nothing
-H apart steam 4000 121
-# nothing
+H apart oldsteam 4000 101
+E apart both 4 2 0 0
+H apart steam 4000 141
 F apart+cut steam 3000 111
-# nothing
+R apart+cut three 400 12
+H apart steam 4000 101
+E apart both 4 2 1 0
+E apart hand 3 1 0 1
+R apart+cut twice 400 12
+F apart+cut steamold 3000 111
+F apart+cut newold 3000 111
+F apart+cut steam2 3000 111
+H apart steam 4000 161
+T apart oldhand 2000 81
+R apart+cut old 400 12
+E apart counts 4 2 0 1
+R apart+cut steam 400 12
+R apart+cut counts 400 12
+R apart+cut both 400 12
+R apart+cut player 400 12
+R apart+cut hand 400 12
+E apart old 3 1 1 1
+E apart steam 3 0 0 1
+E apart counts 4 2 1 0
