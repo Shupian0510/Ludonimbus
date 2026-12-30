@@ -1430,7 +1430,7 @@ def moves_(w):
             # The user lets Ludonimbus sync it from now on. What is in hand and isn't what it was last in step with, and nobody saw how it came: asked about once, whatever the history holds; unless it is the newest.
             t = w.copy(); t.steam -= {n}; t.taken |= {n}; e = t.d[n]; e.update(asked=None, want=None, unsent=e["unsent"] or not any(v[1] == e["marks"] for v in w.v.values()) and not (e["pos"] and e["pos"][1] == e["marks"] and e["pos"][0]))
             if RULES != "taken" and ("?" in e["knows"] or e["only"]) and e["base"] == e["marks"]: e.update(chain=False, base=NONE, me=NONE, start=NONE, knows=F([f"s{n.lower()}~"]), before=NONE, same=NONE, slept=False, woke=None, hidden=NONE)
-            e["young"] = bool(YOUNG)
+            e["young"] = bool(YOUNG) and not (d["base"] == d["marks"] and "?" not in d["knows"] and not d["only"])      # what it was in step with is still here: from now on only the game and Ludonimbus change it
             if TAKENCHOSE and RULES != "takenchose": t.chose = t.chose | {(n, len(t.cnt[n]) - 1)}
             yield f"{n} is taken over from Steam", t
         if n in "DE" and n not in w.steam: t = w.copy(); t.steam |= {n}; t.ludo |= d["mine"]; t.d[n].update(asked=None, want=None); yield f"{n} is given back to Steam", t
