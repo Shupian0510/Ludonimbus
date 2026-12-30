@@ -380,9 +380,10 @@ pub enum Outcome {
         local_at: Option<DateTime<Utc>>,
         /// The cloud's side of the choice ([`Seen::cloud`]).
         cloud: SnapshotSummary,
-        /// Asked only because the Ludonimbus of another device is too old to
-        /// say whether its version went on from the saves here: that
-        /// device's name. Once it is updated this isn't asked any more.
+        /// Asked only because another device made its version with an older
+        /// Ludonimbus, which doesn't say whether it went on from the saves
+        /// here: that device's name. It may be up to date by now
+        /// ([`decide::older_app`]).
         older_app: Option<String>,
         /// What the user is told of how the two came to differ. Without saves
         /// here (`local_files`) only the cloud's can be used.

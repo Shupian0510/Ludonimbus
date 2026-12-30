@@ -343,7 +343,7 @@ fn same_saves<'a>(hash: &'a str, line: &'a LineView) -> impl DoubleEndedIterator
     line.snapshots.iter().filter(move |s| !s.is_side() && s.content_hash == hash)
 }
 
-/// The device to update so that a question like this one isn't asked again,
+/// The device whose older Ludonimbus is why a question like this one is asked,
 /// by name: the saves here didn't change and one version is newest, and only
 /// because 1.1.1 or older made that version, or one before it, nobody can tell
 /// whether what is here is in it ([`LineView::unsaid`]). `None` for any other
@@ -355,6 +355,11 @@ fn same_saves<'a>(hash: &'a str, line: &'a LineView) -> impl DoubleEndedIterator
 /// upload by itself, and its versions don't say which PC did it. Nor when the
 /// question would come all the same, as Steam may have changed the saves here
 /// ([`Local::maybe_steams`]).
+///
+/// It may be up to date by now without the line showing it, and what it made
+/// before is asked about all the same, on every device that can't tell. So the
+/// user is told to update it if they haven't yet, and nothing about questions
+/// to come.
 pub fn older_app(local: &Local, line: &LineView, device: (&str, &str)) -> Option<String> {
     if local.maybe_steams {
         return None;
@@ -1142,7 +1147,7 @@ mod tests {
     }
 
     #[test]
-    fn which_device_to_update_so_that_it_isnt_asked_again() {
+    fn whose_older_ludonimbus_it_is_asked_for() {
         const A: (&str, &str) = ("a", "the PC of a");
         let who = |versions: &[&str], here: fn(&LineView) -> Local| {
             let l = line(versions);
@@ -1168,7 +1173,7 @@ mod tests {
             assert_eq!(older_app(&at(&l, "a1", "a1"), &l, A).as_deref(), name);
         }
         // And what it made with 1.1.1 is cleaned up. The version this device is
-        // at is 1.1.1's, too, but it isn't what leaves it open: nobody to update,
+        // at is 1.1.1's, too, but it isn't what leaves it open: nobody is named,
         // whoever made it.
         for (is_at, made) in [("a1", ["old steam a1", "old steam b1 on a1"]), ("c1", ["old steam c1", "old steam b1 on c1"])] {
             let l = line(&[made[0], made[1], "steam b2 on b1"]).forget(&["b1"]);
@@ -1185,7 +1190,7 @@ mod tests {
             assert_eq!([who("a", "the PC of a"), who("a", "renamed"), who("d", "the PC of a")], [None, None, None]);
             assert_eq!(who("c", "the PC of c").as_deref(), Some("the PC of a"));
         }
-        // Nothing to ask, nobody to update.
+        // Nothing to ask, nobody to name.
         let l = line(&["steam a1", "old steam a2 on a1"]);
         assert_eq!((decide(&at(&l, "a1", "a1"), &l), older_app(&at(&l, "a1", "a1"), &l, A)), (Action::Pull { id: "a2".into() }, None));
         // A Switch, whichever PC sent its saves.
@@ -1194,6 +1199,28 @@ mod tests {
         let here = at(&l, "a1", "a1");
         assert!(matches!(decide(&here, &l), Action::Conflict { .. }) && l.unsaid("b1", &l.at("a1")).is_some());
         assert_eq!(older_app(&here, &l, A), None);
+    }
+
+    /// The device that is named may be up to date by now, and the line doesn't
+    /// show it. What it made before is why this device asks until its user chose,
+    /// and not after that: whichever they chose, and whatever comes from there.
+    #[test]
+    fn a_choice_settles_what_an_older_ludonimbus_made() {
+        let why = |versions: &[&str], is_at: &str| {
+            let l = line(versions);
+            let (newest, base) = (&l.snapshots.last().unwrap().id, l.at(is_at));
+            l.unsaid(newest, &base).filter(|s| !l.has(&s.id, &base)).map(|s| s.id.clone())
+        };
+        let (a1, b1, a2) = ("steam a1", "old steam b1 on a1", "steam a2 on a1 over b1");
+        assert_eq!(why(&[a1, b1], "a1").as_deref(), Some("b1"));
+        for next in ["old steam b2 on b1", "steam b2 on b1", "steam c1 on b1"] {
+            assert_eq!(why(&[a1, b1, next], "a1").as_deref(), Some("b1"), "nobody chose, {next}");
+            assert_eq!(why(&[a1, b1, next], "b1"), None, "the cloud's, {next}");
+            assert_eq!(why(&[a1, b1, a2, next], "a2"), None, "the ones here, {next}");
+        }
+        // One more from before its update, made since: 1.1.1 puts it on top of that
+        // choice, whatever its saves are.
+        assert_eq!(why(&[a1, b1, a2, "old steam b2 on b1 over a2"], "a2").as_deref(), Some("b2"));
     }
 
     /// Steam Cloud kept the saves before, and nobody saw what the ones here went

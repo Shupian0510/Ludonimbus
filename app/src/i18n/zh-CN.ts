@@ -1796,12 +1796,12 @@ export const game = {
     noneWhy: "看不出哪一份接着哪一份玩的，这台设备没有存档。",
     noneNote: "云端这份会写到本机",
   },
-  /** Whether both changed can't be told. `older`: because another device's Ludonimbus is too old to say what its saves went on from (`StatusReport.olderApp`). */
+  /** Whether both changed can't be told. `older`: because an older Ludonimbus on another device made its saves and didn't say what they went on from (`StatusReport.olderApp`). That device may be up to date by now, and what it made before is asked about all the same: no more than "update it if you haven't" is always true. */
   unsure: {
     title: "两边的存档不一样",
     why: "看不出一份是不是接着另一份玩的。",
-    older: (device: string) => `「${device}」传存档时用的是旧版本的 Ludonimbus，更新它以后就不会再因为这个问`,
-    olderHint: "旧版本传的存档没有写明是接着哪一份玩的，看不出里面有没有这台设备的进度，所以要你选。",
+    older: (device: string) => `「${device}」的存档里有旧版本的 Ludonimbus 存的，所以要你选。那台设备还没更新的话，请更新`,
+    olderHint: "旧版本存的存档没有写明是接着哪一份玩的，看不出里面有没有这台设备的进度。",
   },
   /** After why they differ, when that isn't that both changed (`conflictHint`). */
   choose: (why: string) => `${why}选一份接着玩；没选的也会留在「存档」里，随时可以恢复。`,

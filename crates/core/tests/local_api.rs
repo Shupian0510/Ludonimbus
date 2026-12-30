@@ -247,9 +247,9 @@ fn endpoints() {
     let v = api.get(&format!("/v1/games/{KEY}/snapshots")).1;
     assert_eq!((v["currentId"].as_str(), v["line"].as_str(), v["localHash"].as_str()), (Some(id.as_str()), Some("shared"), Some(hash.as_str())));
     assert_eq!(api.get("/v1/games").1["games"][0]["cloudHead"]["id"].as_str(), Some(id.as_str()));
-    // Who changed the saves, and the device to update where that is why a
-    // side has to be picked (API 13): 1.1.1 doesn't say what its version of a
-    // Steam game went on from.
+    // Who changed the saves, and the device whose version 1.1.1 made where
+    // that is why a side has to be picked (API 13): it doesn't say what its
+    // version of a Steam game went on from.
     let line = root().join("cloud").join("games").join(KEY).join("saves").join("main");
     let mut theirs: Value = serde_json::from_slice(&std::fs::read(line.join(format!("{id}.json"))).unwrap()).unwrap();
     assert!(theirs["info"]["knows"].is_object(), "{theirs}");

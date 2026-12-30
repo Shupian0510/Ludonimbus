@@ -30,7 +30,7 @@ The window before launch and the game page both say it:
 | **Different saves in the cloud** | Other devices uploaded saves that differ, nobody can tell which of them went on from which, and nobody chose between them yet. This device has no new progress, but it needs that choice before it can go on |
 | **The saves differ** | Nobody can tell whether one went on from the other |
 
-Below "The saves differ" there may be a line naming the device to update: it uploaded saves with an older Ludonimbus, which doesn't say which ones they went on from, so whether this device's progress is in them can't be told. Once it is updated, you aren't asked for that reason again. A device you have updated already may be named too, until it uploads saves again.
+Below "The saves differ" there may be a line naming a device: it has saves made by an older Ludonimbus, which doesn't say which ones they went on from, so whether this device's progress is in them can't be told, and you have to choose. Update Ludonimbus there if you haven't yet. A device you have updated already may be named too, as the cloud still has saves from before its update. Choose one and you can go on playing; your other devices may each need that choice too.
 
 ## In Ludonimbus
 
@@ -51,7 +51,7 @@ A game with a conflict is marked "Save conflict" in the game library, and the "N
 - **One device went back to earlier saves, or you chose between two there, while another was playing on from those same saves.** If other progress came to the cloud meanwhile, you are asked once: that may be what this device has just played, replaced on the other one, and Ludonimbus can't tell.
 - **The same Steam game is set to "Back up" on one device and "Sync" on another.** The one that backs up never takes another device's progress, so you are asked whenever both have been played, see [Games Steam installed](../steam/steam-cloud.md#backup).
 - **You have just changed a Steam game from "Back up" to "Sync".** Steam kept its saves until then, so there may be progress that Ludonimbus didn't see and never uploaded. It can't tell which saves such progress went on from, so the first sync asks you once, and your choice settles it.
-- **One device still has 1.1.1 or older.** See "The saves differ" above. Once all of them are updated, a device that wasn't used for more than a month may still ask once: some of the saves the others uploaded meanwhile with the older version were cleaned up, and nothing shows whether the newest one has this device's progress in it. After you choose, that's settled.
+- **One device still has 1.1.1 or older.** See "The saves differ" above. Saves from before the update may still need a choice afterwards, for example on a device that wasn't used for more than a month: some of the saves the others uploaded meanwhile with the older version were cleaned up, and nothing shows whether the newest one has this device's progress in it.
 - **You turn on sync between two versions** and each has progress of its own, see [Several versions of one game](./game-versions.md#sync-row).
 
 When both sides hold exactly the same saves, it isn't a conflict.

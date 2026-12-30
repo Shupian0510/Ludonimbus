@@ -126,8 +126,8 @@ use std::time::{Duration, Instant};
 /// were deleted in Steam (`gone`), and ask before they take a library's
 /// collection they don't know out of Steam (`stray`). A conflict says who
 /// changed the saves (`whoChanged`: `both`, only the `cloud`'s, or
-/// `unknown`), and names the device whose Ludonimbus is too old when it is
-/// asked only because of that (`olderApp`); without saves here
+/// `unknown`), and names the device whose version an older Ludonimbus made
+/// when it is asked only because of that (`olderApp`); without saves here
 /// (`local.files` is 0) only the cloud's side can be picked.
 pub const API_VERSION: u32 = 13;
 

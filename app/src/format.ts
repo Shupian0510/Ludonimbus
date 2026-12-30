@@ -102,10 +102,10 @@ export function statusInfo(s: Status, localFiles = 0): { label: string; tone: "o
 
 /**
  * What a game that waits for a choice between saves says of them, by what is
- * known: `title`; `why` they differ, unless the title says it or the device to
- * update does (`olderApp`); and all of it for the `?`. Without saves here only
- * the cloud's can be chosen. The one place for the page, the big screen and
- * the lists.
+ * known: `title`; `why` they differ, unless the title says it or what is said of
+ * another device's saves does (`olderApp`); and all of it for the `?`. Without
+ * saves here only the cloud's can be chosen. The one place for the page, the big
+ * screen and the lists.
  */
 export function conflictWords(check: Pick<StatusReport, "localFiles" | "olderApp" | "whoChanged"> | null): { title: string; why: string; hint: string } {
   const { conflictTitle, conflictHint, apart, unsure, choose } = msg().game;

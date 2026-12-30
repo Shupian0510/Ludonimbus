@@ -2567,7 +2567,8 @@ fn what_was_cleaned_up_since(root: &Path) {
 /// it. What is played on there has both sides in it then: T, which is still
 /// at S's old version, isn't asked the same again.
 ///
-/// S and T are told to update K. K itself, set up anew by now, isn't.
+/// S and T are told that it is for K's older one, whether or not K was updated
+/// since. K itself, set up anew by now, isn't.
 fn what_was_given_up_for_a_version_of_1_1_1(root: &Path) {
     let store = Logged::default();
     let (s, k) = synced_and_kept(root, &store);

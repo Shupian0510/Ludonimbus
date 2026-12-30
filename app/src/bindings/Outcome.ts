@@ -17,9 +17,10 @@ localAt: string | null,
  */
 cloud: SnapshotSummary, 
 /**
- * Asked only because the Ludonimbus of another device is too old to
- * say whether its version went on from the saves here: that
- * device's name. Once it is updated this isn't asked any more.
+ * Asked only because another device made its version with an older
+ * Ludonimbus, which doesn't say whether it went on from the saves
+ * here: that device's name. It may be up to date by now
+ * ([`decide::older_app`]).
  */
 olderApp: string | null, 
 /**

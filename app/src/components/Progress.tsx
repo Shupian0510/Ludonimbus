@@ -120,7 +120,7 @@ export function Progress({
     take(newer.source, newer.snapshot);
   }, [newer]);
 
-  // The saves differ, and why (or which device to update for that): the two
+  // The saves differ, and why (or whose older Ludonimbus that is): the two
   // with the same facts and weight, a button and what it does on each; the one
   // written later carries the badge, nothing more. Without saves here there is
   // one to take, and nothing to weigh it against.

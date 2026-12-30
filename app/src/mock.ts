@@ -644,7 +644,7 @@ const checks: Record<string, StatusReport> = {
 };
 if (!mockScene) checks["slay-the-spire"] = { ...report("slay-the-spire", "synced", 6, 48200), incomplete: true };
 // What else a conflict can be: only the cloud's saves differ, none are here, nobody can tell who changed them, or
-// that because the other device's Ludonimbus is too old to say what its saves went on from.
+// that because an older Ludonimbus on the other device didn't say what its saves went on from.
 const mockConflicts: Record<string, Partial<StatusReport>> = {
   apart: { whoChanged: "cloud" },
   none: { whoChanged: "cloud", localFiles: 0, localSize: 0, localHash: "empty", localAt: undefined },
@@ -2409,8 +2409,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           ),
           unsure: L("看不出一份是不是接着另一份玩的。", "Nobody can tell whether one of these went on from the other."),
           older: L(
-            "「GPD-Win-Mini」传存档时用的是旧版本的 Ludonimbus，看不出云端这份是不是接着这台设备的进度玩的。更新「GPD-Win-Mini」上的 Ludonimbus，以后就不会再因为这个问。",
-            "GPD-Win-Mini uploaded saves with an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Once Ludonimbus is updated on GPD-Win-Mini, you won't be asked for that reason again.",
+            "「GPD-Win-Mini」的存档里有旧版本的 Ludonimbus 存的，看不出云端这份是不是接着这台设备的进度玩的。「GPD-Win-Mini」还没更新的话，请更新。",
+            "GPD-Win-Mini has saves made by an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Update Ludonimbus on GPD-Win-Mini if you haven't yet.",
           ),
         };
         return delay<LaunchInfo>({

@@ -277,7 +277,7 @@ struct TwoSaves {
     local_hash: String,
     local_at: Option<chrono::DateTime<chrono::Utc>>,
     cloud: SnapshotSummary,
-    /// The device to update so that this isn't asked again.
+    /// The device whose older Ludonimbus this is asked for.
     older_app: Option<String>,
     who_changed: WhoChanged,
 }
@@ -412,8 +412,8 @@ fn local_time(at: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 /// What the user is told besides the two saves: why they are asked again, and
-/// that nobody can tell how the two came to differ, or which device to update
-/// so that this isn't asked any more.
+/// that nobody can tell how the two came to differ, or which device's older
+/// Ludonimbus is why. That device may be up to date by now.
 fn why_asked(why: Why, who_changed: WhoChanged, older_app: Option<&str>) -> Vec<String> {
     let again = match why {
         Why::First => None,
@@ -426,15 +426,15 @@ fn why_asked(why: Why, who_changed: WhoChanged, older_app: Option<&str>) -> Vec<
             "Your last choice is done. The cloud has one more version that wasn't shown then, so choose once more."
         )),
     };
-    let update = older_app.map(|device| {
+    let older = older_app.map(|device| {
         tr!(
-            "「{device}」传存档时用的是旧版本的 Ludonimbus，看不出云端这份是不是接着这台设备的进度玩的。更新「{device}」上的 Ludonimbus，以后就不会再因为这个问。",
-            "{device} uploaded saves with an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Once Ludonimbus is updated on {device}, you won't be asked for that reason again."
+            "「{device}」的存档里有旧版本的 Ludonimbus 存的，看不出云端这份是不是接着这台设备的进度玩的。「{device}」还没更新的话，请更新。",
+            "{device} has saves made by an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Update Ludonimbus on {device} if you haven't yet."
         )
     });
-    let cant_tell = (who_changed == WhoChanged::Unknown && update.is_none())
+    let cant_tell = (who_changed == WhoChanged::Unknown && older.is_none())
         .then(|| tr!("看不出一份是不是接着另一份玩的。", "Nobody can tell whether one of these went on from the other."));
-    again.into_iter().chain(update).chain(cant_tell).collect()
+    again.into_iter().chain(older).chain(cant_tell).collect()
 }
 
 /// What a window about saves here that differ from the cloud's is called.
@@ -2184,7 +2184,7 @@ mod tests {
             }
         }
         assert_ne!(why_asked(Why::ChangedMeanwhile, Both, None), why_asked(Why::OneMore, Both, None));
-        // Which device to update, by the name the user gave it.
+        // Whose saves it is about, by the name the user gave that device.
         let notes = why_asked(Why::OneMore, Unknown, Some("Deck"));
         assert_eq!(notes.len(), 2);
         assert_eq!(notes[1].matches("Deck").count(), 2, "{notes:?}");
