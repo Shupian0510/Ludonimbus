@@ -163,6 +163,7 @@ if RULES == "swings": FEW = "1"
 if RULES == "often": FEW = ""
 if RULES == "once": FEW = "once"
 if RULES == "gone": LOST = False
+UPLOST = os.environ.get("UPLOST", "1"); BOOK = os.environ.get("BOOK", "1")
 if RULES == "laid": TOOK = ""
 if RULES == "parent": WAY = "parent"
 if RULES == "newest": START_ = ""
@@ -514,6 +515,7 @@ def put(w, n, line, over, asked=False, waits=False, parent=None, origin=None):
             if back: raise Bad(f"{n}: went over what somebody had gone back to" + OPEN * (f"#{h}" in d["hidden"]))
             passed = passed | lost
         d["gone"] = (d["gone"] | passed) - d["own"]                 # for the book: what was given up for that one is given up with it
+    if d["lost"] and UPLOST and not real(w, n): says = says | {f"#{n}.{max(w.v)}"}; d["lost"] = False      # a program has seen something here that was never uploaded, and it is gone: a number is used up for it, also when what took its place goes up as something new
     placed = d["came"] == d["marks"] if real(w, n) else parent is not None or bool(d["me"]) and d["base"] == d["marks"] and not d["last"]; d["came"] = d["marks"]       # the first one after going off names none
     newest_ = max(w.heads(over), default=-1) if real(w, n) or WAY == "parent" else -1
     i = max(w.v) + 1; w.v[i] = (line, d["marks"], says | {f"#{i}"}, d["own"], d["gone"]); d["knows"] = names(d["knows"]) | says | {f"#{i}"}; d["lev"] = d["knows"]; sign(w, n, i)
@@ -998,7 +1000,7 @@ def moves(w):
                 was, over = unseen(d); what = f"somebody copies {m}'s saves to {n} by hand" if m[0] != "#" else f"{n} plays, and the game has come back to {m}"
                 if had["marks"] == was["marks"]:                    # as they were when a program last looked: nothing at all to be seen
                     t = w.copy(); t.hands += ((m if m[0] != "#" else n, n),); t.d[n] = dict(was, own=was["own"] - over, gone=was["gone"] - over); yield what + ", as they were before", t; continue
-                t = w.copy(); t.hands += ((m if m[0] != "#" else n, n),); settle(t, F(x for x in d["own"] if x.startswith(f"kept-{n}"))); o = t.d[m] if m[0] != "#" else had; own = F(x for x in o["own"] if x[:5] not in ("kept-", "took-")); lost = told_of(w, d["marks"], d["own"], d["gone"]) - own; t.gave = t.gave | {(o["marks"], lost)}
+                t = w.copy(); t.hands += ((m if m[0] != "#" else n, n),); settle(t, F(x for x in d["own"] if x.startswith(f"kept-{n}"))); o = t.d[m] if m[0] != "#" else had; own = F(x for x in o["own"] if x[:5] not in ("kept-", "took-")); lost = told_of(w, was["marks"], was["own"], was["gone"]) - own if BOOK else told_of(w, d["marks"], d["own"], d["gone"]) - own; t.gave = t.gave | {(o["marks"], lost)}      # from how it was when a program last looked
                 t.d[n].update(marks=o["marks"], own=own, gone=(o["gone"] | lost) - own, knows=d["knows"] | {f"h{len(t.hands)}~"}, chain=False, swap=True, unsent=n not in w.old and not any(v[1] == o["marks"] and v[0].lstrip("~") in lines_of(w, n) for v in w.v.values()), before=NONE, same=NONE, asked=None, want=None, mid=None, lost=LOST and (d["lost"] or any(x[0] not in "#!?" for x in unseen(d)[0]["knows"])))      # lost: a program has seen something here that isn't uploaded, and now it is gone
                 nobody_saw(d, t.d[n], F(x for x in d["own"] if x.startswith(f"kept-{n}"))); t.truly = t.truly | ({o["marks"]} if m[0] == "#" else NONE); t.again += (o["marks"],); yield what if m[0] != "#" else what + ", and nobody watches", t
                 if MIDST and d["chain"] and n not in w.old and n not in STEAM:      # the same while the game is open: the program that watches sees the first and the last of it only
