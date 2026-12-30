@@ -135,9 +135,9 @@ pub struct GameState {
     /// save line is then asked, by id.
     #[serde(skip_serializing_if = "Vv::is_empty")]
     pub last_synced_vv: Vv,
-    /// The device that made that snapshot, by id, and what was in it and in
-    /// the saves it replaced here ([`Base`]): once it has left the line nobody
-    /// else says so. Empty in a state written by 1.1.1 or older.
+    /// Whose count that snapshot has, and what was in it and in the saves it
+    /// replaced here ([`Base`]): once it has left the line nobody else says so.
+    /// Empty in a state written by 1.1.1 or older.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub last_synced_by: String,
     #[serde(skip_serializing_if = "Known::is_empty")]

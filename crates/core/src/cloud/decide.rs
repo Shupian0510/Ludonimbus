@@ -185,8 +185,9 @@ pub struct Base {
     pub vv: Vv,
     /// The content hash of the saves here right after that sync.
     pub content_hash: String,
-    /// The device that made it, by id. Empty in a state written by 1.1.1 or
-    /// older, which noted no more than the above.
+    /// Whose count it has in `vv`: the device that made it, or the folder of
+    /// one made by 0.6 ([`IndexEntry::own`]). Empty in a state written by 1.1.1
+    /// or older, which noted no more than the above.
     pub by: String,
     /// What was in it ([`LineView::known`]), and in the saves here that it
     /// replaced ([`in_these`]). Empty like `by`.
@@ -196,7 +197,7 @@ pub struct Base {
 impl Base {
     /// The version `s` of `line`.
     pub fn of(s: &IndexEntry, line: &LineView) -> Base {
-        Base { id: s.id.clone(), vv: s.vv.clone(), content_hash: s.content_hash.clone(), by: s.device_id.clone(), knows: line.known(&s.id) }
+        Base { id: s.id.clone(), vv: s.vv.clone(), content_hash: s.content_hash.clone(), by: s.own().0.to_string(), knows: line.known(&s.id) }
     }
 
     /// Whether version `s` was in this one, which left the line since. By its
@@ -1175,6 +1176,22 @@ mod tests {
         for noted in [LineView::at, LineView::at_with_1_1_1] {
             assert!(!after(&["steam a1", "old steam b1 on a1"], noted));
             assert!(after(&["a1", "old b1 on a1"], noted));
+        }
+    }
+
+    /// What went on from a version of 0.6 has it in it, also once nobody remembers that
+    /// one: whether this Ludonimbus noted it as synced last, or 1.1.1 did.
+    #[test]
+    fn a_version_of_0_6_that_was_cleaned_up_isnt_asked_about() {
+        for versions in [["z1 0.6", "a1 on z1"], ["z1 0.6", "z2 0.6"]] {
+            let l = line(&versions);
+            let newest = l.snapshots[1].id.clone();
+            for noted in [LineView::at, LineView::at_with_1_1_1] {
+                let here = Local { base: Some(noted(&l, "z1")), ..at(&l, "z1", "z1") };
+                for now in [&l, &l.forget(&["z1"])] {
+                    assert_eq!(decide(&here, now), Action::Pull { id: newest.clone() }, "{versions:?}");
+                }
+            }
         }
     }
 

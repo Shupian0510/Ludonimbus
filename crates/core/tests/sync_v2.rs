@@ -251,6 +251,7 @@ fn sync_on_layout_2() {
     requests(root);
     offline_fork(root);
     from_06(root);
+    rested_on_a_version_of_06(root);
     kept_before_the_upgrade(root);
     managing_versions(root);
     own_lines(root);
@@ -583,6 +584,38 @@ fn from_06(root: &Path) {
     assert_eq!(a.read(), "from the old device");
     assert_eq!(heads().len(), 1);
     assert_eq!(status(), Status::Synced);
+}
+
+/// A device last synced what 0.6 had made, and then nobody used it for long. By now
+/// that version is deleted, and so is the one that names it. The newest one was played
+/// on from there: the device gets it, and nobody is asked.
+fn rested_on_a_version_of_06(root: &Path) {
+    let cloud = root.join("rested-cloud");
+    fs::create_dir_all(&cloud).unwrap();
+    let folder = || CloudConfig::LocalFolder { path: cloud.clone() };
+    let desk = Device::new(root, "RESTED-DESK", folder());
+    desk.write("s1");
+    let (s1, zip) = snapshot_06(None, ("d-old", "OLD-PC"));
+    let repo = Repo::new(LocalFolder::new(cloud.clone()));
+    repo.upload(&s1, &zip).unwrap();
+    repo.put_game(&CloudGame::from(&Ctx::load().unwrap().game(KEY).unwrap())).unwrap();
+
+    let deck = Device::new(root, "RESTED-DECK", folder());
+    assert_eq!(pulled(run(Trigger::Manual)), s1.id);
+    desk.activate();
+    assert!(matches!(run(Trigger::Manual), Outcome::UpToDate));
+    desk.write("p1");
+    let p1 = uploaded(run(Trigger::AutoExit));
+    desk.write("p2");
+    let p2 = uploaded(run(Trigger::AutoExit));
+    let ctx = Ctx::load().unwrap();
+    sync::delete_snapshots(&ctx, &ctx.game(KEY).unwrap(), &[s1.id, p1]).unwrap();
+    assert_eq!(ids(&versions()), vec![p2.clone()]);
+
+    deck.activate();
+    assert_eq!(status(), Status::CloudNewer);
+    assert_eq!(pulled(run(Trigger::PreLaunch)), p2);
+    assert_eq!(deck.read(), "p2");
 }
 
 /// Another device is still on 0.6, and nobody has upgraded the cloud yet. What was
