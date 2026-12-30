@@ -2,6 +2,7 @@
 
 use crate::cloud::decide::{Base, WhoChanged};
 use crate::cloud::known::Known;
+use crate::cloud::lineage::There;
 use crate::vv::Vv;
 use crate::{lockfile::FileLock, moment, paths, util};
 use anyhow::Result;
@@ -141,12 +142,17 @@ pub struct GameState {
     pub last_synced_by: String,
     #[serde(skip_serializing_if = "Known::is_empty")]
     pub last_synced_knows: Known,
-    /// What the line had, of each device up to which version, when the saves
-    /// here were last what this device synced last. None of that can be what is
-    /// played here from then on, brought to another device without Ludonimbus
-    /// (`cloud::lineage`).
-    #[serde(skip_serializing_if = "Vv::is_empty")]
-    pub last_synced_line: Vv,
+    /// What there was in the line when the saves here were last what this device
+    /// synced last. None of that can be what is played here from then on, brought
+    /// to another device without Ludonimbus (`cloud::lineage`).
+    #[serde(skip_serializing_if = "There::is_unknown")]
+    pub there: There,
+    /// What there had been before the last progress this device made a version of,
+    /// and that version, where the game is from Steam. Steam Cloud doesn't bring
+    /// any of that here by itself any more: what was played here is newer to it
+    /// ([`LineView::is_over_news`](crate::cloud::line::LineView::is_over_news)).
+    #[serde(skip_serializing_if = "There::is_unknown")]
+    pub past: There,
     /// What was seen of the last session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watched: Option<Watched>,

@@ -9,6 +9,8 @@
 //!   and told.
 //! - Any other game on such a line that doesn't come by itself is checked, so
 //!   that the user can be told its cloud has newer saves.
+//! - Of a game whose saves Steam Cloud keeps it is noted what the cloud has now
+//!   ([`sync::note_there`]). Steam brings them, so there is nothing to tell.
 //! - A game whose version was set on another device to sync with another
 //!   version ([`crate::versions`]) goes to that line, once it has been closed
 //!   for two minutes.
@@ -26,7 +28,7 @@ use crate::config::{AppConfig, CloudConfig, GameEntry};
 use crate::localapi::Guard;
 use crate::snapshot::Trigger;
 use crate::sync::auto::{self, Doorbell};
-use crate::sync::{self, Ctx, Outcome, Resolution, StatusReport};
+use crate::sync::{self, Ctx, Gate, Outcome, Resolution, StatusReport};
 use crate::{collections, logger, pause, played, state, versions};
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -142,8 +144,14 @@ pub fn round(ctx: &Ctx, bell: &Mutex<Doorbell>, r: &Round, begin: &dyn Fn(&str) 
         // The first look: anything may have changed.
         let first = rung.is_none();
         let news = rung.as_ref().is_some_and(|r| r.contains(line.dir()));
-        if r.up.contains(&g.key) {
-            if (news || first || r.asked.contains(&g.key)) && g.auto_sync && !g.backup_only() {
+        if g.backup_only() {
+            // Its saves aren't written: also while it runs.
+            let Some(_guard) = news.then(|| begin(&g.key)).flatten() else { continue };
+            if let Err(e) = sync::note_there(ctx, g, None, &Gate::default()) {
+                log(format!("{}: can't note what the cloud has: {e:#}", g.key));
+            }
+        } else if r.up.contains(&g.key) {
+            if (news || first || r.asked.contains(&g.key)) && g.auto_sync {
                 let report = sync::check(ctx, g);
                 reached &= report.status != sync::Status::Offline;
                 tell(Told::Checked { game: g, report: &report, up: true });
@@ -165,7 +173,7 @@ pub fn round(ctx: &Ctx, bell: &Mutex<Doorbell>, r: &Round, begin: &dyn Fn(&str) 
                 Err(e) => log(format!("{}: online auto-sync failed: {e:#}", g.key)),
             }
             tell(Told::Synced(g, &result));
-        } else if news && g.auto_sync && !sync::pulls_by_itself(g) && !g.backup_only() {
+        } else if news && g.auto_sync && !sync::pulls_by_itself(g) {
             let report = sync::check(ctx, g);
             tell(Told::Checked { game: g, report: &report, up: false });
         }

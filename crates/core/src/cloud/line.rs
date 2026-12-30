@@ -26,7 +26,7 @@ use crate::vv::{self, Vv};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What a device remembers about a line between reads.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -73,8 +73,11 @@ pub struct LineView {
     pub places: Vec<usize>,
     /// Versions that aren't among `snapshots` and that others may have gone
     /// on from ([`lineage`]): some that left the line ([`LineCache::gone`]),
-    /// and those left out of this look at it.
+    /// and those left out of this look at it. Where it matters also those the
+    /// user deleted from beside the history ([`super::client`]).
     pub gone: BTreeMap<String, IndexEntry>,
+    /// What "recently deleted" has, by id. `None`: nobody looked there.
+    pub deleted: Option<BTreeSet<String>>,
 }
 
 impl LineView {
@@ -125,7 +128,7 @@ impl LineView {
         let heads = heads_of(&snapshots);
         let mut gone = self.gone.clone();
         gone.extend(self.snapshots.iter().filter(|s| s.is_incomplete()).map(|s| (s.id.clone(), s.clone())));
-        LineView { snapshots, heads, needs_index: self.needs_index, unreadable: self.unreadable.clone(), places, gone }
+        LineView { snapshots, heads, needs_index: self.needs_index, unreadable: self.unreadable.clone(), places, gone, deleted: self.deleted.clone() }
     }
 
     /// The line without the version at `at`: what it was built on is the
@@ -347,7 +350,7 @@ pub fn load_all(store: &dyn Store, dirs: &[&str], cache: &mut LineCache) -> Resu
     }
     let heads = heads_of(&snapshots);
     let places = snapshots.iter().map(|s| ids.get(&s.id).copied().unwrap_or(0)).collect();
-    Ok(LineView { snapshots, heads, needs_index, unreadable, places, gone: cache.gone.clone() })
+    Ok(LineView { snapshots, heads, needs_index, unreadable, places, gone: cache.gone.clone(), deleted: None })
 }
 
 /// `None` when there is no index or it can't be understood: both mean "read

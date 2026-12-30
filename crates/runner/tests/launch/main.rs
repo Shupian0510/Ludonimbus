@@ -65,7 +65,7 @@ fn played_where_steam_cloud_keeps_the_saves() {
 
 /// The desk slept in the middle of the game, for all the wrapper can tell. Steam
 /// may have brought other saves meanwhile for the game to go on with: the version
-/// still says what the session began with, but not that it was watched.
+/// still says what the session began with, but not that these were played there.
 #[test]
 #[ignore = "stops the wrapper for 40 seconds"]
 fn slept_where_steam_cloud_keeps_the_saves() {
@@ -77,36 +77,81 @@ fn slept_where_steam_cloud_keeps_the_saves() {
             desk.while_it_plays("kill -STOP $PPID; sleep 40; kill -CONT $PPID");
         }
         desk.launch(&[], text);
-        assert_eq!(desk.says_it_was_watched(&cloud), !slept);
+        assert_eq!(desk.says_it_was_played(&cloud), !slept);
         let run = deck.launch(&[], text);
         assert_eq!((run.started_with.as_deref(), asked(&run)), (Some(text), vec![]), "slept: {slept}");
+    }
+}
+
+/// The desk and the laptop leave their saves to Steam, which takes them back and
+/// forth, and the deck's are synced. Its user played there on their own once, and
+/// chose the desk's over that. The laptop never heard of those: it hears of them as
+/// its next game starts, before anything is played. So what is played goes on from
+/// what the user chose, and they aren't asked again. Each answer would be one more
+/// version that the next device doesn't know.
+#[test]
+fn chosen_once_where_steam_takes_the_saves_back_and_forth() {
+    let cloud = Cloud::new();
+    let (desk, laptop) = (cloud.pc("desk", Kept::BySteam), cloud.pc("laptop", Kept::BySteam));
+    let deck = cloud.pc("deck", Kept::ByUs);
+    desk.sync();
+    laptop.sync();
+    deck.launch(&[], "played on the deck");
+    desk.launch(&[], "played on the desk");
+    let run = deck.launch(&["cloud"], "played on the desk");
+    assert_eq!((run.started_with.as_deref(), asked(&run)), (Some("played on the desk"), vec![("desk", BOTH_CHANGED, false)]));
+
+    let mut last = "played on the desk";
+    for (pc, text) in [(&laptop, "then on the laptop"), (&desk, "on the desk again"), (&laptop, "and on the laptop again")] {
+        pc.save(last);
+        pc.while_it_plays("sleep 1");
+        pc.launch(&[], text);
+        let run = deck.launch(&[], text);
+        assert_eq!((run.started_with.as_deref(), asked(&run)), (Some(text), vec![]));
+        last = text;
     }
 }
 
 /// The user of the tv went back to the saves that the deck is at, while the deck
 /// couldn't reach the cloud or was playing already: they are the newest again.
 /// What is played on the deck takes their place where the wrapper saw it go on
-/// from them. It didn't where they were gone when the game started, or were
-/// others: the user is asked, after the game and before the next.
+/// from them, and the deck had heard of all that they were chosen over. Where it
+/// hadn't, nobody can tell whether that was the deck's own progress, copied there.
+/// Nor can anybody where they were gone when the game started, or were others. The
+/// user is asked then, after the game and before the next.
 #[test]
 fn played_while_somebody_went_back_to_the_saves_from_before() {
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum As {
         TheyWere,
+        OverOthers,
         Gone,
         Others,
     }
-    for (here, reached) in [(As::TheyWere, true), (As::TheyWere, false), (As::Gone, false), (As::Others, false)] {
+    for (here, reached) in
+        [(As::TheyWere, true), (As::TheyWere, false), (As::OverOthers, true), (As::OverOthers, false), (As::Gone, false), (As::Others, false)]
+    {
         let cloud = Cloud::new();
         let (deck, tv) = (cloud.pc("deck", Kept::ByUs), cloud.pc("tv", Kept::ByUs));
         deck.sync();
+        if here == As::TheyWere {
+            // The tv's user changed their mind once before, and the deck heard of both.
+            tv.plays("played on the tv");
+            deck.sync();
+            tv.goes_back_to("the first");
+            deck.sync();
+        }
         let [folder, before, away] = ["", "before", "away"].map(|name| cloud.folder().with_extension(name));
         assert!(Command::new("cp").arg("-R").args([&folder, &before]).status().unwrap().success());
-        tv.plays("played on the tv");
-        tv.goes_back_to("the first");
-        assert_eq!(tv.newest(), ["tv"]);
+        if here == As::TheyWere {
+            tv.goes_back_to_the_oldest("the first");
+        } else {
+            tv.plays("played on the tv");
+            tv.goes_back_to("the first");
+        }
+        assert_eq!((tv.newest(), deck.is_at_the_newest()), (vec!["tv".to_string()], false));
         let starts_with = match here {
-            As::TheyWere => "the first",
+            As::TheyWere | As::OverOthers => "the first",
             As::Gone => {
                 deck.has_no_saves();
                 NO_SAVE

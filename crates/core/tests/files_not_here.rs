@@ -431,25 +431,35 @@ fn keeping_the_saves_here_leaves_what_is_not_here_as_the_line_has_it() {
 
 /// The saves here are the same as a newer version's (the user copied them
 /// over by hand): the device is at that version, with the same files left
-/// out, and what it uploads next still holds them.
+/// out, and what it makes next still holds them, without the cloud too.
 #[test]
 fn the_same_saves_as_another_version_are_that_version() {
     let _turn = take_turn();
-    let tmp = tempfile::tempdir().unwrap();
-    let store = Shared::default();
-    let (a, b, _first) = two_devices(tmp.path(), &store);
+    for away in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let (a, b, _first) = two_devices(tmp.path(), &store);
 
-    a.write("save/slot1.sav", "a2");
-    let second = uploaded(a.sync());
-    b.write("save/slot1.sav", "a2");
-    assert!(matches!(b.sync(), Outcome::UpToDate));
-    b.activate();
-    assert_eq!(state::game(KEY).last_synced_id.as_deref(), Some(second.as_str()));
-    assert_eq!(b.left_out(), [PROFILE]);
+        a.write("save/slot1.sav", "a2");
+        let second = uploaded(a.sync());
+        b.write("save/slot1.sav", "a2");
+        assert!(matches!(b.sync(), Outcome::UpToDate));
+        b.activate();
+        assert_eq!(state::game(KEY).last_synced_id.as_deref(), Some(second.as_str()));
+        assert_eq!(b.left_out(), [PROFILE]);
 
-    b.write("save/slot1.sav", "b3");
-    let third = uploaded(b.background());
-    assert_eq!(b.files_of(&third), [PROFILE, SLOT]);
+        b.write("save/slot1.sav", "b3");
+        store.down(away);
+        let third = match b.background() {
+            Outcome::Queued { id, .. } if away => id,
+            other => uploaded(other),
+        };
+        store.down(false);
+        b.background();
+        assert_eq!(pulled(a.sync()), third);
+        assert_eq!(b.files_of(&third), [PROFILE, SLOT]);
+        assert_eq!(a.read("profile/user.dat").as_deref(), Some("p1"));
+    }
 }
 
 /// The files a restore left out get a place later: the user adds a

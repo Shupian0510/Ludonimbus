@@ -7,13 +7,13 @@
 //! is up to the caller: a sync (`run`), or what the user does with versions
 //! and save lines.
 
-use super::carry::{carrying_from, known_base, local_here, lowercase};
+use super::carry::{carrying_from, known_base, lowercase, with_carried};
 use super::gate::{Gate, GaveUp, Phase, Watched};
 use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
 use super::publish::{flush, flush_ready, publish_aside, ready_to_write, May};
 use super::queue::{make_aside, queue_aside, sent_from_here, stage_local, with_queue, Played, Shot};
 use super::watched::{local_in, steams};
-use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, remember_base, Ctx, Outcome};
+use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, note_synced, remember_base, Ctx, Outcome};
 use crate::cloud::decide::{self, Action, Base, Local, WhoChanged};
 use crate::cloud::known::Known;
 use crate::cloud::line::LineView;
@@ -24,7 +24,7 @@ use crate::config::GameEntry;
 use crate::moment;
 use crate::paths;
 use crate::snapshot::{self, FileEntry, LocalState, SnapshotMeta, SnapshotSummary, Trigger};
-use crate::state::{self, ConflictInfo};
+use crate::state::{self, ConflictInfo, GameState};
 use crate::vv::{self, Vv};
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
@@ -59,7 +59,13 @@ pub(super) struct Session<'a> {
     prepared: Option<Result<()>>,
     /// Saves were given up here that another device may have and the line
     /// doesn't ([`Session::put_away`]).
-    gave_up: bool,
+    gave_up: Option<GivenUp>,
+}
+
+/// Saves that were given up here.
+struct GivenUp {
+    /// What holds them still waits in the queue.
+    waits: bool,
 }
 
 impl<'a> Session<'a> {
@@ -73,16 +79,21 @@ impl<'a> Session<'a> {
     /// [`Session::open`] with the game's line as the caller just read it.
     pub(super) fn over(ctx: &'a Ctx, cloud: &'a Cloud, game: &'a GameEntry, line: OpenLine) -> Result<Session<'a>> {
         crate::pause::check()?;
-        Ok(Session { ctx, cloud, game: Cow::Borrowed(game), line, gate: Gate::default(), prepared: None, gave_up: false })
+        Ok(Session { ctx, cloud, game: Cow::Borrowed(game), line, gate: Gate::default(), prepared: None, gave_up: None })
     }
 
     fn key(&self) -> &str {
         &self.game.key
     }
 
-    /// The saves here as the line compares them ([`local_here`]).
+    /// The saves here as the line compares them ([`super::carry::local_here`]).
     pub(super) fn local(&self) -> Result<LocalState> {
-        local_here(Some(self.cloud), &self.game, Some((&self.line.place, &self.line.view)), true)
+        self.compared(snapshot::local_state(&self.game)?)
+    }
+
+    /// The same, for `saves` that were read already.
+    pub(super) fn compared(&self, saves: LocalState) -> Result<LocalState> {
+        with_carried(Some(self.cloud), &self.game, Some((&self.line.place, &self.line.view)), true, saves)
     }
 
     /// The saves here, about to take the place of the newest version `shown`
@@ -292,17 +303,21 @@ impl<'a> Session<'a> {
     /// made here from now on.
     pub(super) fn put_away(&mut self, local: &LocalState) -> Result<(Option<String>, Known)> {
         let st = state::game(self.key());
-        let was = local_in(&self.game, local, &st, &self.line.view);
+        let was = local_in(self.ctx.device().0, &self.game, local, &st, &self.line.view);
         let mut had = decide::in_these(&was, &self.line.view);
         let back = self.protect(local, Trigger::PreRestore)?;
         if decide::are_unheard_of(&was, steams(&self.game, &st), &self.line.view) {
-            let own = self.ctx.device().0;
-            let last = vv::max_count(self.line.view.snapshots.iter().map(|s| &s.vv), own);
-            let n = state::update_game(self.key(), |g| g.count_given_up(last))?;
+            let (own, last) = (self.ctx.device().0, self.last_count());
+            let (n, waits) = state::update_game(self.key(), |g| (g.count_given_up(last), back.as_ref().is_some_and(|id| g.pending.contains(id))))?;
             had.add(own, n, n);
-            self.gave_up = true;
+            self.gave_up = Some(GivenUp { waits });
         }
         Ok((back, had))
+    }
+
+    /// The highest count of this device in the line.
+    fn last_count(&self) -> u64 {
+        vv::max_count(self.line.view.snapshots.iter().map(|s| &s.vv), self.ctx.device().0)
     }
 
     /// Replace the saves here with version `id`. Once the waiting is given
@@ -456,17 +471,41 @@ impl<'a> Session<'a> {
 
     /// The saves here (`local`) are version `head` of `seen` already: this
     /// device is at that one now. Nothing is transferred.
+    ///
+    /// They got here without Ludonimbus. Where they don't go on from what this
+    /// device was at, somebody went back to them, or chose them, and there may
+    /// have been others in between that no program saw. Those count as given up
+    /// ([`GameState::count_given_up`]).
     pub(super) fn adopt(&self, local: &LocalState, head: &IndexEntry, seen: &LineView) -> Result<()> {
-        // With what goes along they are that version: the files of it that
-        // are not among them are the same ones.
-        mark_synced(self.key(), Base::of(head, seen), &head.device_name, self.ctx.device().0, &local.left_out)?;
-        // Its manifest isn't on this device; the next upload of a large save
-        // is a complete one. With files of it that are not here it is
-        // fetched: a version made while the cloud can't be reached takes
-        // them from it.
-        let manifest = match local.left_out.is_empty() && local.unseen.is_empty() {
-            true => None,
-            false => saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, &head.id).ok(),
+        self.adopt_while(local, head, seen, &|_| true)
+    }
+
+    /// [`Session::adopt`], unless what this device noted of the game isn't as it
+    /// has to be any more by then (`still`).
+    pub(super) fn adopt_while(&self, local: &LocalState, head: &IndexEntry, seen: &LineView, still: &dyn Fn(&GameState) -> bool) -> Result<()> {
+        let (own, last) = (self.ctx.device().0, self.last_count());
+        let adopted = state::update_game(self.key(), |g| {
+            if !still(g) {
+                return false;
+            }
+            if g.base().is_some_and(|was| was.content_hash != local.hash && !seen.has(&head.id, &was)) {
+                g.count_given_up(last);
+            }
+            // With what goes along they are that version: the files of it that
+            // are not among them are the same ones.
+            note_synced(g, &Base::of(head, seen), &head.device_name, own, &local.left_out);
+            true
+        })?;
+        if !adopted {
+            return Ok(());
+        }
+        // Its manifest isn't on this device. The next upload of a large save
+        // sends only what changed since with it, and a version made while the
+        // cloud can't be reached takes the files from it that are not here.
+        let wanted = local.total_size > packs::Policy::default().full_below || !local.left_out.is_empty() || !local.unseen.is_empty();
+        let manifest = match wanted {
+            true => saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, &head.id).ok(),
+            false => None,
         };
         remember_base(self.key(), manifest.as_ref());
         Ok(())
@@ -489,11 +528,15 @@ impl<'a> Session<'a> {
 
     /// Whether `id` has to be made newest once more although it is that, for
     /// the others to hear that the user took it over saves the line doesn't
-    /// have: it is a copy, and the device those are from, which is at the one it
-    /// was made of, takes it for the same ([`decide::went_on_from`]). One that
-    /// is at `id` itself goes on from that in any case.
+    /// have:
+    ///
+    /// - It is a copy, and the device those are from, which is at the one it was
+    ///   made of, takes it for the same ([`decide::went_on_from`]). One that is
+    ///   at `id` itself goes on from that in any case.
+    /// - Those saves still wait here. By the time they go up that device may have
+    ///   put them on top of `id`, and this one would take them back unasked.
     fn has_to_say_so(&self, id: &str, line: &LineView) -> bool {
-        self.gave_up && decide::is_a_copy(id, line)
+        self.gave_up.as_ref().is_some_and(|given_up| given_up.waits || decide::is_a_copy(id, line))
     }
 
     /// After the user took version `id` over the saves that were here

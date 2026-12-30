@@ -54,7 +54,7 @@ fn goes_on_from_what_the_user_took_from_there() {
     plays_another_version(&there, "newer, in another version", &here);
     let run = here.launch(&["take"], "played on here");
     assert_eq!((run.started_with.as_deref(), asked(&run)), (Some("newer, in another version"), vec![NEWER_THERE]));
-    assert_eq!((here.newest(), here.says_it_was_watched(&cloud)), (vec!["here".to_string()], true));
+    assert_eq!((here.newest(), here.says_it_was_played(&cloud)), (vec!["here".to_string()], true));
 }
 
 /// Choosing between two saves that went apart is enough for one start. The next

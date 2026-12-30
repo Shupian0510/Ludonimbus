@@ -1995,6 +1995,29 @@ fn requests_trashed() {
     assert_eq!(saves::trashed(&store, &place).unwrap().len(), 2);
     assert_eq!(store.take(), counts(2, 2, 0, 0, 0, 0), "and the folder itself, and each record");
 
+    // Those that were kept beside the history: each record is read that isn't
+    // known yet. And the names of all there are.
+    let side = a.draft(&place, a.base.clone().unwrap().vv, None, true, tick(), None);
+    a.upload(&store, &place, &side);
+    let view = a.open(&store, &place);
+    saves::trash(&store, &place, &view, &side.id, "Desktop", Utc::now()).unwrap();
+    store.take();
+    let all: std::collections::BTreeSet<String> = [&s[0].id, &s[1].id, &side.id].into_iter().cloned().collect();
+    let sides = |known: &[&str]| {
+        let there = saves::trashed_sides(&store, &place, |id| known.contains(&id)).unwrap();
+        assert_eq!(there.all, all);
+        there.sides
+    };
+    assert_eq!(sides(&[]), [side.summary()]);
+    assert_eq!(store.take(), counts(1, 3, 0, 0, 0, 0));
+    assert_eq!(sides(&[&s[0].id]), [side.summary()]);
+    assert_eq!(store.take(), counts(1, 2, 0, 0, 0, 0));
+    assert!(sides(&[&s[0].id, &s[1].id, &side.id]).is_empty());
+    assert_eq!(store.take(), counts(1, 0, 0, 0, 0, 0));
+    // What can't be understood is left out.
+    store.put(&v2::trash_path(place.dir(), &side.id), b"{}");
+    assert!(sides(&[]).is_empty());
+
     // Two folders, a version deleted from the old one.
     let old = sample();
     let place = Place::of_key(OLD);

@@ -84,7 +84,7 @@ pub use publish::{drop_pending, flush_pending, upload_pending};
 pub(crate) use queue::anything_waits;
 pub use queue::{pending_keys, pending_metas, pending_zips, queue_files, queue_files_carrying, queued_bases, Foreign};
 pub(crate) use run::fresh;
-pub use run::{check, pulls_by_itself, sync, sync_again, sync_with, upload};
+pub use run::{check, note_there, pulls_by_itself, sync, sync_again, sync_with, upload};
 pub(crate) use savelines::{flush_queue, resume, start_over_at, tell_devices, StartOver};
 pub use savelines::{line_kind, lines, other_saves, take_from, use_line, LineChoice, LineInfo, LineKind, LineMember, OtherSave};
 pub use versions::{
@@ -92,13 +92,14 @@ pub use versions::{
     restore_deleted, set_snapshot_flags, undo, undoable, CopyOf, Refused,
 };
 pub(crate) use watched::taken_over;
-pub use watched::{note_end, note_end_soon, note_looked, note_start, note_start_as};
+pub use watched::{note_end, note_end_soon, note_looked, note_start, note_start_as, note_start_soon, AtStart};
 pub use withheld::{next_of, Withheld};
 
 pub use crate::cloud::decide::WhoChanged;
 use crate::cloud::decide::{self, Action, Base, Local};
 use crate::cloud::known::Known;
 use crate::cloud::line::LineView;
+use crate::cloud::lineage::There;
 use crate::cloud::v2::{IndexEntry, Manifest};
 use crate::cloud::{self, packs, Cloud};
 use crate::config::{self, AppConfig, GameEntry};
@@ -514,7 +515,9 @@ fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str
     g.last_synced_vv = at.vv.clone();
     g.last_synced_by = at.by.clone();
     g.last_synced_knows = at.knows.clone();
-    g.last_synced_line.join(&at.vv);
+    g.there.line.join(&at.vv);
+    // Somebody has to look first ([`run::note_in_step`]).
+    g.there.over_news = None;
     g.was_steams = false;
     // What a session that goes on makes next went on from that ([`watched`]);
     // of one that is over nothing more has to be known.
@@ -538,7 +541,8 @@ fn forget_base(g: &mut GameState) {
     g.last_synced_vv = Vv::new();
     g.last_synced_by = String::new();
     g.last_synced_knows = Known::default();
-    g.last_synced_line = Vv::new();
+    g.there = There::default();
+    g.past = There::default();
     g.watched = None;
     g.was_steams = false;
     g.last_synced_device = None;
@@ -623,18 +627,19 @@ fn local_of(local: &LocalState, st: &GameState) -> Local {
         let same = st.behind.as_deref() == Some(snapshot::content_hash(&local.entries).as_str());
         (st.behind.is_some() && same).then(|| decide::Base { content_hash: local.hash.clone(), ..Default::default() })
     };
-    Local { content_hash: (!local.is_empty()).then(|| local.hash.clone()), base: st.base().or_else(behind), before: there_before(st), ..Local::default() }
+    Local { content_hash: (!local.is_empty()).then(|| local.hash.clone()), base: st.base().or_else(behind), there: there_before(st), ..Local::default() }
 }
 
-/// [`Local::before`] of the saves here, or of a version made of them now. A
+/// [`Local::there`] of the saves here, or of a version made of them now. A
 /// state of 1.1.1 or older tells only what the version it was at took the
 /// place of. Not of a version that waited since: that is completed by what the
 /// line has when it goes up ([`queue::settle_queued`]).
-fn there_before(st: &GameState) -> Vv {
-    match st.last_synced_line.is_empty() {
-        true => st.last_synced_vv.clone(),
-        false => st.last_synced_line.clone(),
+fn there_before(st: &GameState) -> There {
+    let mut there = st.there.clone();
+    if there.line.is_empty() {
+        there.line = st.last_synced_vv.clone();
     }
+    there
 }
 
 /// A device whose saves are still the version it synced last, while that

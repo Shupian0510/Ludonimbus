@@ -130,11 +130,13 @@ struct Device<'a> {
     waiting: Vec<Manifest>,
     /// It runs 1.1.1 or older, which don't write what a version knows.
     old: bool,
+    /// A program watches what is played here, and a version says so.
+    watched: bool,
 }
 
 impl<'a> Device<'a> {
     fn new(cloud: &'a Cloud, id: &'static str) -> Self {
-        Device { cloud, id, saves: None, base: None, counter: 0, clock: 0, waiting: Vec::new(), old: false }
+        Device { cloud, id, saves: None, base: None, counter: 0, clock: 0, waiting: Vec::new(), old: false, watched: false }
     }
 
     /// A device that has these saves and remembers this base.
@@ -143,7 +145,7 @@ impl<'a> Device<'a> {
     }
 
     fn local(&self) -> Local {
-        Local { content_hash: self.saves.clone(), base: self.base.clone(), ..Local::default() }
+        Local { content_hash: self.saves.clone(), base: self.base.clone(), watched: self.watched, ..Local::default() }
     }
 
     fn saves(&self) -> &str {
@@ -203,6 +205,9 @@ impl<'a> Device<'a> {
             // Every version made here goes up.
             let last = vv::max_count(self.cloud.view().snapshots.iter().map(|s| &s.vv), self.id).max(self.counter);
             m.set_knows(Some(knows.clone().go_on(self.id, m.vv.get(self.id), last)));
+        }
+        if self.watched {
+            m.set_before(None, true);
         }
         self.counter = m.vv.get(self.id);
         self.base = Some(base_of(&m.summary()));
@@ -850,36 +855,47 @@ fn a_line_from_0_6_carries_on() {
 
 /// Two devices end up with the same saves and both upload them offline: the
 /// vectors say fork, the contents say there is nothing to choose.
+/// Steam Cloud brought what was played on b to a, or somebody copied it there.
 #[test]
-fn the_same_saves_uploaded_offline_by_two_devices_ask_nothing() {
-    let cloud = Cloud::new();
-    let (mut a, mut b) = two(&cloud);
-    a.play("same");
-    let s_a = a.save_offline();
-    b.play("same");
-    let s_b = b.save_offline();
-    assert_eq!(a.sync(), Action::Nothing);
-    assert_eq!(b.sync(), Action::Nothing);
-    let view = cloud.view();
-    assert!(view.is_forked());
-    let first = base_of(view.get(&id(1)).unwrap());
+fn the_same_saves_uploaded_offline_by_two_devices() {
+    for played in [true, false] {
+        let cloud = Cloud::new();
+        let (mut a, mut b) = two(&cloud);
+        a.play("same");
+        let s_a = a.save_offline();
+        b.watched = played;
+        b.play("same");
+        let s_b = b.save_offline();
+        assert_eq!(a.sync(), Action::Nothing);
+        assert_eq!(b.sync(), Action::Nothing);
+        let view = cloud.view();
+        assert!(view.is_forked());
+        let first = base_of(view.get(&id(1)).unwrap());
 
-    // Everybody else sees one version, under the name of the newer upload.
-    assert_eq!(Device::with(&cloud, "d-c", "v1", Some(first.clone())).decide(), pull(&s_b.id));
-    assert_eq!(Device::new(&cloud, "d-c").decide(), pull(&s_b.id));
-    assert_eq!(Device::with(&cloud, "d-c", "same", None).decide(), adopt(&s_b.id));
-    assert_eq!(Device::with(&cloud, "d-c", "same", Some(first.clone())).decide(), adopt(&s_b.id));
-    // Only real changes against it are a conflict, with one candidate.
-    assert_eq!(Device::with(&cloud, "d-c", "c2", Some(first)).decide(), conflict(&[&s_b.id], true));
-    assert_eq!((a.status(), b.status()), (Status::Synced, Status::Synced));
+        // Everybody else sees one version, under the name of the newer upload.
+        assert_eq!(Device::with(&cloud, "d-c", "v1", Some(first.clone())).decide(), pull(&s_b.id));
+        assert_eq!(Device::new(&cloud, "d-c").decide(), pull(&s_b.id));
+        assert_eq!(Device::with(&cloud, "d-c", "same", None).decide(), adopt(&s_b.id));
+        assert_eq!(Device::with(&cloud, "d-c", "same", Some(first.clone())).decide(), adopt(&s_b.id));
+        // Only real changes against it are a conflict, with one candidate.
+        assert_eq!(Device::with(&cloud, "d-c", "c2", Some(first)).decide(), conflict(&[&s_b.id], true));
+        assert_eq!((a.status(), b.status()), (Status::Synced, Status::Synced));
 
-    // The next upload is built on both and closes the fork.
-    a.play("a3");
-    assert_eq!(a.decide(), Action::Push { bases: vec![s_a.vv.clone(), s_b.vv.clone()], parent: Some(s_a.id.clone()), knows: Known::default() });
-    a.sync();
-    let view = cloud.view();
-    assert!(!view.is_forked());
-    assert_eq!(view.head().unwrap().vv, vv(&[("d-a", 3), ("d-b", 1)]));
-    assert_eq!(b.sync(), pull(&a.base_id()));
-    assert_eq!((a.decide(), b.decide()), (Action::Nothing, Action::Nothing));
+        a.watched = true;
+        a.play("a3");
+        if !played {
+            // Nobody can say how b's came to be: somebody may have given up a3
+            // there, and gone back to these.
+            assert_eq!(a.decide(), conflict(&[&s_b.id], true));
+            continue;
+        }
+        // The next upload is built on both and closes the fork.
+        assert_eq!(a.decide(), Action::Push { bases: vec![s_a.vv.clone(), s_b.vv.clone()], parent: Some(s_a.id.clone()), knows: Known::default() });
+        a.sync();
+        let view = cloud.view();
+        assert!(!view.is_forked());
+        assert_eq!(view.head().unwrap().vv, vv(&[("d-a", 3), ("d-b", 1)]));
+        assert_eq!(b.sync(), pull(&a.base_id()));
+        assert_eq!((a.decide(), b.decide()), (Action::Nothing, Action::Nothing));
+    }
 }

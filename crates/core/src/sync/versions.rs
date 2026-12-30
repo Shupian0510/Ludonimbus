@@ -104,7 +104,7 @@ fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, may: Option<May>) -> Resu
         saves::keep(cloud.files(), &s.line.place, &s.line.view, &id, comment, cloud.device_id(), Utc::now())?;
         Outcome::Uploaded { id }
     } else {
-        let loc = local_in(game, &local, &state::game(&game.key), &s.line.view);
+        let loc = local_in(ctx.device().0, game, &local, &state::game(&game.key), &s.line.view);
         let action = match decide::decide(&loc, &s.line.view) {
             action if may.is_none() && game.backup_only() => backup_only(game, action, &loc, &s.line.view),
             action => action,

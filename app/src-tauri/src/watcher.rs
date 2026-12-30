@@ -604,8 +604,7 @@ pub fn spawn(app: AppHandle) {
                         if !*wrapped {
                             logger::log("watcher", format!("{}: started outside the Steam wrapper", g.key));
                             // What the saves are, before the game writes.
-                            let g = g.clone();
-                            std::thread::spawn(move || sync::note_start(&g, since));
+                            sync::note_start_soon(&cfg, g, since);
                         }
                     }
                     continue;

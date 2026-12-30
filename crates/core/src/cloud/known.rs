@@ -50,6 +50,16 @@ impl Known {
         self.runs(device).iter().any(|(from, to)| (from..=to).contains(&&n))
     }
 
+    /// The devices that some versions in it are of.
+    pub fn devices(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
+    /// Those of the versions `from` to `to` of `device` that are in.
+    pub fn between(&self, device: &str, from: u64, to: u64) -> impl Iterator<Item = u64> + '_ {
+        self.runs(device).iter().flat_map(move |r| r.0.max(from)..=r.1.min(to))
+    }
+
     /// Whether something of `device` up to its `n`th is in and not in
     /// `other`. What both leave open says nothing.
     pub fn has_more_than(&self, other: &Known, device: &str, n: u64) -> bool {
@@ -83,6 +93,18 @@ impl Known {
         }
     }
 
+    /// What `other` has isn't in any more.
+    pub fn without(mut self, other: &Known) -> Known {
+        for (device, runs) in &mut self.0 {
+            for &(from, to) in other.runs(device) {
+                let sides = runs.iter().flat_map(|r| [(r.0, r.1.min(from - 1)), (r.0.max(to + 1), r.1)]);
+                *runs = sides.filter(|r| r.0 <= r.1).collect();
+            }
+        }
+        self.0.retain(|_, runs| !runs.is_empty());
+        self
+    }
+
     /// The `n`th version of `device`, made on saves with all this in them,
     /// about to go up. It goes on with the run that has the `last`th, the
     /// last one of that device that went up: the counts in between are
@@ -111,6 +133,10 @@ mod tests {
         assert!(k.has("a", 5) && k.has("a", 8) && k.has("a", 12));
         assert!(!k.has("a", 4) && !k.has("a", 9) && !k.has("a", 13) && !k.has("b", 5));
         assert!(known(&[("a", 0, 0)]).is_empty() && known(&[("a", 0, 3)]).is_empty(), "no count of its own");
+        assert_eq!(
+            [(1, 20), (7, 11), (12, 12), (9, 11)].map(|(from, to)| k.between("a", from, to).collect::<Vec<_>>()),
+            [&[5, 6, 7, 8, 12][..], &[7, 8], &[12], &[]]
+        );
 
         // In whatever order they are found.
         let all = [("a", 1, 2), ("a", 10, 11), ("b", 3, 3), ("a", 5, 8), ("a", 12, 12), ("a", 6, 7)];
@@ -135,6 +161,17 @@ mod tests {
         // Open there, and known here.
         assert!(known(&[("b", 6, 9)]).has_more_than(&copy, "b", 7));
         assert!(known(&[("a", 1, 3)]).has_more_than(&known(&[("a", 1, 1), ("a", 3, 3)]), "a", 3));
+    }
+
+    #[test]
+    fn what_is_left_without_another() {
+        let k = known(&[("a", 3, 9), ("a", 12, 12), ("b", 1, 4)]);
+        let without = |all: &[(&str, u64, u64)]| k.clone().without(&known(all));
+        assert_eq!(without(&[("a", 5, 6)]), known(&[("a", 3, 4), ("a", 7, 9), ("a", 12, 12), ("b", 1, 4)]));
+        assert_eq!(without(&[("a", 1, 3), ("a", 9, 20)]), known(&[("a", 4, 8), ("b", 1, 4)]));
+        assert_eq!(without(&[("a", 1, 2), ("a", 10, 11), ("b", 5, 9), ("c", 1, 9)]), k);
+        assert_eq!(without(&[("b", 1, 4)]).devices().collect::<Vec<_>>(), ["a"]);
+        assert!(without(&[("a", 1, 12), ("b", 1, 9)]).is_empty());
     }
 
     #[test]

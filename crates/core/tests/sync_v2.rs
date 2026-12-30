@@ -251,6 +251,7 @@ fn sync_on_layout_2() {
     requests(root);
     offline_fork(root);
     from_06(root);
+    kept_before_the_upgrade(root);
     managing_versions(root);
     own_lines(root);
     from_another_line(root);
@@ -582,6 +583,79 @@ fn from_06(root: &Path) {
     assert_eq!(a.read(), "from the old device");
     assert_eq!(heads().len(), 1);
     assert_eq!(status(), Status::Synced);
+}
+
+/// Another device is still on 0.6, and nobody has upgraded the cloud yet. What was
+/// played here waits for that, and so does that its user keeps it over theirs before
+/// playing on: twice the same saves. After the game both go up, and the user isn't
+/// asked about those again. When they went back meanwhile to what was played on from
+/// here, each decided something without knowing of the other: the user is asked. And
+/// when they played on instead and the user takes that, it goes over what waits as
+/// well. The cloud has the saves here already by then: nothing upgrades it before the
+/// game, to put them away.
+fn kept_before_the_upgrade(root: &Path) {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum They {
+        DoNothing,
+        GoBack,
+        PlayOn,
+    }
+    for they in [They::DoNothing, They::GoBack, They::PlayOn] {
+        let name = format!("KEPT-{they:?}");
+        let cloud = root.join(format!("cloud-{name}"));
+        fs::create_dir_all(&cloud).unwrap();
+        let at = || CloudConfig::LocalFolder { path: cloud.clone() };
+        let d = Device::new(root, &name, at());
+        let repo = Repo::new(LocalFolder::new(cloud.clone()));
+        let they_upload = |text: &str, on: Option<&str>| {
+            let here = d.read();
+            d.write(text);
+            let (theirs, zip) = snapshot_06(on.map(String::from), ("d-old", "OLD-PC"));
+            repo.upload(&theirs, &zip).unwrap();
+            if here.is_empty() {
+                fs::remove_dir_all(d.game.join("save")).unwrap();
+            } else {
+                d.write(&here);
+            }
+            theirs.id
+        };
+        let waiting = || state::game(KEY).pending.len();
+        let keeps = |trigger| sync_with(&Ctx::load().unwrap(), Resolution::UseLocal(None), trigger);
+        let takes_theirs = |trigger| sync_with(&Ctx::load().unwrap(), Resolution::UseCloud(None), trigger);
+
+        let first = they_upload("theirs 1", None);
+        repo.put_game(&CloudGame::from(&Ctx::load().unwrap().game(KEY).unwrap())).unwrap();
+        assert_eq!(pulled(run(Trigger::PreLaunch)), first);
+        d.write("played here");
+        queued(run(Trigger::PreLaunch));
+        let second = they_upload("theirs 2", Some(&first));
+        assert_eq!(conflict(run(Trigger::PreLaunch)).id, second);
+        queued(keeps(Trigger::PreLaunch));
+        assert!(waiting() == 2 && !cloud.join("format.json").exists());
+
+        match they {
+            They::DoNothing => assert!(matches!(run(Trigger::PreLaunch), Outcome::UpToDate)),
+            They::GoBack => {
+                let third = they_upload("theirs 1", Some(&second));
+                assert_eq!(conflict(run(Trigger::AutoExit)).id, third);
+                assert_eq!((waiting(), heads().len()), (0, 2));
+                uploaded(keeps(Trigger::SyncNow));
+            }
+            They::PlayOn => {
+                d.write("theirs 1");
+                let third = they_upload("theirs 3", Some(&second));
+                assert_eq!(conflict(run(Trigger::PreLaunch)).id, third);
+                assert_eq!(pulled(takes_theirs(Trigger::PreLaunch)), third);
+                assert_eq!(waiting(), 3);
+            }
+        }
+        assert!(matches!(run(Trigger::AutoExit), Outcome::UpToDate));
+        assert!(cloud.join("format.json").exists());
+        assert_eq!((waiting(), heads().len()), (0, 1));
+        let another = Device::new(root, &format!("{name}-2"), at());
+        pulled(run(Trigger::PreLaunch));
+        assert_eq!(another.read(), if they == They::PlayOn { "theirs 3" } else { "played here" });
+    }
 }
 
 /// Keeping, deleting, putting back and exporting versions.

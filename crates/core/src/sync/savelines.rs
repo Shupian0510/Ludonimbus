@@ -78,7 +78,8 @@ impl StartOver {
             g.last_synced_vv = Vv::new();
             g.last_synced_by = String::new();
             g.last_synced_knows = Known::default();
-            g.last_synced_line = Vv::new();
+            g.there = Default::default();
+            g.past = Default::default();
             // None of its versions went up where it comes to.
             g.published = Some(0);
             g.watched = None;

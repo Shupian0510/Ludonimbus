@@ -9,7 +9,7 @@ use ludonimbus_core::played::Sitting;
 use ludonimbus_core::prompt::Request;
 use ludonimbus_core::snapshot::{SnapshotSummary, Trigger};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution};
-use ludonimbus_core::{steam, steamcloud};
+use ludonimbus_core::{state, steam, steamcloud};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -192,11 +192,24 @@ impl Pc {
 
     /// The user restores the newest version that has just `text` in it.
     pub fn goes_back_to(&self, text: &str) {
-        let all = self.versions();
-        let to = all.iter().rev().find(|v| v.total_size == text.len() as u64).unwrap();
+        self.restores(self.versions().iter().rfind(|v| v.total_size == text.len() as u64).unwrap(), text);
+    }
+
+    /// The same of the oldest version with it: those are a copy of that then.
+    pub fn goes_back_to_the_oldest(&self, text: &str) {
+        self.restores(self.versions().iter().find(|v| v.total_size == text.len() as u64).unwrap(), text);
+    }
+
+    fn restores(&self, version: &SnapshotSummary, text: &str) {
         let ctx = Ctx::load().unwrap();
-        sync::restore(&ctx, &ctx.game(KEY).unwrap(), &to.id).unwrap();
+        sync::restore(&ctx, &ctx.game(KEY).unwrap(), &version.id).unwrap();
         assert_eq!(self.saved(), text);
+    }
+
+    /// Whether it is at the newest version, as far as it knows.
+    pub fn is_at_the_newest(&self) -> bool {
+        let newest: Vec<String> = self.versions().into_iter().filter(|v| v.head).map(|v| v.id).collect();
+        state::game(KEY).last_synced_id.is_some_and(|id| newest == [id])
     }
 
     fn versions(&self) -> Vec<SnapshotSummary> {
@@ -227,13 +240,13 @@ impl Pc {
         }
     }
 
-    /// Whether the newest version says that a program watched it being played.
-    pub fn says_it_was_watched(&self, cloud: &Cloud) -> bool {
+    /// Whether the newest version says that a program saw it being played.
+    pub fn says_it_was_played(&self, cloud: &Cloud) -> bool {
         let newest = self.versions().into_iter().find(|v| v.head).unwrap();
         let line = Ctx::load().unwrap().cloud().unwrap().line_path(KEY).unwrap().unwrap();
         let version = fs::read(cloud.folder().join(v2::manifest_path(&line, &newest.id))).unwrap();
         let version: serde_json::Value = serde_json::from_slice(&version).unwrap();
-        version["info"]["watched"].is_u64()
+        version["info"]["played"] == true
     }
 
     /// Whether the cloud has a version this device made with just `text` in it.

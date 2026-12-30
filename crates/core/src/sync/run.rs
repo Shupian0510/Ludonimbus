@@ -21,19 +21,20 @@ use super::publish::flush_while;
 use super::queue::{listed, queued, stage_local, with_queue, Shot};
 use super::savelines::tell_devices;
 use super::session::{Question, Session};
-use super::watched::{local_in, wait_for_note};
+use super::watched::{local_in, wait_for_note, AtStart};
 use super::withheld::{allowed, Withheld};
 use super::{holding, log, must_wait, offered, summary_of, Ctx, Outcome, Resolution, Seen, Skip, Status, StatusReport};
 use crate::cloud::decide::{self, Action, Local};
 use crate::cloud::line::LineView;
+use crate::cloud::lineage::There;
 use crate::cloud::saves::Place;
 use crate::cloud::{self, line, packs, v2};
 use crate::config::{self, GameEntry};
 use crate::snapshot::{self, LocalState, SnapshotSummary, Trigger};
-use crate::state;
+use crate::state::{self, GameState, Watched};
 use crate::vv::Vv;
 use anyhow::{bail, Result};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 
 /// When the cloud is unreachable: after playing, keep the new saves in the
 /// queue so they are uploaded later, when `may` allows it ([`queue_here`]).
@@ -315,10 +316,12 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     s.gate = gate.clone();
     // Given up while the line was read: nothing more happens.
     gate.check()?;
-    // What waits from earlier comes first: the decision below has to see it.
-    // Before playing it waits on when the cloud needs upgrading first.
-    if !(launching && cloud.is_legacy().unwrap_or(false)) {
-        if !listed(&game.key).is_empty() {
+    // What waits from earlier comes first: the decision below has to see it, and
+    // only what is in the cloud can be asked about or be brought back. Before
+    // playing it waits on when the cloud really needs upgrading first.
+    let waits = !listed(&game.key).is_empty();
+    if !(launching && waits && cloud.still_has_to_be_upgraded().unwrap_or(false)) {
+        if waits {
             gate.set_phase(Phase::Uploading);
         }
         if let Err(e) = flush_while(cloud, &mut s.line, Some(game), None, &still) {
@@ -346,7 +349,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         return Ok(Outcome::NothingToSave);
     }
     // What there was before the saves here were read.
-    let (there, last_session) = (s.line.view.has_of_each(), state::game(&game.key).watched);
+    let (there, last_session) = (s.line.view.there(), state::game(&game.key).watched);
     let mut local = s.local()?;
     // A version of the line that misses a pack, which this device can make
     // whole: after playing, before deciding, so it counts again.
@@ -382,7 +385,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         bases.extend(others.iter().cloned());
         bases
     };
-    let mut loc = local_in(game, &local, &st, &seen);
+    let mut loc = local_in(ctx.device().0, game, &local, &st, &seen);
     let mut action = holding(decide::decide(&loc, &seen), &loc, &seen);
     // The cloud's version a question would be about, as the page shows it.
     let about = offered(game.backup_only(), &action, &seen, &loc, ctx.device().0);
@@ -403,7 +406,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     if matches!(resolution, Resolution::UseLocal(_)) && !local.unseen.is_empty() && missing_is_shown(status_of(game, &action, &loc, &seen)) {
         log(format!("{}: {} file(s) missing here were given up for the saves that are here", game.key, local.unseen.len()));
         local = local.all_there_is();
-        loc = local_in(game, &local, &st, &seen);
+        loc = local_in(ctx.device().0, game, &local, &st, &seen);
         action = holding(decide::decide(&loc, &seen), &loc, &seen);
     }
     // A sync nobody chose writes a newer version only where the game
@@ -512,7 +515,8 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         true => outcome,
         false => with_missing(&mut s, game, &local, outcome, missing_stay, &resolution, trigger)?,
     };
-    note_in_step(&game.key, &there, last_session, &local, &outcome);
+    let read = (!matches!(outcome, Outcome::Pulled { .. })).then_some(&local);
+    note_in_step(ctx.device().0, &game.key, &s.line.view, there, last_session, read, &|_| true);
     // The version this device builds on changed: for a large save the other
     // devices are told now, not hours later. After playing, an upload is
     // told at once whatever its size: the other devices' background looks at
@@ -548,28 +552,48 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     Ok(outcome)
 }
 
-/// Before a sync read the saves here (`local`) the line had the versions
-/// `there` ([`LineView::has_of_each`]), and `last_session` was noted of the
-/// session before. It ended with `outcome`. When this device is at what is here
-/// now and nothing waits, no progress here is missing in the cloud, and none of
-/// those versions can be what is played from here on
-/// ([`state::GameState::last_synced_line`]). What was seen of a session that is
-/// over says nothing more then: what it left is in the cloud, or gone from here,
-/// and may still come back (Steam Cloud, a memory card).
+/// Whoever read the line, and then the saves here, notes what there was: in the
+/// line it was `there` ([`LineView::there`]; `view` is the line by now), here
+/// they were `local` (`None`: they are what was just synced), and of the session
+/// before `last_session` was noted. When this device (`device`) is at what is
+/// here now and nothing waits, no progress here is missing in the cloud, and none
+/// of what there was can be what is played from here on
+/// ([`state::GameState::there`]), nor what this device put beside the history
+/// itself. What was seen of a session that is over says nothing more then: what
+/// it left is in the cloud, or gone from here, and may still come back (Steam
+/// Cloud, a memory card).
 ///
-/// Not noted, the next comparison goes by what was noted before, and asks once
-/// more at worst.
-///
-/// [`LineView::has_of_each`]: crate::cloud::line::LineView::has_of_each
-fn note_in_step(key: &str, there: &Vv, last_session: Option<state::Watched>, local: &LocalState, outcome: &Outcome) {
+/// Not when what is noted isn't as it has to be any more (`still`). Not noted,
+/// the next comparison goes by what was noted before, and asks once more at
+/// worst.
+pub(super) fn note_in_step(
+    device: &str,
+    key: &str,
+    view: &LineView,
+    there: There,
+    last_session: Option<Watched>,
+    local: Option<&LocalState>,
+    still: &dyn Fn(&GameState) -> bool,
+) {
     let last_session = last_session.filter(|w| w.after.is_some());
-    let is_over = |g: &state::GameState| last_session.is_some() && g.watched == last_session;
-    let in_step = |g: &state::GameState| {
-        let as_synced = matches!(outcome, Outcome::Pulled { .. }) || (local.unseen.is_empty() && g.last_synced_hash.as_ref() == Some(&local.hash));
-        g.last_synced_id.is_some() && as_synced && g.pending.is_empty()
+    let is_over = |g: &GameState| last_session.is_some() && g.watched == last_session;
+    let in_step = |g: &GameState| {
+        let as_synced = local.is_none_or(|local| local.unseen.is_empty() && g.last_synced_hash.as_ref() == Some(&local.hash));
+        g.last_synced_id.is_some() && as_synced && g.pending.is_empty() && still(g)
+    };
+    let there_for = |g: &GameState| {
+        let mut there = there.clone();
+        let own = view.snapshots.iter().filter(|s| s.is_side() && s.device_id == device).map(|s| s.id.clone());
+        there.beside.get_or_insert_default().extend(own);
+        if let Some(base) = g.base() {
+            there.near = view.near(&base);
+            there.over_news = view.is_over_news(&base, &g.past).or(g.there.over_news);
+        }
+        there.and_before(&g.there, view.deleted.as_ref());
+        there
     };
     let now = state::game(key);
-    if !in_step(&now) || (now.last_synced_line.contains(there) && !is_over(&now)) {
+    if !in_step(&now) || (now.there == there_for(&now) && !is_over(&now)) {
         return;
     }
     let noted = state::update_game(key, |g| {
@@ -577,12 +601,92 @@ fn note_in_step(key: &str, there: &Vv, last_session: Option<state::Watched>, loc
             if is_over(g) {
                 g.watched = None;
             }
-            g.last_synced_line.join(there);
+            g.there = there_for(g);
         }
     });
     if let Err(e) = noted {
         log(format!("{key}: can't note what the line had: {e:#}"));
     }
+}
+
+/// So long after the saves here were read, what the line has counts as what there
+/// was with them ([`note_in_step`]): nobody can have been given what is played
+/// meanwhile, and have given it up.
+const COUNTS_FOR: chrono::Duration = chrono::Duration::minutes(1);
+
+/// Whether what the line has now counts as what there was with the saves that
+/// were read at `read_at`, by the clock on the wall: the time a device slept
+/// meanwhile is part of it, and a clock that was set back says nothing.
+fn counts_with(read_at: DateTime<Utc>) -> bool {
+    (chrono::Duration::zero()..COUNTS_FOR).contains(&(Utc::now() - read_at))
+}
+
+/// Note what the cloud has of a game whose saves Steam Cloud keeps, while no
+/// progress is here that it lacks ([`note_in_step`]): as a session begins, with
+/// what the saves were then (`at_start`), and when another device moved on
+/// ([`crate::news`]). Nothing goes up or comes down, and nobody is asked. No
+/// request for any other game: a sync before playing notes that.
+///
+/// The sync after playing isn't enough where two devices take turns. Steam
+/// brings what the other one played without telling, and what is played on from
+/// it here can't be told from what a user gave up elsewhere, for a version this
+/// device never heard of ([`LineView::may_be_passed_over`]). The devices that
+/// Ludonimbus syncs ask then, and the version made of the answer is another such
+/// one for the next session: they would be asked after every one, for good.
+///
+/// What Steam brought may be a version of the line. Then this device is at that
+/// one now ([`Session::adopt`]).
+///
+/// The game may save while the cloud still answers, and `at_start` counts
+/// nevertheless, for a minute. After that the saves are read once more, and
+/// nothing is noted when they are others by then.
+pub fn note_there(ctx: &Ctx, game: &GameEntry, at_start: Option<AtStart>, gate: &Gate) -> Result<()> {
+    let is_for = |game: &GameEntry| game.auto_sync && game.backup_only();
+    if !is_for(game) || crate::pause::is_paused() {
+        return Ok(());
+    }
+    let cloud = match ctx.cloud() {
+        Err(e) if cloud::is_not_configured(&e) => return Ok(()),
+        cloud => cloud?,
+    };
+    let _lock = lock_game(&game.key, gate)?;
+    let game = &fresh(ctx, game);
+    // The first sync looks at more than this. And what waits here is progress
+    // the cloud lacks.
+    let st = state::game(&game.key);
+    if !is_for(game) || st.last_synced_id.is_none() || !st.pending.is_empty() {
+        return Ok(());
+    }
+    let line = cloud.open(&game.key)?;
+    gate.check()?;
+    let (there, at_start) = (line.view.there(), at_start.filter(|saves| counts_with(saves.read_at)));
+    // Nothing is new there, and the game began with what is noted already.
+    if st.there.has_all(&there) && st.there.over_news.is_some() && st.watched.as_ref().is_none_or(|w| w.before == st.last_synced_hash) {
+        return Ok(());
+    }
+    let s = Session::over(ctx, cloud, game, line)?;
+    wait_for_note(game);
+    let st = state::game(&game.key);
+    let local = match at_start {
+        // It is over already: the sync after playing reads what it left.
+        Some(_) if st.watched.as_ref().is_none_or(|w| w.after.is_some()) => return Ok(()),
+        Some(at_start) => s.compared(at_start.saves)?,
+        None => s.local()?,
+    };
+    let seen = crate::otherversion::look(&ctx.cfg, cloud, game, &s.line.place, s.line.view.clone(), &local).view;
+    let loc = local_in(ctx.device().0, game, &local, &st, &seen);
+    let action = match decide::decide(&loc, &seen) {
+        Action::Conflict { .. } => decide::beside(&loc, &seen.usable()),
+        action => action,
+    };
+    if let Action::Adopt { id } = &action {
+        if let Some(head) = seen.get(id) {
+            // Not when a session began or ended since they were read.
+            s.adopt_while(&local, head, &seen, &|g| g.watched == st.watched)?;
+        }
+    }
+    note_in_step(ctx.device().0, &game.key, &s.line.view, there, st.watched, Some(&local), &|_| true);
+    Ok(())
 }
 
 /// Whether a side the user picked was picked from what is still so
@@ -812,9 +916,11 @@ fn not_too_new(game: &GameEntry, action: Action, view: &LineView, local: &LocalS
     Action::Nothing
 }
 
-/// Compare local and cloud without changing anything.
+/// Compare local and cloud without changing anything. What the cloud has is
+/// noted, as by a sync, while no progress is here that it lacks
+/// ([`note_in_step`]).
 pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
-    let st = state::game(&game.key);
+    let (st, read_at) = (state::game(&game.key), Utc::now());
     let mut report = StatusReport {
         status: Status::Error,
         message: None,
@@ -915,9 +1021,14 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
         report.message = look.wrong;
         return report;
     }
+    if placed.is_none() && counts_with(read_at) {
+        // Not when anybody noted anything meanwhile: this holds no lock.
+        let as_read = |g: &GameState| (&g.last_synced_id, &g.there) == (&st.last_synced_id, &st.there);
+        note_in_step(ctx.device().0, &game.key, &line.view, line.view.there(), st.watched.clone(), Some(&local), &as_read);
+    }
     let view = look.view;
     report.incomplete = view.newest_is_incomplete();
-    let loc = local_in(game, &local, &st, &view);
+    let loc = local_in(ctx.device().0, game, &local, &st, &view);
     let action = holding(decide::decide(&loc, &view), &loc, &view);
     // The version the comparison is about: what the app shows as the
     // cloud's side and a choice made from it carries. Without a usable
@@ -965,54 +1076,101 @@ mod tests {
     use super::super::{note_synced, play_without, savelines};
     use super::*;
     use crate::cloud::known::Known;
-    use crate::state::{GameState, Watched};
+    use crate::cloud::lineage;
 
-    /// What the line had can't be what is played from here on once everything
-    /// here is in the cloud: nothing waits, nothing is missing, and the saves are
-    /// those of the version this device is at. What was seen of a session that is
-    /// over is done with then, too.
+    /// What there was can't be what is played from here on once everything here
+    /// is in the cloud: nothing waits, nothing is missing, and the saves are those
+    /// of the version this device is at. What was seen of a session that is over is
+    /// done with then, too.
     #[test]
-    fn a_device_in_step_notes_what_the_line_had() {
+    fn a_device_in_step_notes_what_there_was() {
         let tmp = tempfile::tempdir().unwrap();
         let mut env = crate::paths::TestEnv::new();
         env.set("LUDONIMBUS_HOME", tmp.path());
         let session = |after: Option<&str>| Watched { since: Utc::now(), before: Some("a1".into()), after: after.map(Into::into), slept: false };
         let over = session(Some("a2"));
+        let was = There { line: Vv::next([], "d", 1), ..There::default() };
         let st = GameState {
             last_synced_id: Some("a2".into()),
             last_synced_hash: Some("a2".into()),
-            last_synced_line: Vv::next([], "a", 1),
+            there: was.clone(),
             watched: Some(over.clone()),
             ..GameState::default()
         };
-        let there = Vv::next([], "b", 4);
+        // d1 and a3 were put beside the history while it was synced, a3 by this
+        // device.
+        let view = lineage::tests::line(&["a1", "a2 on a1", "b1 on a1", "c1 on a1 like a1", "b2 beside", "d1 beside", "a3 beside"]);
+        let there = view.there_at("b2");
+        let beside = ["b2", "a3"].map(String::from).into();
+        let mut now_there = There { near: view.near(&view.at("a2")), beside: Some(beside), over_news: Some(false), ..there.clone() };
+        now_there.line.join(&was.line);
+        assert!(!now_there.near.is_empty());
         // Whether it is noted, and whether what was seen is still there. `seen`
         // is what was as the saves were read.
-        let noted_of = |st: &GameState, seen: &Watched, local: &LocalState, outcome: Outcome| {
+        let noted_of = |st: &GameState, seen: &Watched, local: Option<&LocalState>, still: bool| {
             state::update_game("g", |g| *g = st.clone()).unwrap();
-            note_in_step("g", &there, Some(seen.clone()), local, &outcome);
+            note_in_step("a", "g", &view, there.clone(), Some(seen.clone()), local, &|_| still);
             let now = state::game("g");
-            assert_eq!(now.last_synced_line.get("a"), 2);
-            (now.last_synced_line.get("b") == 5, now.watched == st.watched)
+            assert!(now.there == now_there || now.there == was, "{:?}", now.there);
+            (now.there == now_there, now.watched == st.watched)
         };
-        let after = |st: &GameState, local: &LocalState, outcome: Outcome| noted_of(st, &over, local, outcome);
+        let after = |st: &GameState, local: &LocalState| noted_of(st, &over, Some(local), true);
         let here = |hash: &str| LocalState { hash: hash.into(), ..LocalState::default() };
         let (noted, not_yet) = ((true, false), (false, true));
-        assert_eq!(after(&st, &here("a2"), Outcome::UpToDate), noted);
-        let pulled = Outcome::Pulled { id: "a2".into(), device: "A".into(), created_at: Utc::now() };
-        assert_eq!(after(&st, &here("what was here before"), pulled), noted);
+        assert_eq!(after(&st, &here("a2")), noted);
+        assert_eq!(noted_of(&st, &over, None, true), noted, "just synced");
+        assert_eq!(noted_of(&st, &over, None, false), not_yet, "something was noted meanwhile");
 
-        assert_eq!(after(&st, &here("played since"), Outcome::UpToDate), not_yet);
-        assert_eq!(after(&GameState { pending: vec!["a2".into()], ..st.clone() }, &here("a2"), Outcome::UpToDate), not_yet);
-        assert_eq!(after(&GameState { last_synced_id: None, ..st.clone() }, &here("a2"), Outcome::UpToDate), not_yet);
+        assert_eq!(after(&st, &here("played since")), not_yet);
+        assert_eq!(after(&GameState { pending: vec!["a2".into()], ..st.clone() }, &here("a2")), not_yet);
+        assert_eq!(after(&GameState { last_synced_id: None, ..st.clone() }, &here("a2")), not_yet);
         let some_missing = LocalState { unseen: vec!["saves/slot2".into()], ..here("a2") };
-        assert_eq!(after(&st, &some_missing, Outcome::UpToDate), not_yet);
+        assert_eq!(after(&st, &some_missing), not_yet);
 
         // One that goes on, and one that began since the saves were read.
         let goes_on = session(None);
         for (seen, watched) in [(&goes_on, goes_on.clone()), (&over, session(None)), (&over, session(Some("a2")))] {
-            assert_eq!(noted_of(&GameState { watched: Some(watched), ..st.clone() }, seen, &here("a2"), Outcome::UpToDate), (true, true));
+            assert_eq!(noted_of(&GameState { watched: Some(watched), ..st.clone() }, seen, Some(&here("a2")), true), (true, true));
         }
+    }
+
+    /// Somebody chose the version this device is at over what came up after this
+    /// device had progress of its own (`past`). That is noted with the rest, and
+    /// stays so once the version is gone from the line.
+    #[test]
+    fn a_device_notes_that_its_version_was_chosen_over_news() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path());
+        let view = lineage::tests::line(&["a1", "b1 on a1", "c1 on a1 over b1 like a1 restored"]);
+        let noted = |view: &LineView, past: There, was: Option<bool>| {
+            let synced = GameState { last_synced_id: Some("c1".into()), last_synced_hash: Some("a1".into()), ..GameState::default() };
+            state::update_game("g", |g| *g = GameState { past, there: There { over_news: was, ..There::default() }, ..synced.clone() }).unwrap();
+            note_in_step("a", "g", view, view.there(), None, None, &|_| true);
+            state::game("g").there.over_news
+        };
+        for was in [None, Some(false), Some(true)] {
+            assert_eq!(["a1", "b1"].map(|past| noted(&view, view.there_at(past), was)), [Some(true), Some(false)]);
+            assert_eq!(noted(&view.let_go(&["c1"]), There::default(), was), Some(true), "known to be deleted");
+            assert_eq!(noted(&view.forget(&["c1"]), There::default(), was), was);
+        }
+        // What was noted of one version says nothing about the next.
+        let next = || {
+            state::update_game("g", |g| {
+                note_synced(g, &view.at("b1"), "B", "a", &[]);
+                g.there.over_news
+            })
+        };
+        state::update_game("g", |g| g.there.over_news = Some(true)).unwrap();
+        assert_eq!(next().unwrap(), None);
+    }
+
+    /// What the line has counts with saves that were read a moment before. Not when
+    /// the device slept since, or when its clock was set back.
+    #[test]
+    fn what_the_line_has_counts_with_what_was_just_read() {
+        let read = [0, 50, 70, 8 * 3600, -3600].map(|secs| counts_with(Utc::now() - chrono::Duration::seconds(secs)));
+        assert_eq!(read, [true, true, false, false, false]);
     }
 
     /// A game that goes to another save line or folder, or that the user begins
@@ -1028,7 +1186,7 @@ mod tests {
         let noted = || {
             let g = serde_json::to_value(state::game("g")).unwrap();
             let of_that = |(name, value): (&String, &serde_json::Value)| {
-                ((name.starts_with("lastSync") || ["watched", "wasSteams"].contains(&name.as_str())) && !value.is_null()).then(|| name.clone())
+                ((name.starts_with("lastSync") || ["there", "past", "watched", "wasSteams"].contains(&name.as_str())) && !value.is_null()).then(|| name.clone())
             };
             g.as_object().unwrap().iter().filter_map(of_that).collect::<Vec<String>>()
         };
@@ -1037,9 +1195,10 @@ mod tests {
                 note_synced(g, &at, "B", "a", &[]);
                 g.watched = Some(Watched { since: Utc::now(), before: Some("b1".into()), after: None, slept: false });
                 g.was_steams = true;
+                g.past = g.there.clone();
             })
             .unwrap();
-            assert_eq!(noted().len(), 10, "{:?}", noted());
+            assert_eq!(noted().len(), 11, "{:?}", noted());
             starts_over("g").unwrap();
             assert!(noted().is_empty(), "{:?}", noted());
         }
