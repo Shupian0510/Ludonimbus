@@ -57,9 +57,10 @@
 //! after the other on a slow disk, they would wait until they give up. So all
 //! that wait have a lock on `sync.lock.wait` together. Whoever is back that
 //! soon looks whether anybody has one, and lets them go first; where there are
-//! no locks to tell, it does so every time. This is only about who is quicker:
-//! whose turn it is, the row alone says. (One that can't have this lock where
-//! the others can isn't seen, and may wait for long.)
+//! no locks to tell, it does so every time. (One that can't have this lock
+//! where the others can isn't seen, and may wait for long.) And who has waited
+//! longer looks more often. This is only about who is quicker: whose turn it
+//! is, the row alone says.
 //!
 //! Another version must stand in the same row: the names of the files stay as
 //! they are, and so does what is in them ([`Holder`]).
@@ -85,8 +86,9 @@ const LEFT: u8 = b'x';
 pub(super) struct Patience {
     /// For a turn. After that the others are busy, and nothing is broken.
     pub turn: Duration,
-    /// Until one looks again. With the 40 ms of [`crate::lockfile`], programs
-    /// that write all the time wait five to eight times as long.
+    /// Until one looks again, at first ([`Patience::until_next_look`]). With the
+    /// 40 ms of [`crate::lockfile`], programs that write all the time wait five
+    /// to eight times as long.
     pub look: Duration,
     /// Until a file that doesn't say whose it is counts as left behind.
     pub unsaid: Duration,
@@ -109,6 +111,15 @@ pub(super) const PATIENCE: Patience = Patience {
     just: Duration::from_millis(20),
     others: Duration::from_millis(3),
 };
+
+impl Patience {
+    /// Who has waited longer looks more often, and so comes before the others.
+    /// If all look as often, one of many may be passed by a hundred times: on
+    /// Windows they all wake at the same moment, one after the other.
+    fn until_next_look(&self, waited: Duration) -> Duration {
+        self.look / (1 + waited.as_millis() as u32 / 250).min(4)
+    }
+}
 
 /// Why this program doesn't get a turn.
 #[derive(Debug)]
@@ -613,13 +624,14 @@ impl Wait {
             No::Busy | No::Unseen { .. } => false,
         };
         self.met |= !trouble;
-        if Instant::now() >= self.until {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
             // That somebody's file was just going away. Only when there was nothing else all the time something is wrong with the folder.
             return Err(if trouble && self.met { No::Busy } else { no });
         }
         // It can't be had while somebody looks whether anybody has it. Then the next time.
         self.lock = self.lock.take().or_else(|| self.lock_waiting(File::try_lock_shared));
-        std::thread::sleep(self.patience.look);
+        std::thread::sleep(self.patience.until_next_look(self.patience.turn - left));
         Ok(())
     }
 
@@ -1404,15 +1416,23 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let turn = Turn::take(tmp.path(), PATIENCE).unwrap();
         assert!(!somebody_waits(tmp.path()));
-        // Somebody looks just when it wants to show it.
-        let looks = somebody(tmp.path(), File::try_lock).unwrap();
+        // Somebody looks just when it wants to show it, twice.
+        let mut looks = somebody(tmp.path(), File::try_lock);
         std::thread::scope(|threads| {
+            let (goes, gone) = std::sync::mpsc::channel();
             let other = threads.spawn(|| {
-                let turn = Turn::take(tmp.path(), PATIENCE).unwrap();
+                let mut tries = 0;
+                let each = move |_, path: &Path| {
+                    tries += u32::from(path.ends_with("sync.lock.wait"));
+                    if tries == 3 && looks.take().is_some() {
+                        goes.send(()).unwrap();
+                    }
+                    Ok(())
+                };
+                let turn = moment::watch(each, || Turn::take(tmp.path(), PATIENCE)).unwrap();
                 (somebody_waits(tmp.path()), drop(turn)).0
             });
-            std::thread::sleep(Duration::from_millis(20));
-            drop(looks);
+            gone.recv().unwrap();
             soon(|| somebody_waits(tmp.path()));
             // Others that wait can show it too.
             assert!(somebody(tmp.path(), File::try_lock_shared).is_some());
@@ -1459,29 +1479,33 @@ mod tests {
         soon(|| !somebody_waits(tmp.path()));
         drop(turn);
         drop(take());
-        // Its file is removed, where anybody can do that; and then nobody can open it.
-        for opens in [true, false] {
-            if !opens {
-                soon(|| {
-                    let _ = std::fs::remove_file(&shown);
-                    std::fs::create_dir(&shown).is_ok()
-                });
+        // Its file is removed, where anybody can do that.
+        let turn = take();
+        std::thread::scope(|threads| {
+            let other = threads.spawn(take);
+            soon(|| somebody_waits(tmp.path()));
+            assert_eq!(std::fs::remove_file(&shown).is_err(), system::STAYS_WHILE_OPEN);
+            assert!(!other.is_finished());
+            drop(turn);
+            drop(other.join().unwrap());
+        });
+        drop(take());
+        // Nobody can open it.
+        soon(|| {
+            let _ = std::fs::remove_file(&shown);
+            std::fs::create_dir(&shown).is_ok()
+        });
+        let turn = std::rc::Rc::new(std::cell::Cell::new(Some(take())));
+        let (other, mut tries) = (turn.clone(), 0);
+        let each = move |_, path: &Path| {
+            tries += u32::from(path == shown);
+            if tries == 3 {
+                drop(other.take());
             }
-            let turn = take();
-            std::thread::scope(|threads| {
-                let other = threads.spawn(take);
-                if opens {
-                    soon(|| somebody_waits(tmp.path()));
-                    assert_eq!(std::fs::remove_file(&shown).is_err(), system::STAYS_WHILE_OPEN);
-                } else {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                assert!(!other.is_finished());
-                drop(turn);
-                drop(other.join().unwrap());
-            });
-            drop(take());
-        }
+            Ok(())
+        };
+        drop(moment::watch(each, take));
+        drop(take());
     }
 
     #[test]
@@ -1543,10 +1567,23 @@ mod tests {
         assert!(!stays_away(patience), "its first turn");
         assert!(stays_away(patience));
         assert!(!stays_away(Patience { just: Duration::ZERO, ..patience }), "the last one was long ago");
+        // As in the program: long enough for each that waits to look.
+        let mut over = Instant::now();
+        for _ in 0..50 {
+            drop(Turn::take(&dir, PATIENCE).unwrap());
+            assert!(over.elapsed() >= PATIENCE.look * 2);
+            over = Instant::now();
+        }
         drop(waits);
         assert!(!stays_away(patience), "nobody waits");
         let none = |what, _: &Path| if what == What::Lock { Err(io::Error::from_raw_os_error(system::NO_SUCH_LOCKS[0])) } else { Ok(()) };
         assert!(moment::watch(none, || stays_away(patience)), "nobody can tell");
+    }
+
+    #[test]
+    fn looks_more_often_the_longer_it_waits() {
+        let after = |ms| PATIENCE.until_next_look(Duration::from_millis(ms)).as_micros();
+        assert_eq!([0, 249, 250, 500, 750, 10_000].map(after), [1000, 1000, 500, 333, 250, 250]);
     }
 
     #[test]
@@ -1872,20 +1909,16 @@ mod tests {
 
     #[test]
     fn watches_all_of_them_at_the_same_time() {
-        // The first is somebody's until the second has been watched for long enough.
+        // Also those after one that is somebody's, and after another one that says nothing.
         let tmp = tempfile::tempdir().unwrap();
-        let first = says(&Holder { turn: "for a while".into(), ..holder(std::process::id()) });
-        let row = row(tmp.path(), &[Some(first), Some(vec![])]);
+        let somebodys = says(&Holder { turn: "for a while".into(), ..holder(std::process::id()) });
+        let row = row(tmp.path(), &[Some(vec![]), Some(somebodys), Some(vec![]), Some(gone()), Some(vec![0; 9])]);
         ours().turns.insert("for a while".into());
-        let patience = Patience { unsaid: Duration::from_millis(700), ..PATIENCE };
-        let ends = std::thread::spawn(move || {
-            std::thread::sleep(patience.unsaid * 3 / 2);
-            ours().turns.remove("for a while");
-            Instant::now()
-        });
-        goes_on(&row, patience).unwrap();
-        let waited = ends.join().unwrap().elapsed();
-        assert!(waited < patience.unsaid / 2, "{waited:?}");
+        let mut wait = Wait::new(tmp.path(), PATIENCE);
+        assert!(matches!(row.past(&mut wait), Err(No::Busy)));
+        ours().turns.remove("for a while");
+        let watched: BTreeSet<PathBuf> = wait.unsaid.into_keys().collect();
+        assert_eq!(watched, [0, 2, 4].map(|place| row.at(place)).into());
     }
 
     #[test]
