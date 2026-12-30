@@ -270,6 +270,14 @@ F said hand 8000 81
 F said steam 8000 81
 F said oldhand 8000 81
 F said oldsteam 8000 81
+T apart old 2000 81
+T apart old 2000 101
+T apart both 2000 81
+T apart both 2000 101
+T apart oldhand 2000 81
+T apart oldhand 2000 101
+T apart newold 2000 81
+T apart newold 2000 101
 E apart hand 4 2 0 0
 E apart both 4 2 0 0
 E apart old 4 2 0 0
@@ -859,3 +867,10 @@ S often newold 2000 81
 S parent hand 2000 81
 S parent oldhand 2000 81
 S parent newold 2000 81
+S vouch oldhand 4000 81
+S vouch newold 4000 81
+S vouch freshold 4000 81
+H vouch oldhand 4000 81
+H vouch newold 4000 81
+T vouch old 2000 81
+T vouch both 2000 81
