@@ -64,6 +64,7 @@ pub fn many(way: Way, programs: usize, times: usize, without: usize) -> Result<(
     let w = World::new(&dir, way);
     w.make(100)?;
     let way_s = name(way);
+    let disk = crate::disk::watch();
     let mut all: Vec<Writer> = (0..programs).map(|i| start(&way_s, &dir, &key(i), "writer", i < without, i % 2 == 1)).collect();
     let mut list = start(&way_s, &dir, "-", "lister", without >= programs, false);
     let (mut seen, mut slowest, mut bad, mut done) = (Seen::default(), 0, Vec::new(), 0);
@@ -104,7 +105,7 @@ pub fn many(way: Way, programs: usize, times: usize, without: usize) -> Result<(
     if std::env::var_os("SANDBOX").is_some() {
         how += ", every second one in a sandbox";
     }
-    println!("{way_s:<12} {programs} programs and one that lists{how}, {seen}; slowest write {slowest} ms, slowest list {slow_list} ms, at most {row} lock files at once, errors {} and {}", bad.len(), bad_list.len());
+    println!("{way_s:<12} {programs} programs and one that lists{how}, {seen}; slowest write {slowest} ms, slowest list {slow_list} ms, at most {row} lock files at once, errors {} and {}; {}", bad.len(), bad_list.len(), disk.said());
     for b in bad.iter().chain(&bad_list).take(5) {
         println!("    {b}");
     }

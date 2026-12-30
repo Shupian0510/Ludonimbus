@@ -28,6 +28,7 @@ pub fn one(dir: &Path, g: &str) -> Result<()> {
 pub fn queue(programs: usize, pause: u64, seconds: u64) -> Result<()> {
     let dir = fresh("queue");
     World::new(&dir, Way::Ledger).make(100)?;
+    let disk = crate::disk::watch();
     let kids: Vec<_> = (0..programs)
         .map(|i| Command::new(me()).args(["in-queue", "ledger", dir.to_str().unwrap(), &key(i)]).env("PAUSE", pause.to_string()).env("SECONDS", seconds.to_string()).stdout(Stdio::piped()).spawn().unwrap())
         .collect();
@@ -43,8 +44,8 @@ pub fn queue(programs: usize, pause: u64, seconds: u64) -> Result<()> {
     all.sort_by(f64::total_cmp);
     let at = |p: f64| all[((all.len() - 1) as f64 * p) as usize];
     println!(
-        "{programs} programs, each writes, then waits {pause} ms, for {seconds} s: {} writes, half took under {:.1} ms, 99 of 100 under {:.1}, 999 of 1000 under {:.1}, the slowest {:.1}",
-        all.len(), at(0.5), at(0.99), at(0.999), at(1.0)
+        "{programs} programs, each writes, then waits {pause} ms, for {seconds} s: {} writes, half took under {:.1} ms, 99 of 100 under {:.1}, 999 of 1000 under {:.1}, the slowest {:.1}; {}",
+        all.len(), at(0.5), at(0.99), at(0.999), at(1.0), disk.said()
     );
     std::fs::remove_dir_all(dir)?;
     Ok(())

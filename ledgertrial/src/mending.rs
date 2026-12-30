@@ -59,6 +59,7 @@ pub fn mending(programs: usize, times: usize, without: usize) -> Result<()> {
     let good = std::fs::read(w.store().path())?;
     let w = World::new(&dir, Way::Ledger);
     let mut rng = rand::thread_rng();
+    let disk = crate::disk::watch();
     let (mut seen, mut errors, mut rebuilt, mut mended, mut slowest, mut ended_mending, mut lost) = (Seen::default(), Vec::new(), 0, 0, 0, 0, 0);
     for t in 0..times {
         copy(&start, &dir);
@@ -124,7 +125,7 @@ pub fn mending(programs: usize, times: usize, without: usize) -> Result<()> {
         }
     }
     let how = if without > 0 { format!(", {without} of them find no locks") } else { String::new() };
-    println!("{programs} programs{how}, the database damaged under them {times} times, one of them ended: mended {mended} times, {ended_mending} times the one that was ended hadn't got to writing, records rebuilt {rebuilt}, taken for new {lost}, slowest step {slowest} ms, errors {}", errors.len());
+    println!("{programs} programs{how}, the database damaged under them {times} times, one of them ended: mended {mended} times, {ended_mending} times the one that was ended hadn't got to writing, records rebuilt {rebuilt}, taken for new {lost}, slowest step {slowest} ms, errors {}; {}", errors.len(), disk.said());
     println!("    after that, 60 games each time: {seen}");
     for e in errors.iter().take(6) {
         println!("    {e}");

@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: how-long, all-right, both, package, fair or walks
+        description: how-long, all-right, both, package, everything, fair or walks
         default: both
 permissions:
   contents: read
@@ -127,6 +127,37 @@ jobs:
         with:
           name: ledgertrial-windows-x64
           path: pkg/bin/ledgertrial-windows-x64.exe
+  # The whole package, run as somebody would run it on a PC of their own: the program built as in the package, the virus scanner on.
+  everything:
+    if: inputs.what == 'everything'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: pwsh
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          gcc --version | Select-Object -First 1
+          cargo build --release --target x86_64-pc-windows-gnu --manifest-path ledgertrial/Cargo.toml --target-dir target
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory -Force pkg/bin | Out-Null
+          Copy-Item target\x86_64-pc-windows-gnu\release\ledgertrial.exe pkg\bin\ledgertrial-windows-x64.exe
+      - name: Turn the scanner on
+        shell: pwsh
+        run: |
+          Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false
+          (Get-MpPreference).ExclusionPath | ForEach-Object { Remove-MpPreference -ExclusionPath $_ }
+          foreach ($i in 1..60) { if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { break }; Start-Sleep 1 }
+          Get-MpComputerStatus | Format-List AMRunningMode, RealTimeProtectionEnabled, OnAccessProtectionEnabled, BehaviorMonitorEnabled
+          Start-Sleep 20
+      - name: The whole list
+        shell: cmd
+        run: call pkg\jobs.cmd
+      - name: What each command said
+        if: always()
+        shell: pwsh
+        run: Get-ChildItem pkg\results\*.txt | ForEach-Object { "======== $($_.Name)"; Get-Content $_ }
   # The small model of the sync design (foundation), walked with its last rules: only Python, nothing of the program.
   walks:
     if: inputs.what == 'walks'

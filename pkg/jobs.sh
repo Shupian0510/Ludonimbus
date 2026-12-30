@@ -29,7 +29,8 @@ else
 fi
 rm -rf "$WHERE" "$HOME/ledgertrial-program"
 echo; echo "== ended with an error (nothing should stand here):"; grep -L "ended with 0" results/*.txt | grep -v "machine\|no-sandbox"
-echo "== wrong (nothing should stand here):"; grep -HE "(disagree|unreadable|done and gone|somebody else's|errors|wrong or failed:|two in at once|not in at all) [1-9]" results/*.txt | cut -c1-300
-echo "== before a game starts, in ms, the limit is 5:"; grep -h "BEFORE A GAME" results/*.txt
+echo "== wrong (nothing should stand here):"; grep -HE "(disagree|unreadable|done and gone|somebody else's|errors|errors [0-9]+ and|wrong or failed:|two in at once|not in at all) [1-9]|ended by itself" results/*.txt | cut -c1-300
+echo "== before a game starts, in ms, the limit is 5 (only that game is picked out of the old files: how the program will do it):"; grep -h "with only this game" results/*.txt
+echo "== the same with the old files read whole, only to compare:"; grep -h "BEFORE A GAME" results/*.txt
 echo "== how long one waits for the others:"; grep -h "programs, each writes" results/*.txt
 echo "all done: give back the folder results"

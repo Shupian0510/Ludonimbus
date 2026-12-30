@@ -41,8 +41,10 @@ echo.
 echo == ended with an error (nothing should stand here):
 for %%f in (results\*.txt) do if /i not "%%~nxf"=="machine.txt" findstr /c:"ended with 0" "%%f" >nul || echo %%f
 echo == wrong (nothing should stand here):
-findstr /r /c:"disagree [1-9]" /c:"unreadable [1-9]" /c:"done and gone [1-9]" /c:"somebody else's [1-9]" /c:"errors [1-9]" /c:"wrong or failed: [1-9]" /c:"two in at once [1-9]" /c:"not in at all [1-9]" results\*.txt
-echo == before a game starts, in ms, the limit is 5:
+findstr /r /c:"disagree [1-9]" /c:"unreadable [1-9]" /c:"done and gone [1-9]" /c:"somebody else's [1-9]" /c:"errors [1-9]" /c:"errors [0-9]* and [1-9]" /c:"ended by itself" /c:"wrong or failed: [1-9]" /c:"two in at once [1-9]" /c:"not in at all [1-9]" results\*.txt
+echo == before a game starts, in ms, the limit is 5 (only that game is picked out of the old files, how the program will do it):
+findstr /c:"with only this game" results\*.txt
+echo == the same with the old files read whole, only to compare:
 findstr /c:"BEFORE A GAME" results\*.txt
 echo == how long one waits for the others:
 findstr /c:"programs, each writes" results\*.txt
