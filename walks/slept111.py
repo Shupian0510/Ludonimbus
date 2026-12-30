@@ -13,7 +13,7 @@ def turns(s, offline=0.4, looks="A", plays="", old=""):
             off = s.r.random() < offline
             if not off: s.sync(n)
             if n in s.w.old: s.play(n)
-            else: s.play(n, sleeps=True)
+            else: s.play(n, sleeps=os.environ.get("SLEEPS", "1") == "1")
             best = n
             if not off or s.r.random() < .7: s.sync(n)
             for m in looks: s.sync(m)

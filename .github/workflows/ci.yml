@@ -165,9 +165,9 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 14
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     steps:
       - uses: actions/checkout@v4
       - name: PyPy
@@ -176,4 +176,4 @@ jobs:
           sudo apt-get install -y -q pypy3 | tail -1
           pypy3 --version; nproc
       - name: Walk
-        run: python3 walks/go.py walks/list.txt ${{ matrix.part }} 10 4
+        run: python3 walks/go.py walks/list.txt ${{ matrix.part }} 14 4

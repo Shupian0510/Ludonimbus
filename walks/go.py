@@ -6,7 +6,7 @@ line. What a run has found is printed the moment it is over, so that nothing is 
 import os, queue, subprocess, sys, threading, time
 here = os.path.dirname(os.path.abspath(__file__)); part, of, workers = map(int, sys.argv[2:5]); say = threading.Lock(); q = queue.Queue()
 for i, l in enumerate(x for x in open(sys.argv[1]) if x.strip()):
-    if i % of == part: q.put(l.split())
+    if i % of == part and l[0] != "#": q.put(l.split())
 def one(j):
     k, *a = j; env = dict(os.environ); sets = [x for x in a if "=" in x]; a = [x for x in a if "=" not in x]
     if k == "R": c = ["apart-random.py", *a]; f = f"apart-random-{a[0]}-{a[1]}-{a[3]}"
