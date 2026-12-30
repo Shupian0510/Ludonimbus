@@ -83,6 +83,9 @@ rules: apart    All rules. Before the first small file the device writes into it
        swings   what a game has come back to by itself once isn't taken for put back by hand, also when a session ends with it, not only when somebody
                 else has taken the very version these were played on from
        gone     saves that were never uploaded and that a program has seen here can be put away by hand, and nobody is told
+       once     it is enough that the saves were like this once before: what somebody puts back by hand was that, too
+       parent   going back to see whether the game has come back to these saves by itself before, each version is followed to the one it names as the one it goes on
+                from, also a copy that was put there for somebody else and the first one of a 1.1.1 (until 30 December, 01:40; seen with the real programs only)
        laid     whoever goes on from the very one by its number may also have here what was in the lines before: what somebody has put back by hand
                 (until 29 December, 21:00)
        blind    it doesn't matter whether anybody watched
@@ -144,8 +147,8 @@ rules: apart    All rules. Before the first small file the device writes into it
 import sys, time, itertools, collections, functools, os
 arg = lambda i, d: type(d)(sys.argv[i]) if len(sys.argv) > i else d
 # How the rules stand since 29 December, 22:10. To go back to an earlier wording set the one to "" (BEFORE: copy, own; NAMED, THIRD: 1).
-THERE = os.environ.get("THERE", "2"); MIDST = os.environ.get("MIDST", "1"); FROM = os.environ.get("FROM", ""); DUP = os.environ.get("DUP", "ABCDEG"); BEFORE = os.environ.get("BEFORE", "empty"); PLAYED = os.environ.get("PLAYED", "said"); BESIDE = os.environ.get("BESIDE", "1"); NAMED = os.environ.get("NAMED", ""); SIDE = os.environ.get("SIDE", "1"); ORIG = os.environ.get("ORIG", "1"); THIRD = os.environ.get("THIRD", ""); DUPS = [0, 0, 0]; ORIGINS = [0]; AGAIN = [0]; RULES, *CUT = arg(1, "apart").split("+"); PLAIN = RULES != "named"; UP = RULES == "goesup"; SCAR = RULES not in ("named", "chosen", "asleep", "doze") and ("all" if RULES == "wide" else "new"); DEPTH = arg(2, 5); LIMIT = arg(3, 100.0); WORLD = arg(4, "group"); PICKS = arg(5, 2)
-QUEUE = os.environ.get("QUEUE", "1"); MADE = os.environ.get("MADE", "1"); BIN = os.environ.get("BIN", ""); TOOK = os.environ.get("TOOK", "new"); ONCE = os.environ.get("ONCE", "sync"); FEW = os.environ.get("FEW", "took"); LISTED = os.environ.get("LISTED", ""); LOST = bool(os.environ.get("LOST", "1"))
+THERE = os.environ.get("THERE", "2"); MIDST = os.environ.get("MIDST", "1"); FROM = os.environ.get("FROM", ""); DUP = os.environ.get("DUP", "ABCDEG"); BEFORE = os.environ.get("BEFORE", "empty"); PLAYED = os.environ.get("PLAYED", "said"); BESIDE = os.environ.get("BESIDE", "1"); NAMED = os.environ.get("NAMED", ""); SIDE = os.environ.get("SIDE", "1"); ORIG = os.environ.get("ORIG", "1"); THIRD = os.environ.get("THIRD", ""); DUPS = [0, 0, 0]; ORIGINS = [0]; AGAIN = [0]; PASTS = [0]; PUT = [0]; RULES, *CUT = arg(1, "apart").split("+"); PLAIN = RULES != "named"; UP = RULES == "goesup"; SCAR = RULES not in ("named", "chosen", "asleep", "doze") and ("all" if RULES == "wide" else "new"); DEPTH = arg(2, 5); LIMIT = arg(3, 100.0); WORLD = arg(4, "group"); PICKS = arg(5, 2)
+QUEUE = os.environ.get("QUEUE", "1"); MADE = os.environ.get("MADE", "1"); BIN = os.environ.get("BIN", ""); TOOK = os.environ.get("TOOK", "new"); ONCE = os.environ.get("ONCE", "sync"); FEW = os.environ.get("FEW", "took"); LISTED = os.environ.get("LISTED", ""); PUTBACK = os.environ.get("PUTBACK", "ask"); LAST = os.environ.get("LAST", "1"); SMALL = os.environ.get("SMALL", ""); WAY = os.environ.get("WAY", "from"); LOST = bool(os.environ.get("LOST", "1"))
 if RULES == "next": SIDE = ""; THIRD = "1"
 if RULES == "twins": ORIG = ""
 if RULES == "aside": BESIDE = ""
@@ -154,14 +157,17 @@ if RULES == "said": ONCE = "1"
 if RULES == "wholly": LISTED = "1"; ONCE = "in"
 if RULES == "swings": FEW = "1"
 if RULES == "often": FEW = ""
+if RULES == "once": FEW = "once"
 if RULES == "gone": LOST = False
 if RULES == "laid": TOOK = ""
+if RULES == "parent": WAY = "parent"
+if RULES == "goesup": PUTBACK = ""
 START = dict(group=dict(A="l1", B="l1", D="l1", C="l2"), three=dict(A="l1", C="l2", G="l3"), twice=dict(A="l1", B="l1", C="l2", G="l2"),
-             old=dict(A="l1", O="l1", C="l2"), player=dict(A="l1", B="l1", S="p"), both=dict(A="l1", O="l1", S="p"), counts=dict(A="l1", B="l2"), steam=dict(A="l1", D="l1", E="l1"), steam2=dict(A="l1", B="l1", D="l1", E="l1"), hand=dict(A="l1", B="l1", C="l1"), oldhand=dict(A="l1", O="l1", B="l1"), oldsteam=dict(A="l1", O="l1", D="l1"), cards=dict(A="l1", B="l1", C="l2'"), fresh=dict(A="l1", B="l1", C="l1"), empty=dict(A="l1", B="l1", C="l1"), freshold=dict(A="l1", O="l1", C="l1"), freshsteam=dict(A="l1", B="l1", D="l1", E="l1"))[WORLD]
-NAMES = tuple(START); NX = {n: i for i, n in enumerate(NAMES)}; F = frozenset; NONE = F(); PLAYS = 3; BACKS = 1; PUTS = arg(6, 0); HANDS = int(WORLD in ("hand", "oldhand", "fresh", "empty", "freshold", "freshsteam")); CLEARS = arg(7, 0); BINS = arg(8, 0)
+             old=dict(A="l1", O="l1", C="l2"), player=dict(A="l1", B="l1", S="p"), both=dict(A="l1", O="l1", S="p"), counts=dict(A="l1", B="l2"), steam=dict(A="l1", D="l1", E="l1"), steam2=dict(A="l1", B="l1", D="l1", E="l1"), hand=dict(A="l1", B="l1", C="l1"), oldhand=dict(A="l1", O="l1", B="l1"), oldsteam=dict(A="l1", O="l1", D="l1"), cards=dict(A="l1", B="l1", C="l2'"), fresh=dict(A="l1", B="l1", C="l1"), empty=dict(A="l1", B="l1", C="l1"), freshold=dict(A="l1", O="l1", C="l1"), freshsteam=dict(A="l1", B="l1", D="l1", E="l1"), newold=dict(A="l1", B="l1", O="l1"))[WORLD]
+NAMES = tuple(START); NX = {n: i for i, n in enumerate(NAMES)}; F = frozenset; NONE = F(); PLAYS = 3; BACKS = 1; PUTS = arg(6, 0); HANDS = int(WORLD in ("hand", "oldhand", "fresh", "empty", "freshold", "freshsteam", "newold")); CLEARS = arg(7, 0); BINS = arg(8, 0)
 LEFT = dict(group=("ABDC", "AC", "BC", "AB", "BD", "C", "B"), three=("ACG", "AC", "AG", "CG", "A", "C", "G"), twice=("ABCG", "AC", "BG", "BC", "AB", "CG", "B", "G"),
-            old=("AOC", "AO", "AC", "OC", "A", "O", "C"), player=("ABS", "AB", "AS", "BS", "A", "B", "S"), both=("AOS", "AO", "AS", "OS", "A", "O", "S"), counts=("AB", "A", "B"), steam=("ADE", "AD", "AE", "A", "D"), steam2=("ABDE", "AD", "AE", "BD", "A", "D"), hand=("ABC", "AB", "AC", "A", "C"), oldhand=("ABO", "AO", "AB", "BO", "A", "O", "B"), oldsteam=("ADO", "AO", "AD", "DO", "A", "O", "D"), cards=("ABC", "AB", "AC", "BC", "A", "B", "C"), fresh=("ABC", "AC", "BC", "A", "C"), empty=("ABC", "AC", "BC", "A", "C"), freshold=("AOC", "AO", "AC", "OC", "A", "O", "C"), freshsteam=("ABDE", "AD", "AB", "BD", "A", "B", "D"))[WORLD]
-NEW = dict(fresh="C", empty="ABC", freshold="C", freshsteam="B").get(WORLD, "")                  # who has never synced: with saves of its own, and it isn't known which version they are
+            old=("AOC", "AO", "AC", "OC", "A", "O", "C"), player=("ABS", "AB", "AS", "BS", "A", "B", "S"), both=("AOS", "AO", "AS", "OS", "A", "O", "S"), counts=("AB", "A", "B"), steam=("ADE", "AD", "AE", "A", "D"), steam2=("ABDE", "AD", "AE", "BD", "A", "D"), hand=("ABC", "AB", "AC", "A", "C"), oldhand=("ABO", "AO", "AB", "BO", "A", "O", "B"), oldsteam=("ADO", "AO", "AD", "DO", "A", "O", "D"), cards=("ABC", "AB", "AC", "BC", "A", "B", "C"), fresh=("ABC", "AC", "BC", "A", "C"), empty=("ABC", "AC", "BC", "A", "C"), freshold=("AOC", "AO", "AC", "OC", "A", "O", "C"), freshsteam=("ABDE", "AD", "AB", "BD", "A", "B", "D"), newold=("ABO", "AO", "AB", "BO", "A", "O", "B"))[WORLD]
+NEW = dict(fresh="C", empty="ABC", freshold="C", freshsteam="B", newold="O").get(WORLD, "")                  # who has never synced: with saves of its own, and it isn't known which version they are
 STEAM = "DE"; CLICKS = tuple(n for n in NAMES if n not in "DEOS")
 class Bad(Exception): pass
 OPEN = ", known here before the game began: Steam had put in what that one gave up while the device slept, and the game had saved before anybody looked"
@@ -273,7 +279,8 @@ def seen_at_start(w, n):
 def is_past(w, n, marks, took=False):
     """The game itself goes back and forth: a small one has a few kinds of saves only. Seen from the versions the start was played on from, each from the one
     before it: they were like this once, were something else, and came back to it. What a user went back to, or chose, names one with the same contents and is no
-    coming back; what a user chose it over isn't on that way. FEW: `once` had it been enough that they were like this once: too much, for then saves put back by
+    coming back; what a user chose it over isn't on that way. So it is the way the contents have come: a copy that was put there for somebody else is the one it is a copy of, and
+    where nobody can say, with the first one of a 1.1.1, it ends. Who was asked and goes on with older saves goes on from the last one: that counts as coming back to them. FEW: `once` had it been enough that they were like this once: too much, for then saves put back by
     hand while the game is open pass as well."""
     if not FEW or FEW == "took" and not took: return False      # `took`: only for a version that says it is the very one these were played on from
     d = w.d[n]; ids = [int(x[1:]) for x in (d["me"] or [f"#{i}" for i, v in w.v.items() if v[1] == d["base"]]) if x[1:].isdigit()]; was = []
@@ -282,7 +289,15 @@ def is_past(w, n, marks, took=False):
         if i not in w.v: break
         if not was or was[-1] != w.v[i][1]: was.append(w.v[i][1])
         ids = [int(x[1:]) for x in (w.x[i][4] if len(w.x[i]) > 4 else ()) if x[0] == "#" and x[1:].isdigit() and int(x[1:]) < i]
-    return was.count(marks) > (0 if FEW == "once" else 1)
+    out = was.count(marks) > (0 if FEW == "once" else 1); PASTS[0] += out; return out
+def way_of(w, n):
+    """What this device's saves have been one after the other, by the versions they went on from: a small game comes back to that by itself."""
+    d = w.d[n]; ids = d["me"]; out = {}
+    while ids:
+        i = max(int(x[1:]) for x in ids if x[1:].isdigit()) if any(x[1:].isdigit() for x in ids) else -1
+        if i not in w.v: break
+        out[w.v[i][1]] = i; ids = [x for x in (w.x[i][4] if len(w.x[i]) > 4 else ()) if x[0] == "#" and x[1:].isdigit() and int(x[1:]) < i]
+    return [(i, w.v[i]) for i in out.values()]
 def played_elsewhere(w, n, d):
     """Whether another version with what is in hand, or with what an earlier session since the start ended with, shows that it was played there: one content is
     played only once, so these were copied in while the game was open. Looked at when they are compared, for that one may have been uploaded later."""
@@ -293,10 +308,14 @@ def was_here(w, n, d):
     mine = lines_of(w, n); later = lambda i, v: RULES != "putback" and v[0] in mine and had_elsewhere(w, n, d, i)
     return any(not is_past(w, n, c, True) and (any(v[1] == c and (f"#{i}" in d["knows"] or f"#{i}" in d["there"] or later(i, v)) for i, v in w.v.items()) or laid_aside(w, n, c, mine))
                for c in {d["marks"]} | ({F(x) for x in d["ends"]} if RULES != "putback" else set()))
+def put_back(w, n, here, lines):
+    """What is in hand was in the lines before, no program has watched how it came back, and it isn't the newest: an older version that somebody has put here (2.2)."""
+    d = w.d[n]; return bool(PUTBACK) and n not in STEAM and not d["chain"] and d["sawit"] != d["marks"] and bool(d["me"]) and any(f"#{i}" in d["knows"] or f"#{i}" in d["there"] for i in here) and not any(w.v[h][1] == d["marks"] for h in w.heads(lines))
 def what_waited(w, n, lines):
     """The device was offline when these were played: they wait as a version of their own, and go up although the same contents are there by now."""
     d = w.d[n]; here = {i: k for i, (c, k) in ({**w.known(lines), **w.beside(lines)} if n not in STEAM else w.known(lines)).items() if c == d["marks"]}      # also when only a copy of them was given up elsewhere: that was no answer to a question asked here
     if RULES == "alike" and not d["me"]: return False
+    if put_back(w, n, here, lines): return False
     if not here or not any(x[0] not in "#!?" for x in d["knows"]): return False         # only what was played or copied in, not what Steam has just brought
     all_ = {**w.known(lines), **w.beside(lines)}; on = played_on(w, d, all_, n); watched = d["chain"] and "?" not in d["knows"]; list_ = names(d["knows"]).union(*on)
     own = (list_ | d["mine"]) if d["before"] is None else d["before"]; came_back = any(f"#{i}" in list_ or THERE and f"#{i}" in d["there"] for i in here); copies = NONE.union(*[seen_before(w, i) for i in here])
@@ -361,11 +380,11 @@ class W:
         s.files = NONE; s.asked = {}; s.plays = 0; s.late = 0; s.done = s.went = (); s.gave = s.kept = s.excused = NONE
         s.recs = {n: (START[n], NONE) for n in NAMES}
         s.d = {n: dict(line=START[n], marks=at[START[n]], knows=F([no[START[n]]]), own=at[START[n]], base=at[START[n]], lev=F([no[START[n]]]), me=F([no[START[n]]]), start=F([no[START[n]]]), there=F(f"#{i}" for i, x in s.v.items() if x[0] == START[n]), chain=True, swap=False, at=None, before=None, run=NONE, mine=NONE, near=NONE, past=F([no[START[n]]]), slept=False, woke=None, hidden=NONE, same=NONE, gone=NONE, offs=NONE, saw=NONE, back=False, came=at[START[n]], scar=NONE, prior=NONE, bin=False,
-                       view=tuple(START[m] for m in NAMES), want=None, asked=None, todo=None, doing=None, over=NONE, was=None, mid=None, ends=NONE, again=False, lost=False, stood=F([no[START[n]]]), pos=(F([no[START[n]]]), at[START[n]]), unsent=False) for n in NAMES}
+                       view=tuple(START[m] for m in NAMES), want=None, asked=None, todo=None, doing=None, over=NONE, was=None, mid=None, ends=NONE, again=False, lost=False, sawit=None, last=NONE, stood=F([no[START[n]]]), pos=(F([no[START[n]]]), at[START[n]]), unsent=False) for n in NAMES}
         for n in NAMES:
             if n == "O": s.d[n]["at"] = (int(no[START[n]][1:]), at[START[n]])
         for n in NEW:
-            m = F([f"{n.lower()}0~"]); s.d[n].update(marks=m, own=m, knows=m, base=NONE, lev=NONE, me=NONE, start=NONE, there=NONE, stood=NONE, past=NONE, came=NONE, chain=False, pos=None, unsent=True)
+            m = F([f"{n.lower()}0~"]); s.d[n].update(marks=m, own=m, knows=m, base=NONE, lev=NONE, me=NONE, start=NONE, there=NONE, stood=NONE, past=NONE, came=NONE, chain=False, pos=None, unsent=n not in s.old, **(dict(at=(-1, NONE)) if n in s.old else {}))
         if WORLD == "empty": m = F(["x"]); s.v = {0: ("x", m, F(["#0"]), m, NONE)}
     def key(s):
         m = lambda x: tuple(sorted(x)); q = lambda x: m(x) if isinstance(x, F) else x
@@ -459,7 +478,7 @@ def put(w, n, line, over, asked=False, waits=False, parent=None, origin=None):
             if back: raise Bad(f"{n}: went over what somebody had gone back to" + OPEN * (f"#{h}" in d["hidden"]))
             passed = passed | lost
         d["gone"] = (d["gone"] | passed) - d["own"]                 # for the book: what was given up for that one is given up with it
-    placed = d["came"] == d["marks"] if real(w, n) else parent is not None or bool(d["me"]) and d["base"] == d["marks"]; d["came"] = d["marks"]       # the first one after going off names none
+    placed = d["came"] == d["marks"] if real(w, n) else parent is not None or bool(d["me"]) and d["base"] == d["marks"] and not d["last"]; d["came"] = d["marks"]       # the first one after going off names none
     i = max(w.v) + 1; w.v[i] = (line, d["marks"], says | {f"#{i}"}, d["own"], d["gone"]); d["knows"] = names(d["knows"]) | says | {f"#{i}"}; d["lev"] = d["knows"]; sign(w, n, i)
     if real(w, n) and not waits:
         # 1.1.1 says nothing of that. Who reads takes what the one it goes on from says, and all that this device uploaded before; when that one is gone,
@@ -467,8 +486,9 @@ def put(w, n, line, over, asked=False, waits=False, parent=None, origin=None):
         # nothing, for the first time 1.1.1 also names the one that the user did not want.
         p = d["at"][0] if parent is None else parent; own = sorted(int(x[1:]) for x in d["mine"] if x != f"#{i}"); left = [j for j in own if j in w.v]
         if p not in w.v and parent is None and left: p = left[-1]
-        had = w.v[p][2] if p in w.v else NONE; w.x[i] = (None if RULES == "oldall" else had if parent is not None else had | d["mine"] if had & (d["mine"] - {f"#{i}"}) else NONE, NONE, F([f"#{origin}"]) if FROM and origin is not None else NONE)
-    w.x[i] = w.x[i][:3] + ((placed,) if real(w, n) else (placed, d["stood"], seen))
+        if WAY == "parent" and p not in w.v and w.heads(over): p = max(h for h in w.heads(over) if h != i) if any(h != i for h in w.heads(over)) else p
+        had = w.v[p][2] if p in w.v else NONE; knows_own = bool(had & (d["mine"] - {f"#{i}"})); w.x[i] = (None if RULES == "oldall" else had if parent is not None else had | d["mine"] if had & (d["mine"] - {f"#{i}"}) else NONE, NONE, F([f"#{origin}"]) if FROM and origin is not None else NONE)
+    w.x[i] = w.x[i][:3] + ((placed,) if real(w, n) and (waits or WAY == "stop") else (placed, F([f"#{p}"]) if p in w.v and (parent is not None or knows_own or WAY == "parent") else NONE) if real(w, n) else (placed, d["last"] or d["stood"], seen)); d["last"] = NONE
     if real(w, n): now_at(w, d, i)
     else:
         # What Steam can't put in later on: all that was there before this session began, for what others have played since comes from after it; and this one.
@@ -477,7 +497,7 @@ def put(w, n, line, over, asked=False, waits=False, parent=None, origin=None):
 def level(w, d, lines, knows=None, had=NONE):
     """The saves here are what a version in the cloud holds, and the lines have just been read: nothing here is unsent. had: what this device
     knows itself to have been seen before these contents came about."""
-    d["swap"] = False; d["before"] = had.union(*[seen_before(w, i) for i, x in w.v.items() if x[1] == d["marks"] and x[0].lstrip("~") in lines]); d["slept"] = False; d["woke"] = None; d["hidden"] = d["same"] = NONE
+    d["swap"] = False; d["sawit"] = None; d["before"] = had.union(*[seen_before(w, i) for i, x in w.v.items() if x[1] == d["marks"] and x[0].lstrip("~") in lines]); d["slept"] = False; d["woke"] = None; d["hidden"] = d["same"] = NONE
     d["base"] = d["marks"]; d["start"] = names(d["knows"] if knows is None else knows); d["chain"] = True; d["ends"] = NONE; d["again"] = False; d["lost"] = False; seen_all(w, d, lines); stands(w, d, lines)
     d["scar"] = NONE
     d["prior"] = NONE.union(*[seen_before(w, i) for i, x in w.v.items() if x[1] == d["marks"] and f"#{i}" in d["start"]])
@@ -529,13 +549,13 @@ def aware(w, n, lines):
         if d["woke"] and RULES not in ("asleep", "nolook") and any(c == d["woke"] for c, k in all_.values()):          # Steam had put these in while the device slept. First of all: what
             d["base"] = d["woke"]; d["me"] = d["start"] = NONE; d["slept"] = False; d["woke"] = None; d["knows"] = F(x for x in d["knows"] if x[0] not in "#!") | {"?"}     # was played since may be in the cloud already, brought to another device by Steam
         here = [k for c, k in all_.values() if c == d["marks"]] if RULES != "asks" else []
-        if here and d["again"] and d["chain"] and n not in STEAM and not any(w.v[h][1] == d["marks"] for h in w.heads(lines)):
+        if here and (d["again"] and d["chain"] or PUTBACK and not d["chain"] and d["sawit"] != d["marks"] and FEW and is_past(w, n, d["marks"], True)) and n not in STEAM and not any(w.v[h][1] == d["marks"] for h in w.heads(lines)):
             on = played_on(w, d, all_, n)
             if on: d["knows"] = (d["knows"] - {"?"}).union(*on); d["start"] = d["start"].union(*on); d["me"] = d["me"] | {f"#{i}" for i, (c, k) in all_.items() if c == d["base"] and k in on}
             d["before"] = NONE.union(*[seen_before(w, i) for i, (c, k) in all_.items() if c == d["marks"]]); d["back"] = "up"; AGAIN[0] += 1; return
         if here and not d["chain"] and n not in STEAM and not any(w.v[h][1] == d["marks"] for h in w.heads(lines)):
             if UP and d["came"] != d["marks"] and d["stood"]: d["back"] = "up"; return          # older saves that somebody has put here: they go up as played on from where the device was, and its user isn't asked
-            d["back"] = RULES != "behind"
+            d["back"] = RULES != "behind"; PUT[0] += 1; d["last"] = d["stood"] if d["back"] and LAST else NONE
         if here:
             had = NONE if not d["chain"] else names(d["knows"]) | d["mine"] if d["before"] is None else d["before"]
             by_itself = PLAIN and RULES != "silent" and (not d["chain"] or "?" in d["knows"]) and d["stood"] and (not any(d["stood"] <= k for k in here) or d["lost"])
@@ -567,7 +587,7 @@ def choose(w, n, shown, pick, lines, back=False, clear=False):
     seen_ = d["own"].union(d["gone"], *[v[3] | v[4] for v in all_]) - own       # for the book: what this user has seen given up. Not what another one did with the same saves and hasn't told anybody yet
     d["gone"] = told_of(w, d["marks"], d["own"], d["gone"]).union(*[told_of(w, v[1], v[3], v[4]) for v in all_]) - own; d["own"] = own
     d["knows"] = (d["knows"] if pick == "mine" else names(d["knows"])).union(*[v[2] for v in all_]) | (NONE if stays else {f"!{n}{max(w.v) + 1}.{len(w.went)}" + "~" * real(w, n)})
-    if pick != "mine": d["mid"] = None; d["marks"] = d["came"] = all_[pick % len(shown)][1]; d["lev"] = d["knows"]; level(w, d, lines); i = shown[pick % len(shown)]; d["same"] = w.x[i][2] | {f"#{i}"} if RULES != "number" and (not back or RULES == "older") else NONE
+    if pick != "mine": d["last"] = NONE; d["mid"] = None; d["marks"] = d["came"] = all_[pick % len(shown)][1]; d["lev"] = d["knows"]; level(w, d, lines); i = shown[pick % len(shown)]; d["same"] = w.x[i][2] | {f"#{i}"} if RULES != "number" and (not back or RULES == "older") else NONE
     elif d["marks"] == d["base"] and d["me"] and RULES == "older": d["same"] = d["me"]
     if pick != "mine" and RULES == "anew": d["before"] = NONE.union(*[v[2] for v in w.v.values() if v[1] == d["marks"]])
     d["back"] = d["unsent"] = False; w.gave = w.gave | {(d["marks"], d["gone"])}; t = f"{'kept' if pick == 'mine' or back else 'took'}-{n}{max(w.v) + 1}.{len(w.went)}"; d["own"] = d["own"] | {t}; w.kept = w.kept | {(t, d["marks"], (all_marks | wished(seen_)) - d["marks"])}
@@ -683,7 +703,7 @@ def lacking(w, n):
         there = w.on([l]).values()
         if l not in late and chosen <= NONE.union(*[k2 for c2, k2 in there]): continue
         if any(c2 == c and (RULES == "bare" or k <= k2) for c2, k2 in there): continue
-        if RULES == "rash" or all(k2 <= k for c2, k2 in there): out.append(((l, c, k, own, gone), (NONE.union(*[seen_before(w, h) for h in hs]), NONE, NONE, True)))
+        if RULES == "rash" or all(k2 <= k for c2, k2 in there): out.append(((l, c, k, own, gone), (NONE.union(*[seen_before(w, h) for h in hs]), NONE, NONE, True, F(f"#{h}" for h in (w.heads([l]) if WAY == "parent" else hs)) if WAY != "stop" else NONE)))
     return out
 def hand_on(w, n):
     for new, says in lacking(w, n): i = max(w.v) + 1; w.v[i] = new; w.x[i] = says; yield "has put a copy on the line of one that reads only that"
@@ -887,7 +907,7 @@ def moves(w):
                 if seen == "online": aware(t, n, reads(t, n))         # what was there when the game began: known by its contents the moment the game has ended
                 if seen == "online" and "?" in e["knows"]: continue
                 m = F([f"{n.lower()}{t.plays}" + "~" * (n in w.old)]); e["same"] = NONE; e["before"] = None if seen and n not in w.old else NONE      # 1.1.1 and a Switch don't watch
-                e["knows"] = (e["knows"] | m) if seen else m; e["base"] = e["base"] if seen else NONE; e.update({} if seen else dict(me=NONE, start=NONE, slept=False, woke=None, hidden=NONE)); e["chain"] = bool(seen) and n not in w.old; e["marks"] = e["marks"] | m; e["own"] = e["own"] | m; e["asked"] = None; e["want"] = None; e["again"] = False; e["unsent"] = n not in w.old; e["ends"] = d["ends"] | {tuple(sorted(e["marks"]))}
+                e["knows"] = (e["knows"] | m) if seen else m; e["base"] = e["base"] if seen else NONE; e.update({} if seen else dict(me=NONE, start=NONE, slept=False, woke=None, hidden=NONE)); e["chain"] = bool(seen) and n not in w.old; e["marks"] = e["marks"] | m; e["own"] = e["own"] | m; e["asked"] = None; e["want"] = None; e["again"] = False; e["last"] = NONE; e["unsent"] = n not in w.old; e["ends"] = d["ends"] | {tuple(sorted(e["marks"]))}
                 if n in w.old: nobody_saw(d, e)
                 yield f"{n} plays{', unseen' if not seen else ', and is online when that ends' if seen == 'online' else ''}", t
                 if QUEUE and n in w.old and e["at"] and len(e["at"]) == 2: q = t.copy(); q.d[n]["at"] = e["at"] + ("waits",); yield f"{n} plays, and is offline when that ends", q      # it waits as a version of its own, and goes up beside whatever is there by then
@@ -903,12 +923,12 @@ def moves(w):
                                 yield f"{n} plays, slept, and Steam put {o_}'s saves in meanwhile, {'seen on waking' if woke else 'which nobody saw'}", e
             if n not in STEAM and n not in w.old:
                 t = w.copy(); t.plays += 1; e = t.d[n]; m = F([f"{n.lower()}{t.plays}~"])
-                e["knows"] = e["knows"] | m; e["marks"] = e["marks"] | m; e["own"] = e["own"] | m; e["asked"] = None; e["want"] = None; e["chain"] = False; e["unsent"] = True; e["before"] = e["same"] = NONE
+                e["knows"] = e["knows"] | m; e["marks"] = e["marks"] | m; e["own"] = e["own"] | m; e["asked"] = None; e["want"] = None; e["last"] = NONE; e["chain"] = False; e["unsent"] = True; e["before"] = e["same"] = NONE
                 nobody_saw(d, e); yield f"{n} plays, and nobody watches", t
             if n not in STEAM:
                 if not any("<" in x for x in w.d[n]["marks"]):
                     t = w.copy(); t.plays += 1; e = t.d[n]; m = F([f"{n.lower()}{t.plays}<" + "|".join(sorted(e["marks"]))])
-                    e["gone"] = told_of(t, e["marks"], e["own"], e["gone"]); e["knows"] = e["knows"] | m; e["marks"] = m; e["own"] = m; e["asked"] = None; e["want"] = None; e["chain"] = False; e["unsent"] = n not in w.old; e["swap"] = True; e["before"] = e["same"] = NONE
+                    e["gone"] = told_of(t, e["marks"], e["own"], e["gone"]); e["knows"] = e["knows"] | m; e["marks"] = m; e["own"] = m; e["asked"] = None; e["want"] = None; e["last"] = NONE; e["chain"] = False; e["unsent"] = n not in w.old; e["swap"] = True; e["before"] = e["same"] = NONE
                     nobody_saw(d, e); yield f"{n} plays anew, the saves were gone and nobody watches", t
         if d["doing"]:
             t = w.copy()
@@ -927,17 +947,17 @@ def moves(w):
         for m in NAMES if n in STEAM else ():                         # Steam's own cloud, which says nothing of it to anybody
             if m != n and m in STEAM and d["marks"] < w.d[m]["marks"]:
                 t = w.copy(); o = w.d[m]; t.d[n].update(marks=o["marks"], own=o["own"], gone=o["gone"], mid=None, base=o["marks"], knows=F("?"), lev=NONE, me=NONE, start=NONE, chain=True, swap=False, before=NONE, slept=False, woke=None, hidden=NONE); yield f"Steam brings {m}'s saves to {n}", t
-        for m in NAMES if n not in "DES" and len(w.hands) < HANDS else ():   # a card that is put into another device, a stick, two systems on one machine: here they look like something played that nobody watched
-            if m != n and d["marks"] != w.d[m]["marks"]:              # also over what was played here, and older ones over newer ones
-                was, over = unseen(d)
-                if w.d[m]["marks"] == was["marks"]:                    # as they were when a program last looked: nothing at all to be seen
-                    t = w.copy(); t.hands += ((m, n),); t.d[n] = dict(was, own=was["own"] - over, gone=was["gone"] - over); yield f"somebody copies {m}'s saves to {n} by hand, as they were before", t; continue
-                t = w.copy(); t.hands += ((m, n),); settle(t, F(x for x in d["own"] if x.startswith(f"kept-{n}"))); o = t.d[m]; own = F(x for x in o["own"] if x[:5] not in ("kept-", "took-")); lost = told_of(w, d["marks"], d["own"], d["gone"]) - own; t.gave = t.gave | {(o["marks"], lost)}
+        for m, had in ([(m, w.d[m]) for m in NAMES] + ([(f"#{i}", dict(marks=v[1], own=v[3], gone=v[4])) for i, v in way_of(w, n)] if SMALL else [])) if n not in "DES" and len(w.hands) < HANDS else ():   # a card that is put into another device, a stick, two systems on one machine: here they look like something played that nobody watched
+            if m != n and d["marks"] != had["marks"]:              # also over what was played here, and older ones over newer ones
+                was, over = unseen(d); what = f"somebody copies {m}'s saves to {n} by hand" if m[0] != "#" else f"{n} plays, and the game has come back to {m}"
+                if had["marks"] == was["marks"]:                    # as they were when a program last looked: nothing at all to be seen
+                    t = w.copy(); t.hands += ((m if m[0] != "#" else n, n),); t.d[n] = dict(was, own=was["own"] - over, gone=was["gone"] - over); yield what + ", as they were before", t; continue
+                t = w.copy(); t.hands += ((m if m[0] != "#" else n, n),); settle(t, F(x for x in d["own"] if x.startswith(f"kept-{n}"))); o = t.d[m] if m[0] != "#" else had; own = F(x for x in o["own"] if x[:5] not in ("kept-", "took-")); lost = told_of(w, d["marks"], d["own"], d["gone"]) - own; t.gave = t.gave | {(o["marks"], lost)}
                 t.d[n].update(marks=o["marks"], own=own, gone=(o["gone"] | lost) - own, knows=d["knows"] | {f"h{len(t.hands)}~"}, chain=False, swap=True, unsent=n not in w.old and not any(v[1] == o["marks"] and v[0].lstrip("~") in lines_of(w, n) for v in w.v.values()), before=NONE, same=NONE, asked=None, want=None, mid=None, lost=LOST and (d["lost"] or any(x[0] not in "#!?" for x in unseen(d)[0]["knows"])))      # lost: a program has seen something here that isn't uploaded, and now it is gone
-                nobody_saw(d, t.d[n], F(x for x in d["own"] if x.startswith(f"kept-{n}"))); yield f"somebody copies {m}'s saves to {n} by hand", t
+                nobody_saw(d, t.d[n], F(x for x in d["own"] if x.startswith(f"kept-{n}"))); yield what if m[0] != "#" else what + ", and nobody watches", t
                 if MIDST and d["chain"] and n not in w.old and n not in STEAM:      # the same while the game is open: the program that watches sees the first and the last of it only
                     e = t.copy(); was_there = THERE == "2" and any(v[1] == o["marks"] and (f"#{i}" in d["knows"] or f"#{i}" in d["there"]) for i, v in w.v.items()) or THERE == "2" and BESIDE and laid_aside(w, n, o["marks"], lines_of(w, n))      # what the session ended with was there before it: nobody played that
-                    e.d[n].update(dict(chain=True, knows=d["knows"] | {f"h{len(t.hands)}~"}, before=NONE, again=True) if was_there and is_past(w, n, o["marks"]) else {} if was_there else dict(chain=True, knows=d["knows"] | {f"h{len(t.hands)}~"}, before=None, ends=d["ends"] | {tuple(sorted(o["marks"]))}, mid=(o["marks"], d["marks"] | (d["mid"][1] if d["mid"] else NONE)))); yield f"somebody copies {m}'s saves to {n} by hand, while the game is open", e
+                    e.d[n].update(dict(chain=True, knows=d["knows"] | {f"h{len(t.hands)}~"}, before=NONE, again=True) if was_there and is_past(w, n, o["marks"]) else dict(sawit=o["marks"]) if was_there else dict(chain=True, knows=d["knows"] | {f"h{len(t.hands)}~"}, before=None, ends=d["ends"] | {tuple(sorted(o["marks"]))}, mid=(o["marks"], d["marks"] | (d["mid"][1] if d["mid"] else NONE)))); yield what + ", while the game is open" if m[0] != "#" else what, e
         if n not in "DES" and BACKS and sum(x[0] == n for x in w.went) == 0 and len(w.went) < BACKS:
             w1 = w.copy()                                             # it takes out of the list what it has just read, and hasn't sent it yet
             if n not in w.old: read_folders(w1, n)
@@ -972,7 +992,7 @@ def moves(w):
 
 def told():
     return (f"questions in all endings: {ASKED[0]}, endings with switches: {ORDERED[0]}, of them as in no order one after the other: {ALONE[0]}"
-            + (f", where the one with 1.1.1 hasn't got what its group has: {BEHIND[0]} of {BEHIND[1]}" if BEHIND[1] else "") + (f", gone over because nobody could know that it had been copied in: {UNSEEN[0]}" if UNSEEN[0] else "") + (f", ended as it had been before and went up: {AGAIN[0]}" if AGAIN[0] else ""))
+            + (f", where the one with 1.1.1 hasn't got what its group has: {BEHIND[0]} of {BEHIND[1]}" if BEHIND[1] else "") + (f", gone over because nobody could know that it had been copied in: {UNSEEN[0]}" if UNSEEN[0] else "") + (f", ended as it had been before and went up: {AGAIN[0]}" if AGAIN[0] else "") + (f", older saves put back and asked about: {PUT[0]}" if PUT[0] else "") + (f", had come back to them before: {PASTS[0]}" if PASTS[0] else ""))
 def kind(text): return text.split(":")[1].strip() if ": " in text[:4] else text.split(" ", 1)[1] if text[1] == " " else text
 def main():
     start = W(); seen = {hash(start.key())}; todo = [(start, ())]; bad = collections.OrderedDict(); n = ends = 0; t0 = time.time()
