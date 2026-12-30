@@ -108,13 +108,14 @@ pub async fn restore_cloud_games(keys: Vec<String>) -> CmdResult<()> {
     .await
 }
 
-/// Delete a game in 「最近删除」 for good. `back`: a device uploaded to it
-/// after it was deleted, so it is in the library again instead.
+/// Delete a game in 「最近删除」 for good. `back`: it is in use, so it is in
+/// the library again instead: a device uploaded to it after it was deleted,
+/// or it isn't deleted any more, or never was (the page is from before).
 #[tauri::command]
 pub async fn purge_cloud_game(key: String) -> CmdResult<bool> {
     blocking(move || {
         let ctx = Ctx::load()?;
-        Ok(cloudtrash::purge(&ctx, &key)? == cloudtrash::Purged::Back)
+        Ok(cloudtrash::purge(&ctx, &key)? != cloudtrash::Purged::Gone)
     })
     .await
 }

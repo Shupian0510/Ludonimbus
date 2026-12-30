@@ -28,7 +28,11 @@ interface Gone {
 
 const TRASH_DAYS = 30;
 
-const deletedAt = (v: CloudOnlyView) => (v.shelves ?? []).find((s) => s.startsWith("del:"))?.slice(4) ?? null;
+/** The last time, on a card made of several that were deleted (they are written alike, so they compare as text). */
+const deletedAt = (v: CloudOnlyView) => {
+  const times = (v.shelves ?? []).filter((s) => s.startsWith("del:")).map((s) => s.slice(4));
+  return times.sort()[times.length - 1] ?? null;
+};
 
 function goneGames(list: CloudOnlyView[]): Gone[] {
   const byFamily = new Map<string, Gone>();

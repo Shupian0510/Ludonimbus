@@ -2417,7 +2417,7 @@ export const trash: typeof Zh.trash = {
   gameRestored: (name) => `${name} is back in the library`,
   purgeGameConfirm: (name) => `Delete the cloud saves of every version of ${name} for good? This cannot be undone.`,
   gamePurged: (name) => `${name} deleted permanently`,
-  gameBack: (name) => `A device uploaded saves of ${name} after it was deleted, so it is back in the library`,
+  gameBack: (name) => `${name} is still in use on a device, so it wasn't deleted and is back in the library`,
 };
 
 export const media: typeof Zh.media = {

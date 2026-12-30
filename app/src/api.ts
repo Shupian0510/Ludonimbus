@@ -288,7 +288,7 @@ export const api = {
   /** Games only the cloud has, deleted from the library into 「最近删除」 (cloudtrash.rs). */
   deleteCloudGames: (keys: string[]) => invoke<void>("delete_cloud_games", { keys }),
   restoreCloudGames: (keys: string[]) => invoke<void>("restore_cloud_games", { keys }),
-  /** For good; `true`: a device uploaded to it since it was deleted, so it is back in the library instead. */
+  /** For good; `true`: it is in use on a device, so it is back in the library instead. */
   purgeCloudGame: (key: string) => invoke<boolean>("purge_cloud_game", { key }),
   /** Save one version as a .lnsave file (to keep, or to give to someone); the path, or null when cancelled. */
   exportSnapshot: (key: string, id: string) => invoke<string | null>("export_snapshot", { key, id }),

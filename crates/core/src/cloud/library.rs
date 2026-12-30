@@ -27,6 +27,9 @@
 //! - **Duplicates** ([`dedupe`]): two devices created the same game. The
 //!   record made first stays and takes over the ids, folders, tags and lines
 //!   of the other, which gets `mergedInto`.
+//! - **Deleted** ([`deletions`], [`tags_of`]): whether the user deleted the
+//!   game of a card, also where versions up to 1.1.1 made one card of a
+//!   deleted one and one in use.
 //! - **Joining** ([`line_to_join`], [`same_saves`]): a game the library has
 //!   no record of under its own id continues the saves of the card it is a
 //!   version of, when those are the very files it keeps itself.
@@ -43,6 +46,7 @@
 
 use super::store::Store;
 use super::v2::{self, ByHand, Extra, GameRecord, Line, SyncChoice, SCOPE_SHARED};
+use crate::shelf;
 use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, Duration, Utc};
 use rand::Rng;
@@ -91,6 +95,13 @@ pub struct Library {
     pub records: Vec<GameRecord>,
     /// Files in `library/` that are not a record this build understands.
     pub skipped: Vec<String>,
+}
+
+impl Library {
+    /// The record `id` is there, but this build can't read it.
+    pub fn is_unreadable(&self, id: &str) -> bool {
+        self.skipped.iter().any(|file| record_id(file) == Some(id))
+    }
 }
 
 /// The game id a file in `library/` is named after.
@@ -807,6 +818,77 @@ pub fn save(store: &dyn Store, record: &GameRecord, device_id: &str, now: DateTi
     Ok(next)
 }
 
+// -------------------------------------------------------------------- deleted
+
+/// The records that became part of `card`: merged into it, or about to be
+/// (the card has their folder already, and the merge broke off before they
+/// said so).
+fn parts<'a>(records: &'a [GameRecord], card: &GameRecord) -> Vec<&'a GameRecord> {
+    let joined = |r: &GameRecord| match &r.merged_into {
+        Some(id) => *id == card.id,
+        None => card.folders.contains(&r.id),
+    };
+    records.iter().filter(|r| r.id != card.id && joined(r)).collect()
+}
+
+/// Every record that was merged into `card`, also by way of another.
+pub(crate) fn merged_in<'a>(records: &'a [GameRecord], card: &GameRecord) -> Vec<&'a GameRecord> {
+    records.iter().filter(|r| r.merged_into.is_some() && resolve(records, &r.id).is_some_and(|c| c.id == card.id)).collect()
+}
+
+/// When the user deleted the game of `card` (「最近删除」,
+/// [`shelf::DELETED`]): the card itself, and every record that became part
+/// of it since, each with its day. Empty when the game is in use, whatever
+/// the card's tags say.
+///
+/// A deleted card and one in use that turn out to be one game are in use.
+/// Versions up to 1.1.1 don't know that: the card that stays keeps its own
+/// tag that says it is deleted, and gets the other's. The record that became
+/// part of it keeps the tags it had, and that tells:
+///
+/// - a tag that is a part's too came from there. A card with none of its own
+///   was in use;
+/// - a card that was in use and became part of a deleted one was not deleted
+///   with it, unless the user deleted the game again after that. This version
+///   marks the parts as well then ([`crate::cloudtrash::delete`]); for older
+///   ones it goes by the times.
+///
+/// What can't be told counts as in use (two cards deleted in the same moment,
+/// joined by 1.1.1): then the user deletes the game once more. The other way
+/// round the saves of a game in use would go for good.
+pub fn deletions<'a>(records: &'a [GameRecord], card: &'a GameRecord) -> Vec<(&'a GameRecord, DateTime<Utc>)> {
+    let mut out = Vec::new();
+    match all_deleted(records, card, &mut out) {
+        true => out,
+        false => Vec::new(),
+    }
+}
+
+fn all_deleted<'a>(records: &'a [GameRecord], card: &'a GameRecord, out: &mut Vec<(&'a GameRecord, DateTime<Utc>)>) -> bool {
+    // Records merged in a circle.
+    if out.iter().any(|(r, _)| r.id == card.id) {
+        return true;
+    }
+    let parts = parts(records, card);
+    let theirs: Vec<DateTime<Utc>> = parts.iter().flat_map(|part| shelf::deletions(&part.tags)).collect();
+    let Some(at) = shelf::deletions(&card.tags).filter(|at| !theirs.contains(at)).max() else { return false };
+    out.push((card, at));
+    // Merged after the card was deleted. Clocks may differ: a card that wasn't
+    // written since the merge wasn't deleted since either.
+    let since = |merge: DateTime<Utc>| merge > at || card.updated_at.is_none_or(|last| last <= merge);
+    parts.into_iter().filter(|part| part.merged_into.is_none() || part.updated_at.is_none_or(since)).all(|part| all_deleted(records, part, out))
+}
+
+/// The tags of `card` as they count: not that it is deleted while the game is
+/// in use ([`deletions`]).
+pub fn tags_of(records: &[GameRecord], card: &GameRecord) -> Vec<String> {
+    let mut tags = card.tags.clone();
+    if shelf::deleted_at(&tags).is_some() && deletions(records, card).is_empty() {
+        shelf::undelete(&mut tags);
+    }
+    tags
+}
+
 // ----------------------------------------------------------------- duplicates
 
 /// A game that has more than one record, and what to write so that it has
@@ -891,7 +973,8 @@ fn take_over(survivor: &mut GameRecord, other: &GameRecord, join: &dyn Fn(&Line,
 /// In each group the record made first stays ([`Duplicate::survivor`]):
 ///
 /// - the others' `ids`, `folders` and `tags` are added after its own, and
-///   their `rule` and `notes` are used where it has none;
+///   their `rule` and `notes` are used where it has none. It is deleted only
+///   when every one of them was ([`deletions`]);
 /// - a shared line of a format it already has a shared line for becomes
 ///   part of that line, which now also reads the other's folders (`also`);
 /// - every other line moves over as it is, under a new id when its own is
@@ -947,6 +1030,15 @@ pub fn dedupe_with(records: &[GameRecord], join: &dyn Fn(&Line, &Line) -> bool) 
             for other in &group[1..] {
                 take_over(&mut survivor, other, join);
                 losers.push(GameRecord { merged_into: Some(survivor.id.clone()), ..(**other).clone() });
+            }
+            let days: Vec<_> = group.iter().map(|r| deletions(records, r)).collect();
+            if days.iter().any(Vec::is_empty) {
+                shelf::undelete(&mut survivor.tags);
+            } else if group[1..].iter().any(|r| shelf::deletions(&r.tags).any(|at| at == days[0][0].1)) {
+                // Deleted in the same moment as another: with a day of its
+                // own it is known to have been deleted too.
+                let last = days.iter().flatten().map(|(_, at)| *at).max().unwrap_or_default();
+                survivor.tags.push(shelf::deleted_tag(last + Duration::milliseconds(1)));
             }
             Duplicate { survivor, losers }
         })
@@ -1722,5 +1814,195 @@ mod tests {
         let again = dedupe(&[first.survivor.clone(), new]).remove(0);
         assert_eq!(again.survivor.lines[0].also, strings(&["games/stardew-x2m9/saves/main", "games/stardew/snapshots"]));
         assert_eq!(again.survivor.lines[1..], first.survivor.lines[1..]);
+    }
+
+    // ----------------------------------------------------------- deleted
+
+    /// `record`, deleted by the user at `minute`.
+    fn deleted(record: &GameRecord, minute: i64) -> GameRecord {
+        let mut out = version(record, record.rev + 1, minute, "d-user");
+        shelf::undelete(&mut out.tags);
+        out.tags.push(shelf::deleted_tag(at(minute)));
+        out
+    }
+
+    /// The library after a device made one card of each game at `minute`.
+    fn joined(records: &[GameRecord], minute: i64) -> Vec<GameRecord> {
+        let mut out = records.to_vec();
+        for d in dedupe(records) {
+            for r in std::iter::once(d.survivor).chain(d.losers) {
+                let old = out.iter_mut().find(|o| o.id == r.id).unwrap();
+                *old = version(&r, r.rev + 1, minute, "d-joins");
+            }
+        }
+        out
+    }
+
+    /// The same done by Ludonimbus 1.1.1: the card that stays has every tag
+    /// that one of them had.
+    fn joined_by_1_1_1(records: &[GameRecord], minute: i64) -> Vec<GameRecord> {
+        let mut out = joined(records, minute);
+        for d in dedupe(records) {
+            let mut tags = get(records, &d.survivor.id).unwrap().tags.clone();
+            d.losers.iter().for_each(|r| add_new(&mut tags, &r.tags));
+            out.iter_mut().find(|o| o.id == d.survivor.id).unwrap().tags = tags;
+        }
+        out
+    }
+
+    /// When the game of the card `id` was deleted, as every device sees it.
+    fn day(records: &[GameRecord], id: &str) -> Option<DateTime<Utc>> {
+        let card = resolve(records, id).unwrap();
+        let day = deletions(records, card).into_iter().map(|(_, at)| at).max();
+        assert_eq!(shelf::deleted_at(&tags_of(records, card)), day);
+        day
+    }
+
+    /// Two cards that are one game: one made first, one later. A line of the
+    /// second becomes part of the first one's, another moves over as it is.
+    fn pair() -> (GameRecord, GameRecord) {
+        let mut b = record("hades-8m1x", &["steam:1145360", "gog:1"], Some(1));
+        b.lines.push(line("solo-9d2k", "pc", SCOPE_INDEPENDENT, "games/hades-8m1x/saves/solo-9d2k"));
+        (record("hades-2b9d", &["steam:1145360"], Some(0)), b)
+    }
+
+    #[test]
+    fn of_two_cards_one_in_use_is_enough() {
+        let (a, b) = pair();
+        for (a, b, expected) in [
+            (a.clone(), b.clone(), None),
+            (a.clone(), deleted(&b, 10), None),
+            (deleted(&a, 10), b.clone(), None),
+            (deleted(&a, 10), deleted(&b, 20), Some(at(20))),
+            (deleted(&a, 20), deleted(&b, 10), Some(at(20))),
+        ] {
+            for join in [joined, joined_by_1_1_1] {
+                let after = join(&[a.clone(), b.clone()], 30);
+                assert_eq!(resolve(&after, "hades-8m1x").unwrap().id, "hades-2b9d");
+                assert_eq!(day(&after, "hades-8m1x"), expected);
+                // What each was deleted on stays on the one that is gone.
+                assert_eq!(after[1].tags, b.tags);
+
+                // The device stopped after the first of its two writes: the
+                // same, also once another has done the rest.
+                let cut = [after[0].clone(), b.clone()];
+                assert_eq!(day(&cut, "hades-2b9d"), expected);
+                let rest = joined(&cut, 35);
+                assert_eq!(day(&rest, "hades-8m1x"), expected);
+
+                // Deleted now, the game is deleted, whatever became part of
+                // it before; put back, it is in use.
+                let again = [deleted(&after[0], 40), after[1].clone()];
+                assert_eq!(day(&again, "hades-8m1x"), Some(at(40)));
+                let mut back = after.clone();
+                shelf::undelete(&mut back[0].tags);
+                assert_eq!(day(&back, "hades-8m1x"), None);
+            }
+            // A card in use has nothing on it that says otherwise.
+            let card = &joined(&[a, b], 30)[0];
+            assert_eq!(shelf::deleted_at(&card.tags).is_some(), expected.is_some());
+        }
+    }
+
+    #[test]
+    fn cards_deleted_in_the_same_moment_stay_deleted() {
+        let (a, b) = pair();
+        let both = [deleted(&a, 10), deleted(&b, 10)];
+        let later = at(10) + Duration::milliseconds(1);
+        let after = joined(&both, 30);
+        assert_eq!(day(&after, "hades-8m1x"), Some(later));
+        assert_eq!(day(&joined(&[after[0].clone(), both[1].clone()], 35), "hades-8m1x"), Some(later));
+        // Joined by 1.1.1, nothing tells them from a deleted card and one in
+        // use.
+        assert_eq!(day(&joined_by_1_1_1(&both, 30), "hades-8m1x"), None);
+        // One card deleted on two devices at once has both days.
+        let mut twice = deleted(&a, 20);
+        twice.tags.push(shelf::deleted_tag(at(10)));
+        assert_eq!(day(&[twice, b], "hades-2b9d"), Some(at(20)));
+    }
+
+    #[test]
+    fn of_three_cards_joined_at_once_one_in_use_is_enough() {
+        let three = [0, 1, 2].map(|n| record(["hades-2b9d", "hades-8m1x", "hades-c4t7"][n], &["steam:1145360"], Some(n as i64)));
+        for which in 0..8 {
+            // Each on a day of its own, all in one moment, or two of them and
+            // the third right after.
+            let (day_1, soon) = (at(10), at(10) + Duration::milliseconds(1));
+            for days in [[day_1, at(12), at(14)], [day_1; 3], [day_1, day_1, soon]] {
+                let mut before = three.clone();
+                for (n, r) in before.iter_mut().enumerate().filter(|(n, _)| which >> n & 1 == 1) {
+                    *r = deleted(r, 10);
+                    r.tags = vec![shelf::deleted_tag(days[n])];
+                }
+                let same = days[0] == days[1];
+                let last = if same { days[2] + Duration::milliseconds(1) } else { days[2] };
+                let expected = (which == 7).then_some(last);
+                let after = joined(&before, 30);
+                assert_eq!(day(&after, "hades-c4t7"), expected, "{which:03b}");
+                // Stopped after the first card, or after the second.
+                assert_eq!(day(&[after[0].clone(), before[1].clone(), before[2].clone()], "hades-2b9d"), expected, "{which:03b}");
+                assert_eq!(day(&[after[0].clone(), after[1].clone(), before[2].clone()], "hades-2b9d"), expected, "{which:03b}");
+                if !same {
+                    assert_eq!(day(&joined_by_1_1_1(&before, 30), "hades-c4t7"), expected, "{which:03b}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_that_was_made_of_two_counts_with_both() {
+        let steam = record("hades-2b9d", &["steam:1145360"], Some(0));
+        let gog = record("hades-8m1x", &["gog:1"], Some(1));
+        let third = record("hades-c4t7", &["gog:1"], Some(2));
+        let joins: [fn(&[GameRecord], i64) -> Vec<GameRecord>; 2] = [joined, joined_by_1_1_1];
+        for which in 0..32 {
+            let is = |n: u32| which >> n & 1 == 1;
+            let on = |r: &GameRecord, n: u32, minute: i64| if is(n) { deleted(r, minute) } else { r.clone() };
+            let mut two = joins[usize::from(is(3))](&[on(&gog, 0, 10), on(&third, 1, 12)], 20);
+            // Another device knew that it is the Steam version's game too.
+            two[0].ids.push("steam:1145360".into());
+            let steam = on(&steam, 2, 14);
+            let all = joins[usize::from(is(4))](&[steam, two[0].clone(), two[1].clone()], 30);
+            assert_eq!(resolve(&all, "hades-c4t7").unwrap().id, "hades-2b9d");
+            assert_eq!(day(&all, "hades-c4t7"), (which & 7 == 7).then(|| at(14)), "{which:05b}");
+        }
+        // Deleted when it was made of two already.
+        let two = joined(&[gog, third], 20);
+        let mut gone = deleted(&two[0], 25);
+        gone.ids.push("steam:1145360".into());
+        for join in joins {
+            assert_eq!(day(&join(&[deleted(&steam, 10), gone.clone(), two[1].clone()], 30), "hades-c4t7"), Some(at(25)));
+            assert_eq!(day(&join(&[steam.clone(), gone.clone(), two[1].clone()], 30), "hades-c4t7"), None);
+        }
+    }
+
+    #[test]
+    fn a_clock_that_is_wrong_does_not_delete_a_game_in_use() {
+        // By the clock of the device it was deleted on, that was an hour after
+        // the other card became part of it.
+        let (a, b) = pair();
+        let mut after = joined_by_1_1_1(&[deleted(&a, 90), b], 30);
+        assert_eq!(day(&after, "hades-8m1x"), None);
+        // The device stopped before it wrote the second one: another did, and
+        // found nothing to change on the first.
+        after[1] = version(&after[1], after[1].rev, 35, "d-other");
+        assert_eq!(day(&after, "hades-8m1x"), None);
+    }
+
+    #[test]
+    fn cards_that_became_part_of_each_other_do_not_hang() {
+        let (a, b) = pair();
+        let (a, b) = (deleted(&a, 10), deleted(&b, 20));
+        // Merged both ways by two devices, or each about to be when its device
+        // stopped.
+        let merged = [version(&merged_into(&a, &b.id), 3, 30, "d-1"), version(&merged_into(&b, &a.id), 3, 30, "d-2")];
+        let mut begun = [a.clone(), b.clone()];
+        begun[0].folders.push(b.id.clone());
+        begun[1].folders.push(a.id.clone());
+        for mut both in [merged, begun] {
+            assert_eq!(deletions(&both, &both[0]).len(), 2);
+            shelf::undelete(&mut both[1].tags);
+            assert!(deletions(&both, &both[0]).is_empty() && deletions(&both, &both[1]).is_empty());
+        }
     }
 }
