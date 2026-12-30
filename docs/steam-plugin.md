@@ -102,7 +102,7 @@ ludonimbus-agent ┘   （没有窗口的后台服务：Steam Deck 游戏模式�
   "writeNotes": [],                // API 7：写进本机前要先说的（写入 Xbox 版是实验性的、存档来自更新的游戏版本、Steam 云也在同步）
   "pending": 0,
   "conflict": false,
-  "whoChanged": null,              // API 13：要选一份时，是怎么不一样的：both 两边都改过，cloud 只有云端的几份不同、这台没有新的进度，unknown 看不出来。本机没有存档（local.files 是 0）时只能选云端的
+  "whoChanged": null,              // API 13：要选一份时，是怎么不一样的：both 两边都改过，cloud 只有云端的几份不同、这台没有新的进度，anew 之前在这台启动时选了「不用存档，直接玩」，unknown 看不出来。本机没有存档（local.files 是 0）时只能选云端的
   "olderApp": null,                // API 13：看不出来只因为这台设备（名字）的一份是旧版本的 Ludonimbus 存的、没写明接着哪一份（那台可能已经更新了）
   "lastError": null,
   "checkedAt": "…",

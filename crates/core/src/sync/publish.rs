@@ -183,7 +183,7 @@ fn publish_queued(
     if m.is_side() && state::game(&key).last_synced_id.as_deref() == Some(m.id.as_str()) {
         state::update_game(&key, |g| {
             if g.last_synced_id.as_deref() == Some(m.id.as_str()) {
-                super::forget_base(g);
+                super::forget_base(g, g.came.made_into(&m.id));
             }
         })?;
         log(format!("{key}: {} went beside the history; this device is at none of the line's versions now", m.id));

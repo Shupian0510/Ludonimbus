@@ -117,6 +117,8 @@ export function conflictWords(check: Pick<StatusReport, "localFiles" | "olderApp
       return { title: conflictTitle, why: "", hint: conflictHint };
     case "cloud":
       return says(apart.title, apart.why);
+    case "anew":
+      return says(unsure.title, unsure.anew);
     default:
       return says(unsure.title, unsure.why);
   }
@@ -134,7 +136,7 @@ export function outcomeText(o: Outcome, name?: string): string {
     case "pulled":
       return f.pulled(name, o.device);
     case "conflict":
-      return { both: f.conflict, cloud: f.apart, unknown: f.unsure }[o.whoChanged](name);
+      return { both: f.conflict, cloud: f.apart, anew: f.unsure, unknown: f.unsure }[o.whoChanged](name);
     case "nothingToSave":
       return f.nothingToSave(name);
     case "noCloud":

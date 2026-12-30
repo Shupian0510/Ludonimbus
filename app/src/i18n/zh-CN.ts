@@ -95,7 +95,7 @@ export const format = {
     conflict: (name?: string) => `${q(name)}本机和云端都有新改动，请选择要保留哪一份`,
     /** As `game.apart`: only the cloud's differ. */
     apart: (name?: string) => `${q(name)}云端有几份不同的进度，请选择接着玩哪一份`,
-    /** As `game.unsure`: not known whether both changed. */
+    /** As `game.unsure`: not known whether both changed, or begun anew here. */
     unsure: (name?: string) => `${q(name)}本机和云端的存档不一样，请选择要保留哪一份`,
     nothingToSave: (name?: string) => `${q(name)}没有找到存档文件`,
     noCloud: "还没有连接云盘",
@@ -1800,6 +1800,8 @@ export const game = {
   unsure: {
     title: "两边的存档不一样",
     why: "看不出一份是不是接着另一份玩的。",
+    /** `whoChanged` is `anew`: the user started the game here with none of its saves, and left the cloud's where they are. Say what they chose, in the words of that button (the launch wrapper's `ask_which`). */
+    anew: "之前启动时选了「不用存档，直接玩」。",
     older: (device: string) => `「${device}」用旧版本的 Ludonimbus 存过存档，所以要你选。那台设备还没更新的话，请更新`,
     olderHint: "旧版本存的存档没有写明是接着哪一份玩的，看不出里面有没有这台设备的进度。",
   },

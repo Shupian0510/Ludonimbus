@@ -234,7 +234,7 @@ impl Watch {
                     "云端有几份不同的进度，这台设备没有新的进度。在 Ludonimbus 里选用哪一份。",
                     "The cloud has several saves that differ, and there is no new progress on this device. Choose which to use in Ludonimbus."
                 ),
-                WhoChanged::Unknown => tr!(
+                WhoChanged::Anew | WhoChanged::Unknown => tr!(
                     "云端来自 {} 的存档和这里的不一样，两份都在。在 Ludonimbus 里选用哪一份。",
                     "The saves from {} in the cloud differ from what is here; both are kept. Choose which to use in Ludonimbus.",
                     conflict.cloud_device
@@ -437,6 +437,9 @@ mod tests {
             assert!(!before.contains(&text) && text.contains("PC") == says_pc, "{text}");
             before.push(text);
         }
+        // Begun anew here: that isn't new progress on the other one either.
+        found.games.get_mut("tale").and_then(|g| g.conflict.as_mut()).unwrap().who_changed = WhoChanged::Anew;
+        assert_eq!(Some(&said(&found).2), before.last());
     }
 
     #[test]

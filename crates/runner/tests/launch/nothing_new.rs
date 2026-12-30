@@ -2,7 +2,7 @@
 //! starts the game: it has no saves at all, or older ones. The user is asked all
 //! the same, and hears just that.
 
-use crate::pc::{Cloud, Kept, Pc, CANT_TELL, FAILED, NONE_HERE, NOTHING_NEW, NO_SAVE};
+use crate::pc::{Cloud, Kept, Pc, BEGUN_ANEW, CANT_TELL, FAILED, NONE_HERE, NOTHING_NEW, NO_SAVE};
 use ludonimbus_core::prompt::Request;
 
 /// The user hears that there are none here, and no answer promises what it
@@ -76,23 +76,53 @@ fn asked_where_there_are_no_saves() {
 
 /// Or they leave them in the cloud, and the game begins anew. What it saves
 /// replaces neither: the user hears that before this launch there was another
-/// one, and is asked which to use at the next.
+/// one, and is asked which to use at the next, with what they chose. So it is
+/// when that looks just like what the desk had once: many a game saves the same
+/// each time it is begun.
 #[test]
 fn starts_without_saves() {
     for lost in [false, true] {
+        for saves_anew in ["played anew", "the first"] {
+            let apart = Apart::new();
+            let (here, first, saves, then) = apart.without_saves(lost);
+            let after =
+                format!("The saves of \"Fake Game\" here and the ones {first} made before this launch are different progress. Both are kept in the cloud.");
+            let run = here.launch(&["local"], saves_anew);
+            is_about_none_here(&run.shown[0]);
+            assert_eq!((run.started_with.as_deref(), run.before, run.shown.len()), (Some(NO_SAVE), 1, 2));
+            assert!(run.shown[1].text.contains(&after), "{}", run.shown[1].text);
+            assert_eq!((here.newest(), here.saved()), (vec!["desk".into(), "laptop".into()], saves_anew.into()));
+
+            // Without the cloud nobody asks before the game, which saves nothing now.
+            here.while_it_plays(&format!("{}; exit 0", apart.cloud.goes_away()));
+            let run = here.launch(&[], "not saved");
+            assert_eq!((run.started_with.as_deref(), run.before, run.shown.len()), (Some(saves_anew), 0, 1));
+            assert!(run.shown[0].text.contains(&after), "{}", run.shown[0].text);
+
+            let run = here.launch(&["cloud", "local"], "played on");
+            assert_eq!((run.started_with.as_deref(), run.told()), (Some(saves), vec![(BEGUN_ANEW, first), then]));
+            assert!(here.has_version_with(saves_anew));
+        }
+    }
+}
+
+/// They look at the game only, and it saves nothing. So nothing of this PC is in
+/// the cloud, and the user doesn't hear that it is. The next launch asks what this
+/// one did.
+#[test]
+fn starts_without_saves_and_saves_nothing() {
+    for lost in [false, true] {
         let apart = Apart::new();
         let (here, first, saves, then) = apart.without_saves(lost);
-        let run = here.launch(&["local"], "played anew");
-        is_about_none_here(&run.shown[0]);
-        assert_eq!((run.started_with.as_deref(), run.before, run.shown.len()), (Some(NO_SAVE), 1, 2));
-        let after = format!("What you just played in \"Fake Game\" and the saves {first} made before this launch are different progress.");
-        assert!(run.shown[1].text.contains(&after), "{}", run.shown[1].text);
+        here.while_it_plays("exit 0");
+        let run = here.launch(&["local"], "not saved");
+        assert_eq!((run.started_with.as_deref(), run.before, run.told()), (Some(NO_SAVE), 1, vec![(NONE_HERE, first), (NOTHING_NEW, "")]));
+        assert!(!run.shown[1].text.contains("kept"), "{}", run.shown[1].text);
         assert_eq!(here.newest(), ["desk", "laptop"]);
-        assert!(here.kept("played anew"));
 
         let run = here.launch(&["cloud", "local"], "played on");
-        assert_eq!((run.started_with.as_deref(), run.told()), (Some(saves), vec![(CANT_TELL, first), then]));
-        assert!(here.kept("played anew"));
+        is_about_none_here(&run.shown[0]);
+        assert_eq!((run.started_with.as_deref(), run.told()), (Some(saves), vec![(NONE_HERE, first), then]));
     }
 }
 
@@ -143,10 +173,9 @@ fn asked_where_the_saves_are_older() {
 #[test]
 fn told_after_a_game_that_saved_nothing_new() {
     let apart = Apart::new();
-    let (here, folder) = (&apart.deck, apart.cloud.folder());
+    let here = &apart.deck;
     here.launch(&["cloud", "cancel"], "not played");
-    std::fs::rename(&folder, folder.with_extension("away")).unwrap();
-    here.while_it_plays(&format!("mv '{}' '{}'", folder.with_extension("away").display(), folder.display()));
+    here.while_it_plays(&apart.cloud.goes_away());
     let run = here.launch(&[], "the laptop's");
     assert_eq!((run.started_with.as_deref(), run.before, run.told()), (Some("the laptop's"), 0, vec![(NOTHING_NEW, "")]));
 }

@@ -1863,7 +1863,7 @@ impl Model {
                 Some(mine) => wrong(Rule::Question, format!("{name} is told that nothing is new there, and {mine} is, which nobody else has")),
                 None => Ok(()),
             },
-            Some(WhoChanged::Unknown) | None => Ok(()),
+            Some(WhoChanged::Anew | WhoChanged::Unknown) | None => Ok(()),
         }
     }
 

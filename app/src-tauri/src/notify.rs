@@ -141,7 +141,7 @@ fn conflict(app: &AppHandle, enabled: bool, g: &GameEntry, cloud_id: &str, who_c
     }
     let title = match who_changed {
         WhoChanged::Cloud => tr!("《{}》云端有几份不同的进度", "{}: the cloud has several saves that differ", g.name),
-        WhoChanged::Both | WhoChanged::Unknown => tr!("《{}》本机和云端的存档不一样", "{}: the saves here and in the cloud differ", g.name),
+        WhoChanged::Both | WhoChanged::Anew | WhoChanged::Unknown => tr!("《{}》本机和云端的存档不一样", "{}: the saves here and in the cloud differ", g.name),
     };
     let body = tr!("没有自动写入。在 Ludonimbus 里选用哪一份", "Nothing was written by itself. Choose which to use in Ludonimbus");
     if let Err(e) = show(app, &title, &body, Some(g.key.clone())) {

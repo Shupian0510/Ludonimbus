@@ -2985,11 +2985,11 @@ fn only_the_clouds_versions_went_apart() {
     let (shown, files, who) = asked(&a);
     assert_eq!((&shown.cloud, files, who), (&far, 0, WhoChanged::Cloud));
     // Kept beside the two until the user has chosen: the next question is
-    // about what they left in the cloud.
+    // about what they left in the cloud, and says that they did.
     sync::play_without(&key).unwrap();
     write(&of_a, "level 1");
     let Outcome::Conflict { cloud, who_changed, .. } = sync_with(&a, Resolution::Auto, Trigger::AutoExit) else { panic!("not asked") };
-    assert_eq!((&cloud.id, who_changed), (&far, WhoChanged::Unknown));
+    assert_eq!((&cloud.id, who_changed), (&far, WhoChanged::Anew));
     assert_eq!(newest(&a), [far, beside]);
     let versions = a.ctx().cloud().unwrap().list_snapshots(&key).unwrap();
     assert!(versions.iter().any(|v| v.side && v.trigger == Trigger::ConflictKeep), "{versions:?}");

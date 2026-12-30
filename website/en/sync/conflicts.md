@@ -16,7 +16,7 @@ A window shows both sides: which device saved the cloud's saves and when, with t
 
 **The side you don't choose stays under [Saves](./versions.md)** (source "Kept in a conflict"), so you can restore it at any time.
 
-When this PC has no saves (for example after reinstalling the game), "Use this PC's saves" gives way to "Play without saves": you start from the beginning, everything in the cloud stays, and you are asked again later which to use.
+When this PC has no saves (for example after reinstalling the game), "Use this PC's saves" gives way to "Play without saves": you start from the beginning, everything in the cloud stays, and you are asked again later which to use. Until you choose, what you play isn't replaced either, even when it comes out exactly like an older version in the cloud.
 
 When there are several in the cloud to choose from, you are shown one at a time, and after each choice comes the next. If the cloud can't be reached halfway, or you click "Play with this PC's saves" instead of waiting, the game starts first; what you weren't asked about comes before the next launch, or you choose in Ludonimbus. If you picked the cloud's and it can't be fetched then, you are told so first and asked whether to start anyway.
 
@@ -28,7 +28,7 @@ The window before launch and the game page both say it:
 |---|---|
 | **Both changed** (the window before launch says "Save conflict") | This device and another one both played, and the saves differ |
 | **Different saves in the cloud** | Other devices uploaded saves that differ, nobody can tell which of them went on from which, and nobody chose between them yet. This device has no new progress, but it needs that choice before it can go on |
-| **The saves differ** | Nobody can tell whether one went on from the other |
+| **The saves differ** | Nobody can tell whether one went on from the other, or you chose "Play without saves" at an earlier launch |
 
 Below "The saves differ" there may be a line naming a device: it made saves with an older Ludonimbus, which doesn't say which ones they went on from, so whether this device's progress is in them can't be told, and you have to choose. Update Ludonimbus there if you haven't yet. A device you have updated already may be named too, as it made saves before its update. Choose one and you can go on playing; your other devices may each need that choice too.
 
@@ -45,6 +45,7 @@ A game with a conflict is marked "Save conflict" in the game library, and the "N
 - **You played on two devices, and one hadn't finished uploading when you switched.** For example, you shut it down while the upload was still going in the background, or played offline for a while.
 - **Another device uploaded while you were playing.** For example, the same game was open on two devices at once. When you quit, Ludonimbus tells you that the other device also uploaded new saves: both are in the cloud, and you're asked which to use at the next launch (or you can sort it out in Ludonimbus).
 - **You chose "Play with this PC's saves" at launch.** The cloud had newer saves and you started before they were downloaded, see [How long it waits](./how-it-works.md#waiting).
+- **You chose "Play without saves" at launch.** What you played from the beginning and what the cloud has are different progress.
 - **A new device that already has saves.** At its first sync, the saves on it differ from the newest in the cloud.
 - **The cloud has several saves that differ, and nobody chose between them yet.** Most often two other devices were played apart from each other; one may also have gone on from the other, and nothing shows it. The next device that uses the game asks, even when it has no new progress of its own or no saves yet.
 - **Ludonimbus didn't see a session.** The game wasn't started from Steam and Ludonimbus wasn't in the tray, so it doesn't know which saves that session went on from. If one of your devices then went back to earlier saves, or you chose between two there, you may be asked, whichever device that session was on.

@@ -269,14 +269,12 @@ fn says_when_the_other_saves_were_made() {
             deck.while_it_plays_so_does(&tv, "played on the tv");
         } else {
             tv.plays("played on the tv");
-            let (folder, away) = (cloud.folder(), cloud.folder().with_extension("away"));
-            fs::rename(&folder, &away).unwrap();
-            deck.while_it_plays(&format!("mv '{}' '{}'", away.display(), folder.display()));
+            deck.while_it_plays(&cloud.goes_away());
         }
         let run = deck.launch(&[], "played on the deck");
         assert_eq!((run.started_with.as_deref(), run.before, run.shown.len()), (Some("the first"), 0, 1));
         let told = &run.shown[0];
-        let says = ["While you were playing, tv also uploaded", "the saves tv made before this launch", "nobody can tell"].map(|t| told.text.contains(t));
+        let says = ["While you were playing, tv also uploaded", "the ones tv made before this launch", "nobody can tell"].map(|t| told.text.contains(t));
         assert_eq!(says, [meanwhile, knows && !meanwhile, !knows], "{}", told.text);
         assert_eq!(told.title, if knows { "Ludonimbus · Save conflict" } else { "Ludonimbus · The saves differ" });
 

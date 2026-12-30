@@ -21,6 +21,7 @@ export const SCENE_GAME: Record<string, string> = {
   // The other things a conflict can be (mock.ts `mockConflicts`; `handheld-conflict…` on the big screen, `prompt-conflict…` before a launch).
   "game-detail-conflict-apart": "bloodborne-lantern",
   "game-detail-conflict-none": "bloodborne-lantern",
+  "game-detail-conflict-anew": "bloodborne-lantern",
   "game-detail-conflict-unsure": "bloodborne-lantern",
   "game-detail-conflict-older": "bloodborne-lantern",
   // A folder the game keeps saves in is gone, the others are here.

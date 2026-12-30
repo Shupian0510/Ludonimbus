@@ -643,11 +643,13 @@ const checks: Record<string, StatusReport> = {
   "ryujinx-0100e65002bb8000": { ...report("ryujinx-0100e65002bb8000", "cloudNewer", 4, 398000), tooNew: "1.6.15" },
 };
 if (!mockScene) checks["slay-the-spire"] = { ...report("slay-the-spire", "synced", 6, 48200), incomplete: true };
-// What else a conflict can be: only the cloud's saves differ, none are here, nobody can tell who changed them, or
-// that because an older Ludonimbus on the other device didn't say what its saves went on from.
+// What else a conflict can be: only the cloud's saves differ, none are here, the user began anew here without the
+// cloud's, nobody can tell who changed them, or that because an older Ludonimbus on the other device didn't say what
+// its saves went on from.
 const mockConflicts: Record<string, Partial<StatusReport>> = {
   apart: { whoChanged: "cloud" },
   none: { whoChanged: "cloud", localFiles: 0, localSize: 0, localHash: "empty", localAt: undefined },
+  anew: { whoChanged: "anew" },
   unsure: { whoChanged: "unknown" },
   older: { whoChanged: "unknown", olderApp: "GPD-Win-Mini" },
 };
@@ -2344,7 +2346,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "launch_mode": {
       // Browser preview: `?handheld` opens the handheld view, `?prompt` a launch question
       // (`?prompt=newer`: another version has newer progress, as the wrapper asks it;
-      // `?prompt=apart`, `none`, `unsure`, `older`: a conflict as in `mockConflicts`).
+      // `?prompt=apart`, `none`, `anew`, `unsure`, `older`: a conflict as in `mockConflicts`).
       const q = new URLSearchParams(location.search);
       // Scenes for the docs screenshots: the questions as windows on the desktop, the handheld game screen.
       if (mockScene.startsWith("prompt-")) {
@@ -2407,6 +2409,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
             "云端有几份不同的进度，这是其中一份，选了以后会接着问其他的。",
             "The cloud has several saves that differ. This is one of them; once you pick it, you are asked about the others.",
           ),
+          anew: L("之前启动时你选了「不用存档，直接玩」。", "You chose \"Play without saves\" at an earlier launch."),
           unsure: L("看不出一份是不是接着另一份玩的。", "Nobody can tell whether one of these went on from the other."),
           older: L(
             "「GPD-Win-Mini」用旧版本的 Ludonimbus 存过存档，看不出云端这份是不是接着这台设备的进度玩的。「GPD-Win-Mini」还没更新的话，请更新。",

@@ -450,9 +450,9 @@ fn asked_where_it_may_not_go_on_from_there() {
             let Some(out) = ends(&a, way) else { break };
 
             let Outcome::Conflict { cloud, local_hash, who_changed, older_app: None, .. } = out else { panic!("{out:?}") };
-            // Once those of C are the newest beside B's again, A added nothing.
-            let only_the_clouds = text == "level 50" && a.newest().iter().any(|(by, _)| by == "A");
-            assert_eq!((&cloud.id, who_changed), (&of_b, if only_the_clouds { WhoChanged::Cloud } else { WhoChanged::Unknown }));
+            // Also when these look like an older version and are in the cloud by then:
+            // for all anybody knows they were played here.
+            assert_eq!((&cloud.id, who_changed), (&of_b, WhoChanged::Unknown));
             let page = sync::check(&a.ctx(), &a.game());
             assert_eq!((page.status, page.head.unwrap().id, page.who_changed), (Status::Conflict, of_b.clone(), Some(who_changed)));
             assert!(a.newest().iter().any(|(_, id)| *id == of_b), "{:?}", a.newest());

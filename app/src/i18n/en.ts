@@ -1756,6 +1756,7 @@ export const game: typeof Zh.game = {
   unsure: {
     title: "The saves differ",
     why: "Nobody can tell whether one of these went on from the other.",
+    anew: "\"Play without saves\" was chosen at an earlier launch.",
     older: (device) => `${device} made saves with an older Ludonimbus, so you have to choose. Update it there if you haven't yet`,
     olderHint: "An older version doesn't say which save its own went on from, so whether this device's progress is in it can't be told.",
   },

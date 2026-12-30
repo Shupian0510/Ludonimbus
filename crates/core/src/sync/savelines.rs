@@ -15,6 +15,7 @@ use super::session::Session;
 use super::{base_manifest, local_of, log, note_replaced, platform, remember_base, Ctx, Outcome, Resolution};
 use crate::cloud::decide::{self, Action};
 use crate::cloud::known::Known;
+use crate::cloud::lineage::LeftAt;
 use crate::cloud::saves;
 use crate::cloud::v2::{self, Manifest, Origin};
 use crate::cloud::{self, library, packs, Cloud};
@@ -43,7 +44,8 @@ pub(crate) fn start_over(key: &str) -> Result<()> {
     StartOver::read(key)?.apply()
 }
 
-/// Forgetting what this device synced of a game, with what that needs of
+/// Forgetting what this device synced of a game, but not that the saves here
+/// are progress of its own ([`state::Came`]), with what that needs of
 /// the queue read first ([`StartOver::read`]): what can't be read then stops
 /// it before anything changed. Removing a game changes Steam's launch
 /// options in between, which the user would otherwise find given back while
@@ -73,6 +75,12 @@ impl StartOver {
     pub(crate) fn apply(self) -> Result<()> {
         state::update_game(&self.key, |g| {
             g.counter = g.counter.max(self.given);
+            // What was played since the last sync no version has.
+            let left = g.watched.take().and_then(|w| w.after).filter(|left| left != snapshot::EMPTY_HASH);
+            if g.last_synced_id.is_some() && left.is_some() && left != g.last_synced_hash {
+                g.came.played();
+            }
+            g.left_at = None;
             g.last_synced_id = None;
             g.last_synced_hash = None;
             g.last_synced_vv = Vv::new();
@@ -82,7 +90,6 @@ impl StartOver {
             g.past = Default::default();
             // None of its versions went up where it comes to.
             g.published = Some(0);
-            g.watched = None;
             g.was_steams = false;
             g.last_synced_device = None;
             g.last_sync_at = None;
@@ -112,22 +119,16 @@ pub(crate) fn start_over_at(key: &str, change: impl FnOnce(&mut GameEntry)) -> R
     crate::join::change(key, change)
 }
 
-/// The game is back on a line it left ([`crate::versions`]), which had the
-/// version `left` as its newest then. When that is still so, nobody went on
-/// there, and the saves here are what came after it: the next sync uploads
-/// them on top, without a question. Otherwise it is a first sync like any
+/// The game is back on the line it left at `left` ([`crate::versions`]), and the
+/// saves here came after that. While the line still is as it was then, the next sync
+/// uploads them on top, without a question. Otherwise it is a first sync like any
 /// other.
-pub(crate) fn resume(cloud: &Cloud, key: &str, left: Option<&str>) -> Result<()> {
-    let Some(left) = left else { return Ok(()) };
+pub(crate) fn resume(cloud: &Cloud, key: &str, left: &LeftAt) -> Result<()> {
     let line = cloud.open(key)?;
-    let usable = line.view.usable();
-    let heads: Vec<_> = usable.head_entries().collect();
-    if let [head] = heads[..] {
-        if head.id == left {
-            super::mark_synced(key, decide::Base::of(head, &usable), &head.device_name, cloud.device_id(), &[])?;
-        }
+    match line.view.get(&left.id).filter(|_| left.is_newest(&line.view)) {
+        Some(at) => super::mark_synced(key, decide::Base::of(at, &line.view.usable()), &at.device_name, cloud.device_id(), &[]),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// A save line a game on this device can follow.

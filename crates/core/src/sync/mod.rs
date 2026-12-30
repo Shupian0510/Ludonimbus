@@ -104,7 +104,7 @@ use crate::cloud::v2::{IndexEntry, Manifest};
 use crate::cloud::{self, packs, Cloud};
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::{self, LocalState, SnapshotSummary};
-use crate::state::{self, GameState, Watched};
+use crate::state::{self, Came, GameState, Watched};
 use crate::vv::Vv;
 use crate::{logger, moment, paths, util};
 use anyhow::{anyhow, Result};
@@ -516,6 +516,7 @@ fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str
     g.last_synced_vv = at.vv.clone();
     g.last_synced_by = at.by.clone();
     g.last_synced_knows = at.knows.clone();
+    g.came = Came::default();
     g.there.line.join(&at.vv);
     // Somebody has to look first ([`run::note_in_step`]).
     g.there.over_news = None;
@@ -535,8 +536,9 @@ fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str
 /// This device is at none of the line's versions any more: the one it was at
 /// went beside the history for want of a base ([`queue::settle_queued`]).
 /// As after [`StartOver`], the saves here are compared with the line as on
-/// a first sync, and how far the device counted its own versions stays.
-fn forget_base(g: &mut GameState) {
+/// a first sync, and how far the device counted its own versions stays. `came`:
+/// what is known of them.
+fn forget_base(g: &mut GameState, came: Came) {
     g.last_synced_id = None;
     g.last_synced_hash = None;
     g.last_synced_vv = Vv::new();
@@ -548,16 +550,21 @@ fn forget_base(g: &mut GameState) {
     g.was_steams = false;
     g.last_synced_device = None;
     g.last_sync_at = None;
+    g.came = came;
 }
 
 /// The user starts the game `key` with none of its saves here, and leaves the
 /// cloud's where they are. What it saves then begins anew: it doesn't go on
 /// from the version this device was at, on top of which it would replace that
-/// on every device. Compared with the line as on a first sync, both are there
-/// for the user to choose from.
+/// on every device. Nor is it one of the line's older versions, when it comes
+/// to look like one ([`Local::own`]). Both are there for the user to choose
+/// from, until they do.
 pub fn play_without(key: &str) -> Result<()> {
     log(format!("{key}: started without its saves, as the user chose; what it saves begins anew"));
-    state::update_game(key, forget_base)
+    state::update_game(key, |g| {
+        forget_base(g, Came::begun());
+        g.left_at = None;
+    })
 }
 
 /// Remember what the saves here were (`back`) before the version `now`
@@ -626,9 +633,15 @@ fn local_of(local: &LocalState, st: &GameState) -> Local {
     // older version of it, unchanged ([`crate::versions`]).
     let behind = || {
         let same = st.behind.as_deref() == Some(snapshot::content_hash(&local.entries).as_str());
-        (st.behind.is_some() && same).then(|| decide::Base { content_hash: local.hash.clone(), ..Default::default() })
+        (st.behind.is_some() && same && st.came.own.is_none()).then(|| decide::Base { content_hash: local.hash.clone(), ..Default::default() })
     };
-    Local { content_hash: (!local.is_empty()).then(|| local.hash.clone()), base: st.base().or_else(behind), there: there_before(st), ..Local::default() }
+    Local {
+        content_hash: (!local.is_empty()).then(|| local.hash.clone()),
+        base: st.base().or_else(behind),
+        there: there_before(st),
+        own: st.came.own,
+        ..Local::default()
+    }
 }
 
 /// [`Local::there`] of the saves here, or of a version made of them now. A

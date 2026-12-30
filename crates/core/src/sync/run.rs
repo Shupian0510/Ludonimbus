@@ -561,7 +561,8 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
 /// ([`state::GameState::there`]), nor what this device put beside the history
 /// itself. What was seen of a session that is over says nothing more then: what
 /// it left is in the cloud, or gone from here, and may still come back (Steam
-/// Cloud, a memory card).
+/// Cloud, a memory card). Nor is there anything to choose any more where the line
+/// has no other newest version ([`state::GameState::came`]).
 ///
 /// Not when what is noted isn't as it has to be any more (`still`). Not noted,
 /// the next comparison goes by what was noted before, and asks once more at
@@ -592,8 +593,13 @@ pub(super) fn note_in_step(
         there.and_before(&g.there, view.deleted.as_ref());
         there
     };
+    let usable = view.usable();
+    let settled = |g: &GameState| match usable.head_entries().all(|h| g.last_synced_hash.as_ref() == Some(&h.content_hash)) {
+        true => state::Came::default(),
+        false => g.came.clone(),
+    };
     let now = state::game(key);
-    if !in_step(&now) || (now.there == there_for(&now) && !is_over(&now)) {
+    if !in_step(&now) || (now.there == there_for(&now) && now.came == settled(&now) && !is_over(&now)) {
         return;
     }
     let noted = state::update_game(key, |g| {
@@ -602,6 +608,7 @@ pub(super) fn note_in_step(
                 g.watched = None;
             }
             g.there = there_for(g);
+            g.came = settled(g);
         }
     });
     if let Err(e) = noted {
@@ -1087,7 +1094,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut env = crate::paths::TestEnv::new();
         env.set("LUDONIMBUS_HOME", tmp.path());
-        let session = |after: Option<&str>| Watched { since: Utc::now(), before: Some("a1".into()), after: after.map(Into::into), slept: false };
+        let session = |after: Option<&str>| Watched { since: Utc::now(), before: Some("a1".into()), kept: None, after: after.map(Into::into), slept: false };
         let over = session(Some("a2"));
         let was = There { line: Vv::next([], "d", 1), ..There::default() };
         let st = GameState {
@@ -1165,6 +1172,33 @@ mod tests {
         assert_eq!(next().unwrap(), None);
     }
 
+    /// Of progress of this device's own nobody has to say any more whether it is to
+    /// stay once it is in the line's only newest version: somebody did, wherever.
+    #[test]
+    fn a_device_notes_that_nothing_is_left_to_choose() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path());
+        let came = state::Came::begun().made_into("a2");
+        let settled = |versions: &[&str]| {
+            let view = lineage::tests::line(versions);
+            let synced = GameState { last_synced_id: Some("a2".into()), last_synced_hash: Some("a2".into()), ..GameState::default() };
+            let note = || note_in_step("a", "g", &view, view.there(), None, None, &|_| true);
+            state::update_game("g", |g| *g = synced).unwrap();
+            note();
+            // All else is noted by now.
+            state::update_game("g", |g| g.came = came.clone()).unwrap();
+            note();
+            let now = state::game("g").came;
+            assert!(now == came || now == state::Came::default(), "{now:?}");
+            now != came
+        };
+        assert!(!settled(&["b1", "a2"]) && !settled(&["b1", "a2", "b2 on b1"]));
+        assert!(settled(&["b1", "a2 over b1"]) && settled(&["a2"]));
+        assert!(settled(&["b1", "a2", "c1 on b1 like a2"]), "both newest ones are what is here");
+        assert!(!settled(&["b1", "a2", "c1 on b1 like a2", "d1"]));
+    }
+
     /// What the line has counts with saves that were read a moment before. Not when
     /// the device slept since, or when its clock was set back.
     #[test]
@@ -1174,7 +1208,8 @@ mod tests {
     }
 
     /// A game that goes to another save line or folder, or that the user begins
-    /// anew, has synced nothing here: nothing stays of what was noted of that.
+    /// anew, has synced nothing here: nothing stays of what was noted of that, but
+    /// that the saves here are progress of its own.
     #[test]
     fn a_game_that_starts_over_has_synced_nothing() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1186,21 +1221,42 @@ mod tests {
         let noted = || {
             let g = serde_json::to_value(state::game("g")).unwrap();
             let of_that = |(name, value): (&String, &serde_json::Value)| {
-                ((name.starts_with("lastSync") || ["there", "past", "watched", "wasSteams"].contains(&name.as_str())) && !value.is_null()).then(|| name.clone())
+                ((name.starts_with("lastSync") || ["there", "past", "watched", "wasSteams", "leftAt"].contains(&name.as_str())) && !value.is_null())
+                    .then(|| name.clone())
             };
             g.as_object().unwrap().iter().filter_map(of_that).collect::<Vec<String>>()
         };
         for starts_over in [savelines::start_over as fn(&str) -> Result<()>, play_without] {
             state::update_game("g", |g| {
                 note_synced(g, &at, "B", "a", &[]);
-                g.watched = Some(Watched { since: Utc::now(), before: Some("b1".into()), after: None, slept: false });
+                g.watched = Some(Watched { since: Utc::now(), before: Some("b1".into()), kept: None, after: None, slept: false });
                 g.was_steams = true;
                 g.past = g.there.clone();
+                g.left_at = Some(lineage::LeftAt { id: "a1".into(), there: g.there.clone() });
             })
             .unwrap();
-            assert_eq!(noted().len(), 11, "{:?}", noted());
+            assert_eq!(noted().len(), 12, "{:?}", noted());
             starts_over("g").unwrap();
             assert!(noted().is_empty(), "{:?}", noted());
         }
+        assert_eq!(state::game("g").came, state::Came::begun());
+        savelines::start_over("g").unwrap();
+        assert_eq!(state::game("g").came, state::Came::begun(), "also elsewhere");
+
+        // What a program saw played since the last sync is in no version.
+        for (left, own) in [(None, None), (Some("b1"), None), (Some(snapshot::EMPTY_HASH), None), (Some("played"), Some(decide::Own::Played))] {
+            state::update_game("g", |g| {
+                note_synced(g, &at, "B", "a", &[]);
+                g.watched = Some(Watched { since: Utc::now(), before: None, kept: None, after: left.map(Into::into), slept: false });
+            })
+            .unwrap();
+            savelines::start_over("g").unwrap();
+            assert_eq!(state::game("g").came, state::Came { own, ..Default::default() }, "{left:?}");
+        }
+        // At no version that was told as the session ended: this one changed nothing.
+        let looked_at = Watched { since: Utc::now(), before: Some("b1".into()), kept: None, after: Some("b1".into()), slept: false };
+        state::update_game("g", |g| *g = GameState { watched: Some(looked_at), ..GameState::default() }).unwrap();
+        savelines::start_over("g").unwrap();
+        assert_eq!(state::game("g").came, state::Came::default());
     }
 }

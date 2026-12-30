@@ -348,14 +348,9 @@ pub struct SyncChoice {
     /// Where the device that set it was on the line the version leaves. How
     /// to go on from there was settled on that device, for every device that
     /// was on that line no further than that. None when that device wasn't
-    /// on that line.
+    /// on that line, or is still to be asked how to go on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<LineAt>,
-    /// The newest version of the version's own line when it was first turned
-    /// on. While that still is the newest, nobody went on there, and turning
-    /// it off continues that line with the saves the version has by then.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub left: Option<String>,
     /// The device that set it, by name.
     pub by: String,
     pub at: DateTime<Utc>,

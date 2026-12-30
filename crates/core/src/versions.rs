@@ -36,10 +36,13 @@
 //! was turned. The other devices of the version don't ask that again: one
 //! whose saves are no further than that device's were when it went over
 //! ([`SyncChoice::from`]) takes what the line has; one that played on since
-//! is asked. Turned off, a version goes back to the line of its own and
-//! continues it with the saves it has ([`SyncChoice::left`]).
+//! is asked. Turned off, a version goes back to the line of its own. A device
+//! that was on it before continues it with the saves it has, while the line
+//! still is as that device left it ([`LeftAt`]); any other one compares its
+//! saves with what the line has, as on every line it comes to.
 
 use crate::bind::{self, Bind};
+use crate::cloud::lineage::LeftAt;
 use crate::cloud::v2::{LineAt, LineBind, SyncChoice};
 use crate::cloud::{self, library, upgrade, CardVersion, Cloud, CloudGame, DeviceInstall, LineSpot};
 use crate::config::{AppConfig, GameEntry};
@@ -211,8 +214,11 @@ impl From<&Suggestion> for Way {
 /// The game follows another line from here on, where it has synced nothing
 /// yet. The line it leaves stays as it is. `at`: the choice on the card it
 /// goes by ([`SyncChoice::at`]).
-fn go(cloud: &Cloud, key: &str, way: Way, at: Option<DateTime<Utc>>, declined: impl FnOnce(&mut Vec<String>)) -> Result<GameEntry> {
-    let line = way.line.clone();
+fn go(h: &Here, way: Way, at: Option<DateTime<Utc>>, declined: impl FnOnce(&mut Vec<String>)) -> Result<GameEntry> {
+    let (cloud, key, line) = (h.cloud, h.key(), way.line.clone());
+    let was = state::game(key);
+    let owned = h.me().zip(h.line.as_ref()).is_some_and(|(v, at)| v.owns(at));
+    let left_at = was.last_synced_id.filter(|_| owned).map(|id| LeftAt { id, there: was.there });
     let entry = sync::start_over_at(key, |g| {
         g.record = way.record;
         g.bind = way.bind;
@@ -223,6 +229,7 @@ fn go(cloud: &Cloud, key: &str, way: Way, at: Option<DateTime<Utc>>, declined: i
     state::update_game(key, |g| {
         g.choice_at = at.or(g.choice_at);
         g.to_follow = None;
+        g.left_at = left_at.or(was.left_at);
     })?;
     cloud.know(&entry);
     cloud.follow(key, &line);
@@ -232,19 +239,27 @@ fn go(cloud: &Cloud, key: &str, way: Way, at: Option<DateTime<Utc>>, declined: i
     Ok(entry)
 }
 
-fn choice(version: (String, Option<String>), line: Option<&str>, from: Option<LineAt>, left: Option<String>) -> SyncChoice {
+/// [`go`] to the line of its own, and on from where this device was when it left
+/// that ([`sync::resume`]). One that never was there can't tell whether what it has
+/// came after what the line has: it may be from before the two were turned on, or
+/// nobody has said yet which of the two is to stay.
+fn go_back(h: &Here, at: Option<DateTime<Utc>>, def: Option<String>) -> Result<GameEntry> {
+    let left = state::game(h.key()).left_at;
+    let entry = go(h, h.own_way()?, at, |declined| decline(declined, def))?;
+    if let Some(left) = left {
+        sync::resume(h.cloud, h.key(), &left)?;
+    }
+    Ok(entry)
+}
+
+fn choice(version: (String, Option<String>), line: Option<&str>, from: Option<LineAt>) -> SyncChoice {
     let (def, kind) = version;
     // Who set it and when is put in as it is written ([`Cloud::set_sync`]).
-    SyncChoice { def, kind, line: line.map(str::to_string), from, left, by: String::new(), at: Utc::now(), extra: Default::default() }
+    SyncChoice { def, kind, line: line.map(str::to_string), from, by: String::new(), at: Utc::now(), extra: Default::default() }
 }
 
 fn named(v: &CardVersion) -> (String, Option<String>) {
     (v.def.clone(), v.kind.clone())
-}
-
-/// The newest version of a line, when there is one.
-fn newest(cloud: &Cloud, at: &LineSpot) -> Result<Option<String>> {
-    Ok(cloud.peek(&at.place)?.usable().head().map(|h| h.id.clone()))
 }
 
 // ---------------------------------------------------------------- the switch
@@ -332,14 +347,8 @@ fn turn_on(ctx: &Ctx, h: &Here, t: &CardVersion) -> Result<Outcome> {
     let Some(mine) = &h.line else {
         bail!(crate::tr!("先在这台设备上同步一次", "Sync the game on this device once first"));
     };
-    let mut choices = Vec::new();
-    for v in std::iter::once(t).chain(t.home.iter().flat_map(|at| h.others_on(at)).filter(|v| id_of(v) != id_of(t))) {
-        let left = match (&v.own, &v.home) {
-            (Some(own), Some(home)) if own.path() == home.path() => newest(h.cloud, own)?,
-            _ => v.choice.as_ref().and_then(|c| c.left.clone()),
-        };
-        choices.push(choice(named(v), Some(mine.path()), None, left));
-    }
+    let along = t.home.iter().flat_map(|at| h.others_on(at)).filter(|v| id_of(v) != id_of(t));
+    let choices: Vec<SyncChoice> = std::iter::once(t).chain(along).map(|v| choice(named(v), Some(mine.path()), None)).collect();
     h.cloud.set_sync(&mine.place.game, &choices, &[])?;
     log(format!("{}: {} syncs on {} from here on", h.key(), id_of(t), mine.path()));
     in_step(h)
@@ -355,8 +364,7 @@ fn turn_off(ctx: &Ctx, h: &Here, t: &CardVersion) -> Result<Outcome> {
         let with: Vec<CardVersion> = h.others_on(mine).filter(|v| id_of(v) != id_of(t)).cloned().collect();
         return part(ctx, h, Some(mine), &with);
     }
-    let left = t.choice.as_ref().and_then(|c| c.left.clone());
-    h.cloud.set_sync(&mine.place.game, &[choice(named(t), None, None, left)], &[])?;
+    h.cloud.set_sync(&mine.place.game, &[choice(named(t), None, None)], &[])?;
     log(format!("{}: {} syncs on its own line from here on", h.key(), id_of(t)));
     sync::sync(ctx, h.game, Resolution::Auto, Trigger::SyncNow)
 }
@@ -367,23 +375,10 @@ fn share(ctx: &Ctx, h: &Here, s: &Suggestion) -> Result<Outcome> {
     let (cloud, key) = (h.cloud, h.key());
     sync::flush_queue(cloud, h.game)?;
     let from = h.at();
-    // Back on its own line later, a version goes on from what it has by then
-    // without a question, while nobody else went on there: this device is at
-    // that line's newest version now.
-    let newest = match &h.line {
-        Some(at) => newest(cloud, at)?.filter(|id| from.as_ref().is_some_and(|f| &f.id == id)),
-        None => None,
-    };
-    let left = |v: Option<&CardVersion>| match (&h.line, v) {
-        (Some(at), Some(v)) if v.owns(at) => newest.clone(),
-        (_, v) => v.and_then(|v| v.choice.as_ref()).and_then(|c| c.left.clone()),
-    };
-    let mut choices = vec![choice(h.who(), Some(&s.dir), from.clone(), left(h.me()))];
-    for v in h.line.iter().flat_map(|at| h.others_on(at)) {
-        choices.push(choice(named(v), Some(&s.dir), from.clone(), left(Some(v))));
-    }
+    let along = h.line.iter().flat_map(|at| h.others_on(at)).map(named);
+    let choices: Vec<SyncChoice> = std::iter::once(h.who()).chain(along).map(|v| choice(v, Some(&s.dir), from.clone())).collect();
     let at = cloud.set_sync(&s.record, &choices, &[(s.dir.clone(), h.line_bind(&s.binds))])?;
-    let entry = go(cloud, key, Way::from(s), Some(at), |declined| declined.retain(|d| d != &s.def))?;
+    let entry = go(h, Way::from(s), Some(at), |declined| declined.retain(|d| d != &s.def))?;
     log(format!("{key}: shares the saves of {} from here on ({}), through {} folder(s)", s.record, s.dir, s.binds.len()));
     let out = sync::sync(ctx, &entry, Resolution::Auto, Trigger::SyncNow)?;
     sync::tell_devices(ctx, cloud);
@@ -396,24 +391,26 @@ fn part(ctx: &Ctx, h: &Here, line: Option<&LineSpot>, with: &[CardVersion]) -> R
     let (cloud, key) = (h.cloud, h.key());
     sync::flush_queue(cloud, h.game)?;
     let from = h.at();
-    let left = h.me().and_then(|v| v.choice.as_ref()).and_then(|c| c.left.clone());
-    // Its devices take what its line has then, where that goes on from here:
-    // not when the line has saves from before that this device is asked about.
-    let onto_here = left.is_some() || h.me().is_none_or(|v| v.own.is_none());
+    // The others take what its line has then, where that goes on from here: not
+    // when the line has saves from before that this device is asked about.
+    let goes_on = match (h.me().and_then(|v| v.own.as_ref()), state::game(key).left_at) {
+        (None, _) => true,
+        (Some(own), Some(left)) => left.is_newest(&cloud.peek(&own.place)?),
+        (Some(_), None) => false,
+    };
+    let from = from.filter(|_| goes_on);
     let at = match line {
-        Some(line) => Some(cloud.set_sync(&line.place.game, &[choice(h.who(), None, from.clone().filter(|_| onto_here), left.clone())], &[])?),
+        Some(line) => Some(cloud.set_sync(&line.place.game, &[choice(h.who(), None, from.clone())], &[])?),
         None => None,
     };
     let def = line.and_then(|l| l.line.def.clone());
-    let entry = go(cloud, key, h.own_way()?, at, |declined| decline(declined, def))?;
-    sync::resume(cloud, key, left.as_deref())?;
+    let entry = go_back(h, at, def)?;
     log(format!("{key}: syncs on its own line again"));
     let out = sync::sync(ctx, &entry, Resolution::Auto, Trigger::SyncNow)?;
     // Its line is in the cloud now, for the others to come to.
     if let (Some(line), false) = (line, with.is_empty()) {
         if let Some(path) = cloud.line_path(key)? {
-            let left = |v: &CardVersion| v.choice.as_ref().and_then(|c| c.left.clone());
-            let choices: Vec<SyncChoice> = with.iter().map(|v| choice(named(v), Some(&path), from.clone(), left(v))).collect();
+            let choices: Vec<SyncChoice> = with.iter().map(|v| choice(named(v), Some(&path), from.clone())).collect();
             cloud.set_sync(&line.place.game, &choices, &[])?;
         }
     }
@@ -542,7 +539,7 @@ pub(crate) fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, launching: boo
                         log(format!("{key}: could not note the folders on the line: {e:#}"));
                     }
                 }
-                go(cloud, key, Way::from(&s), Some(set.at), |declined| declined.retain(|d| d != &s.def))?
+                go(&h, Way::from(&s), Some(set.at), |declined| declined.retain(|d| d != &s.def))?
             }
             // Not known yet: there are no saves to compare on one side.
             Ok(s) if s.fit == Fit::NeedsSaves => return Ok(false),
@@ -558,9 +555,7 @@ pub(crate) fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, launching: boo
         },
         None => {
             let def = h.line.as_ref().and_then(|l| l.line.def.clone());
-            let entry = go(cloud, key, h.own_way()?, Some(set.at), |declined| decline(declined, def))?;
-            sync::resume(cloud, key, set.left.as_deref())?;
-            entry
+            go_back(&h, Some(set.at), def)?
         }
     };
     if covered {
@@ -579,9 +574,7 @@ pub(crate) fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, launching: boo
 /// The line this version's devices sync on, for a game that kept a line of
 /// this device's own ([`sync::use_line`]): the game follows it from here on.
 pub(crate) fn rejoin(ctx: &Ctx, game: &GameEntry) -> Result<GameEntry> {
-    let cloud = ctx.cloud()?;
-    let key = game.key.as_str();
-    let h = Here::look(cloud, game)?;
+    let h = Here::look(ctx.cloud()?, game)?;
     let at = h.me().and_then(|v| v.choice.as_ref()).map(|c| c.at);
     let own = h.me().and_then(|v| v.own.as_ref());
     let there = join::target(&ctx.cfg, game, &h.versions, h.me());
@@ -597,7 +590,7 @@ pub(crate) fn rejoin(ctx: &Ctx, game: &GameEntry) -> Result<GameEntry> {
         None if game.bind.is_empty() => Way { record: game.record.clone(), line: library::MAIN_LINE.to_string(), bind: Vec::new() },
         None => h.own_way()?,
     };
-    go(cloud, key, way, at, |_| {})
+    go(&h, way, at, |_| {})
 }
 
 // ------------------------------------------------------------------- the row

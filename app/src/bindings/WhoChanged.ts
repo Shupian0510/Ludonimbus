@@ -4,4 +4,4 @@
  * Who changed the saves a question is about since they were the same: what
  * its user is told besides the two that are shown.
  */
-export type WhoChanged = "both" | "cloud" | "unknown";
+export type WhoChanged = "both" | "cloud" | "anew" | "unknown";

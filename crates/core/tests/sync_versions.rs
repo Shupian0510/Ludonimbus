@@ -388,6 +388,9 @@ fn versions_sync_with_each_other() {
     held_back_on_the_way(&tmp.path().join("8"));
     played_on_the_way(&tmp.path().join("9"));
     not_joined_while_a_version_waits(&tmp.path().join("10"));
+    off_before_the_answer(&tmp.path().join("11"));
+    chosen_there_since(&tmp.path().join("12"));
+    off_for_the_first_time(&tmp.path().join("13"));
 }
 
 /// One title in two emulators: on by default, off and on again for every
@@ -588,6 +591,27 @@ fn a_player_of_a_switch(root: &Path) {
     assert_eq!(r1.line(), e1.line());
     assert_ne!(r1.line(), ann.line());
     assert_eq!(r1.switches(), [on("emu:eden", &["E1"]), off("console:switch", &["Ann's Switch"])]);
+
+    // On and off again, off from an Eden that came in between. It never was on the
+    // line it goes back to, where somebody else's save is: it is asked, and so is
+    // Ryujinx, which comes along.
+    in_step(e1.turn("console:switch", true).unwrap());
+    ann.play("switch 4");
+    uploaded(ann.sync());
+    let e2 = Device::new(root, &store, "E2", "sky-eden-2", In::Eden);
+    pulled(e2.launch());
+    pulled(r1.later());
+    assert_eq!([&e2, &r1].map(|d| (d.read(), d.line())), [(); 2].map(|_| ("switch 4".to_string(), ann.line())));
+    asked(e2.turn("console:switch", false).unwrap());
+    asked(r1.later());
+    assert_eq!([&e2, &r1].map(|d| d.read()), ["switch 4"; 2]);
+    assert_eq!((r1.line(), r1.line() == ann.line()), (e2.line(), false));
+
+    // Back on its own line Ryujinx goes on from there: it was at the newest version
+    // when it left, and what it has came after that, over two other lines.
+    uploaded(r1.turn("emu:eden", false).unwrap());
+    assert!(![ann.line(), e2.line()].contains(&r1.line()));
+    assert_eq!(r1.read(), "switch 4");
 }
 
 #[track_caller]
@@ -897,4 +921,129 @@ fn not_joined_while_a_version_waits(root: &Path) {
     assert!(matches!(r10.sync(), Outcome::UpToDate));
     assert!(r10.entry().bind.is_empty());
     assert_eq!(r10.read(), "ryujinx day 1");
+}
+
+/// R1 is back on Eden's line and took what that has. The newest version of the
+/// line that Ryujinx had for itself is from before that, and R3 is still there.
+/// R2 comes to it next.
+fn back_on_one_line(root: &Path) -> (Device, Device, Device, Device) {
+    let store = Logged::default();
+    let e1 = Device::new(root, &store, "E1", "sky", In::Eden);
+    e1.play("day 1");
+    uploaded(e1.sync());
+    let r1 = Device::new(root, &store, "R1", "sky-2", In::Ryujinx);
+    pulled(r1.launch());
+    r1.turn("emu:eden", false).unwrap();
+    r1.play("ryujinx 2");
+    uploaded(r1.sync());
+    let r3 = Device::new(root, &store, "R3", "sky-4", In::Ryujinx);
+    pulled(r3.launch());
+    assert_eq!((r3.read(), r3.line()), ("ryujinx 2".to_string(), r1.line()));
+    e1.play("eden 2");
+    uploaded(e1.sync());
+    asked(r1.turn("emu:eden", true).unwrap());
+    pulled(r1.sync_as(Resolution::UseCloud(None), Trigger::SyncNow));
+    assert_eq!(r1.line(), e1.line());
+    let r2 = Device::new(root, &store, "R2", "sky-3", In::Ryujinx);
+    (e1, r1, r2, r3)
+}
+
+/// Off on a device of which nothing says that what it has came after the newest
+/// version of the line it goes back to: the user began the game anew there, it first
+/// synced when the two were on, or somebody went on there since. So they are asked
+/// there as well, and until they answer the other devices keep what they have: R3,
+/// still on that line, and R4, on the line this one leaves. What did come after it
+/// goes up there without a question: R1 was at that version when the two were turned
+/// on.
+fn off_before_the_answer(root: &Path) {
+    let begun = ["begun anew", "begun anew, waits"];
+    let on_r1 = ["took it", "played on", "took it, R3 played on"];
+    for (n, before) in begun.into_iter().chain(on_r1).chain(["asked", "asked, played on", "came later"]).enumerate() {
+        let root = root.join(n.to_string());
+        let (_, r1, r2, r3) = back_on_one_line(&root);
+        let r4 = Device::new(&root, &r1.store, "R4", "sky-5", In::Ryujinx);
+        pulled(r4.launch());
+        let here = if begun.contains(&before) {
+            fs::remove_file(r1.saves().join("save.bin")).unwrap();
+            r1.activate();
+            sync::play_without(&r1.key).unwrap();
+            r1.play(before);
+            if before.ends_with("waits") {
+                pause::pause().unwrap();
+                assert!(matches!(r1.sync_as(Resolution::Auto, Trigger::AutoExit), Outcome::Queued { .. }));
+                pause::resume().unwrap();
+            }
+            &r1
+        } else if on_r1.contains(&before) {
+            match before {
+                "played on" => r1.play(before),
+                "took it, R3 played on" => {
+                    r3.play("ryujinx 3");
+                    uploaded(r3.sync());
+                }
+                _ => {}
+            }
+            &r1
+        } else {
+            r2.play("from nowhere");
+            asked(r2.sync());
+            match before {
+                "came later" => drop(pulled(r2.sync_as(Resolution::UseCloud(None), Trigger::SyncNow))),
+                "asked, played on" => r2.play(before),
+                _ => {}
+            }
+            &r2
+        };
+        let (has, there) = (here.read(), r3.read());
+        let out = here.turn("emu:eden", false).unwrap();
+        assert_eq!((here.line(), here.read()), (r3.line(), has.clone()), "{before}");
+        if ["took it", "played on"].contains(&before) {
+            assert!(matches!(out, Outcome::Uploaded { .. }), "{before}: {out:?}");
+            // R4 was no further than R1 on the line they leave.
+            assert!(matches!(r4.later(), Outcome::UpToDate | Outcome::Pulled { .. }), "{before}");
+        } else {
+            assert!(matches!(out, Outcome::Conflict { .. }), "{before}: {out:?}");
+            in_step(r3.later());
+            asked(r4.later());
+            assert_eq!([&r3, &r4].map(|d| d.read()), [there, "eden 2".to_string()], "{before}");
+            uploaded(here.sync_as(Resolution::UseLocal(None), Trigger::SyncNow));
+        }
+        pulled(r3.later());
+        assert_eq!(r3.read(), has, "{before}");
+    }
+}
+
+/// The version has no line of its own yet. One begins with what the device has that
+/// turns the two off, and the others with that version come along: they were at an
+/// older one of the line they all leave, so nothing is asked there.
+fn off_for_the_first_time(root: &Path) {
+    let store = Logged::default();
+    let e1 = Device::new(root, &store, "E1", "sky", In::Eden);
+    e1.play("day 1");
+    uploaded(e1.sync());
+    let (r1, r2) = (Device::new(root, &store, "R1", "sky-2", In::Ryujinx), Device::new(root, &store, "R2", "sky-3", In::Ryujinx));
+    pulled(r1.launch());
+    pulled(r2.launch());
+    r1.play("ryujinx 2");
+    uploaded(r1.turn("emu:eden", false).unwrap());
+    pulled(r2.later());
+    assert_eq!((r2.line(), r2.read()), (r1.line(), "ryujinx 2".to_string()));
+    in_step(e1.later());
+    assert_eq!(e1.read(), "day 1");
+}
+
+/// R2 turned the two off, was asked and kept what the line has. That is the version
+/// R1 was at when it left the line, and still the newest one. But R2 gave up for it
+/// what R1 has, so R1 is asked when it comes back too, instead of putting that over it.
+fn chosen_there_since(root: &Path) {
+    let (_, r1, r2, r3) = back_on_one_line(root);
+    pulled(r2.launch());
+    asked(r2.turn("emu:eden", false).unwrap());
+    pulled(r2.sync_as(Resolution::UseCloud(None), Trigger::SyncNow));
+    asked(r1.later());
+    assert_eq!([&r1, &r2, &r3].map(|d| d.read()), ["eden 2", "ryujinx 2", "ryujinx 2"]);
+    in_step(r3.sync());
+    uploaded(r1.sync_as(Resolution::UseLocal(None), Trigger::SyncNow));
+    pulled(r2.sync());
+    assert_eq!((r2.line(), r2.read()), (r1.line(), "eden 2".to_string()));
 }

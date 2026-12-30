@@ -336,14 +336,12 @@ struct Compared {
     /// What the saves here are now, where one of them has just read them
     /// ([`Outcome::saves_here`]).
     saves: Option<String>,
-    /// There are none here, and the user starts anew without the cloud's.
-    anew: bool,
 }
 
 impl Compared {
     fn ended(key: &str, last: Option<Result<Outcome>>, asked: Option<String>) -> Compared {
         let saves = last.as_ref().and_then(|l| l.as_ref().ok()).and_then(|out| out.saves_here(key));
-        Compared { last, asked, saves, anew: false }
+        Compared { last, asked, saves }
     }
 }
 
@@ -383,7 +381,7 @@ fn ask_until_settled(
                 return None;
             }
             log(format!("{key}: {} of {} stays in the cloud, as the user chose", two.cloud.id, two.cloud.device_name));
-            return Some(Compared { anew: true, ..Compared::ended(key, sync::play_without(key).err().map(Err), asked) });
+            return Some(Compared::ended(key, sync::play_without(key).err().map(Err), asked));
         };
         why = match sync(Sync::Once(res)) {
             Some(Ok(Outcome::Changed { cloud, local })) => {
@@ -412,8 +410,9 @@ fn local_time(at: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 /// What the user is told besides the two saves: why they are asked again, and
-/// that nobody can tell how the two came to differ, or which device's older
-/// Ludonimbus is why. That device may be up to date by now.
+/// that they chose to play without the cloud's, or that nobody can tell how the
+/// two came to differ, or which device's older Ludonimbus is why. That device may
+/// be up to date by now.
 fn why_asked(why: Why, who_changed: WhoChanged, older_app: Option<&str>) -> Vec<String> {
     let again = match why {
         Why::First => None,
@@ -432,9 +431,12 @@ fn why_asked(why: Why, who_changed: WhoChanged, older_app: Option<&str>) -> Vec<
             "{device} made saves with an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Update Ludonimbus on {device} if you haven't yet."
         )
     });
-    let cant_tell = (who_changed == WhoChanged::Unknown && older.is_none())
-        .then(|| tr!("看不出一份是不是接着另一份玩的。", "Nobody can tell whether one of these went on from the other."));
-    again.into_iter().chain(older).chain(cant_tell).collect()
+    let how = match who_changed {
+        WhoChanged::Anew => Some(tr!("之前启动时你选了「不用存档，直接玩」。", "You chose \"Play without saves\" at an earlier launch.")),
+        WhoChanged::Unknown if older.is_none() => Some(tr!("看不出一份是不是接着另一份玩的。", "Nobody can tell whether one of these went on from the other.")),
+        _ => None,
+    };
+    again.into_iter().chain(older).chain(how).collect()
 }
 
 /// What a window about saves here that differ from the cloud's is called.
@@ -442,7 +444,7 @@ fn title_of(who_changed: WhoChanged) -> String {
     match who_changed {
         WhoChanged::Both => tr!("Ludonimbus · 存档冲突", "Ludonimbus · Save conflict"),
         WhoChanged::Cloud => tr!("Ludonimbus · 云端有几份不同的进度", "Ludonimbus · Different saves in the cloud"),
-        WhoChanged::Unknown => tr!("Ludonimbus · 两边的存档不一样", "Ludonimbus · The saves differ"),
+        WhoChanged::Anew | WhoChanged::Unknown => tr!("Ludonimbus · 两边的存档不一样", "Ludonimbus · The saves differ"),
     }
 }
 
@@ -487,7 +489,9 @@ fn ask_which(game: &GameEntry, two: &TwoSaves, why: Why) -> Choice {
                 tr!("「{}」的存档在本机和云端都有新的改动。", "Both this PC and the cloud have new changes to the saves of \"{}\".", game.name)
             }
             WhoChanged::Cloud => only_theirs(game),
-            WhoChanged::Unknown => tr!("「{}」的存档在本机和云端不一样。", "The saves of \"{}\" on this PC and in the cloud differ.", game.name),
+            WhoChanged::Anew | WhoChanged::Unknown => {
+                tr!("「{}」的存档在本机和云端不一样。", "The saves of \"{}\" on this PC and in the cloud differ.", game.name)
+            }
         };
         tr!(
             "{differ}\n\n{there}\n本机：最后写入 {}（{} 个文件，{}）\n\n请选择这次要使用哪一份。没选的那份也会留在「存档」里，随时可以设回去。",
@@ -1438,11 +1442,10 @@ fn run(args: &[String]) -> Result<i32> {
     if game.backup_only() {
         log(format!("{key}: Steam Cloud keeps this game's saves; no sync before launch"));
     }
-    // The cloud's version the user was asked about last.
-    let mut asked_about = None;
+    // The cloud's version the user was asked about last, now or before this launch.
+    let mut asked_about = ludonimbus_core::state::game(&key).conflict.map(|c| c.cloud_id);
     // What the saves are as the game starts, once the sync before has read them.
     let mut read = None;
-    let mut began_anew = false;
     if game.auto_sync && !game.backup_only() {
         let budget = Duration::from_secs(ctx.cfg.launch_wait_secs);
         let mut notice = |phase| download_notice(&game, phase);
@@ -1466,13 +1469,13 @@ fn run(args: &[String]) -> Result<i32> {
             true => Choice::Cancel,
             false => ask_which(&game, two, why),
         };
-        let Some(Compared { last, asked, saves, anew }) = ask_until_settled(&key, first, &mut ask, &mut sync) else { return Ok(0) };
+        let Some(Compared { last, asked, saves }) = ask_until_settled(&key, first, &mut ask, &mut sync) else { return Ok(0) };
         if stopped_before_launch(&key) {
             return Ok(0);
         }
-        (read, began_anew) = (saves, anew);
+        read = saves;
         let ask_more = asked.is_none();
-        asked_about = asked;
+        asked_about = asked.or(asked_about);
         match last {
             None => {}
             Some(Ok(out)) => {
@@ -1608,10 +1611,9 @@ fn run(args: &[String]) -> Result<i32> {
                 log(format!("{key}: post-exit conflict"));
                 let (name, device) = (&game.name, &cloud.device_name);
                 // The user started without it, or didn't hear of it: the cloud
-                // couldn't be reached then, or has several newest ones.
+                // couldn't be reached then, or has several newest ones. The clock of
+                // that device may be ahead.
                 let from_before = asked_about.as_ref() == Some(&cloud.id) || since.is_some_and(|since| cloud.created_at < since);
-                // Nobody has to guess what this session went on from.
-                let who_changed = if began_anew { WhoChanged::Both } else { who_changed };
                 let happened = match who_changed {
                     // Nothing was saved while playing.
                     WhoChanged::Cloud => only_theirs(&game),
@@ -1619,11 +1621,11 @@ fn run(args: &[String]) -> Result<i32> {
                         "「{name}」这里的存档和云端来自 {device} 的那份不一样，看不出一份是不是接着另一份玩的。\n\n两份存档都已保存到云端。",
                         "The saves of \"{name}\" here and the ones from {device} in the cloud differ, and nobody can tell whether one went on from the other.\n\nBoth are kept in the cloud."
                     ),
-                    WhoChanged::Both if from_before => tr!(
-                        "「{name}」这次玩出来的存档，和 {device} 在这次启动前存的那份，是两份不同的进度，都已保存到云端。",
-                        "What you just played in \"{name}\" and the saves {device} made before this launch are different progress. Both are kept in the cloud."
+                    WhoChanged::Both | WhoChanged::Anew if from_before => tr!(
+                        "「{name}」这里的存档，和 {device} 在这次启动前存的那份，是两份不同的进度，都已保存到云端。",
+                        "The saves of \"{name}\" here and the ones {device} made before this launch are different progress. Both are kept in the cloud."
                     ),
-                    WhoChanged::Both => tr!(
+                    WhoChanged::Both | WhoChanged::Anew => tr!(
                         "玩游戏期间，{device} 也上传了「{name}」的新存档。\n\n两份存档都已保存到云端。",
                         "While you were playing, {device} also uploaded new saves of \"{name}\".\n\nBoth are kept in the cloud."
                     ),
@@ -2176,7 +2178,7 @@ mod tests {
 
     #[test]
     fn a_question_says_why_it_is_asked() {
-        use WhoChanged::{Both, Cloud, Unknown};
+        use WhoChanged::{Anew, Both, Cloud, Unknown};
         for who in [Both, Cloud] {
             assert!(why_asked(Why::First, who, None).is_empty());
             for why in [Why::ChangedMeanwhile, Why::OneMore] {
@@ -2190,5 +2192,9 @@ mod tests {
         assert_eq!(notes[1].matches("Deck").count(), 2, "{notes:?}");
         // No device can help it: that nobody can tell is said, and no more.
         assert_eq!((why_asked(Why::First, Unknown, None).len(), why_asked(Why::OneMore, Unknown, None).len()), (1, 2));
+        // The user knows, and is reminded of what they chose.
+        let anew = why_asked(Why::First, Anew, None);
+        assert!(anew.len() == 1 && anew != why_asked(Why::First, Unknown, None), "{anew:?}");
+        assert_eq!((why_asked(Why::OneMore, Anew, None).len(), title_of(Anew)), (2, title_of(Unknown)));
     }
 }

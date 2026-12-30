@@ -6,7 +6,7 @@
 //! the queue on top ([`with_queue`]). Uploading what waits is the next part,
 //! `publish`.
 
-use super::watched::{base_unread, left_unseen, seen_before, Seen};
+use super::watched::{base_unread, left_unseen, note_beside, seen_before, Seen};
 use super::{base_vv, log, note_synced, platform, remember_base, there_before, Ctx, COMMENT};
 use crate::cloud::decide;
 use crate::cloud::known::Known;
@@ -696,7 +696,12 @@ fn note_made(g: &mut GameState, m: &Manifest, left_out: &[String]) {
         There { line: there.line.and(&m.device_id, m.vv.get(&m.device_id)), beside: there.beside, ..There::default() }
     });
     let is_over_others = m.vv.iter().any(|(device, n)| device != m.device_id && n > g.last_synced_vv.get(device));
+    // Made at no version, or on one that was: nobody has settled those yet. Whether
+    // the line has a place for the first is told as it goes up.
+    let unsettled = g.last_synced_id.is_some() && g.came.own.is_some() && !is_over_others;
+    let came = (unsettled || m.extra.contains_key(NO_BASE)).then(|| g.came.made_into(&m.id));
     note_synced(g, &at(m), &m.device_name, &m.device_id, left_out);
+    g.came = came.unwrap_or_default();
     if let Some(past) = past {
         g.past = past;
         g.there.over_news = (!is_over_others).then_some(false);
@@ -764,7 +769,7 @@ pub(super) fn catch_up(key: &str) -> Result<()> {
 /// went on meanwhile.
 pub(super) fn sent_from_here(key: &str, m: &Manifest, left_out: &[String]) -> Result<()> {
     if m.is_side() {
-        return Ok(());
+        return state::update_game(key, |g| note_beside(g, m));
     }
     remember_base(key, Some(m));
     state::update_game(key, |g| note_made(g, m, left_out))
@@ -788,7 +793,10 @@ pub(super) fn queue_aside(key: &str, dir: &Path, m: &Manifest, left_out: &[Strin
     }
     moment::rename(dir.join(&manifest), queue.join(&manifest))?;
     match m.is_side() {
-        true => state::update_game(key, |g| waits(g, &m.id)),
+        true => state::update_game(key, |g| {
+            waits(g, &m.id);
+            note_beside(g, m);
+        }),
         false => made_here(key, m, left_out),
     }
 }
@@ -945,6 +953,7 @@ pub(super) fn stage_local(ctx: &Ctx, game: &GameEntry, place: &Place, view: &Lin
     match shot.side {
         true => state::update_game(&game.key, |g| {
             waits(g, &manifest.id);
+            note_beside(g, &manifest);
             // Put there by this device: no news of another.
             g.there.beside.iter_mut().for_each(|there| there.extend([manifest.id.clone()]));
         })?,
@@ -1119,6 +1128,7 @@ pub fn queue_files_carrying(line: &OpenLine, f: &Foreign, carried: &[FileRef]) -
 mod tests {
     use super::*;
     use crate::cloud::lineage;
+    use crate::state::Came;
 
     /// A version made aside waits nowhere and isn't noted. Once it went
     /// up this device is at it; when it waits after all, it is in the queue
@@ -1168,6 +1178,14 @@ mod tests {
         wanted.pending.push(beside.id.clone());
         assert_eq!(said(&state::game("g")), said(&wanted));
         assert_eq!(queued("g").unwrap().len(), 2);
+        // At no version it knows by those which ones are of its own progress.
+        state::update_game("g", |g| *g = GameState { came: Came::begun(), ..GameState::default() }).unwrap();
+        let (sent, waits) = (Manifest { side: true, ..version(5) }, Manifest { side: true, ..version(5) });
+        sent_from_here("g", &sent, &[]).unwrap();
+        saves::stage(&waits, &[], &dir).unwrap();
+        queue_aside("g", &dir, &waits, &[]).unwrap();
+        assert_eq!(state::game("g").came.kept, [sent.id, waits.id]);
+        state::update_game("g", |g| *g = wanted.clone()).unwrap();
 
         // One whose manifest can't get into the queue (a folder has its name
         // there) isn't noted either: the saves here are still to be uploaded.
@@ -1217,6 +1235,30 @@ mod tests {
         let restored = Manifest { trigger: Trigger::Restore.as_str().into(), ..played };
         assert_eq!(noted(restored.clone()), (There::default(), None));
         assert_eq!(noted(Manifest { content_hash: base.content_hash.clone(), ..restored }), (There::default(), None));
+    }
+
+    /// Progress of this device's own is that until the user has chosen it over what
+    /// others made, whatever versions are made of it. The first on a line has nobody
+    /// to be chosen over.
+    #[test]
+    fn versions_of_progress_that_nobody_has_settled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path());
+        let noted = |st: &GameState, others: u64, no_base: bool| {
+            let mut m = Manifest { id: "d2".into(), device_id: "d".into(), vv: Vv::next([&Vv::legacy("b", others)], "d", 1), ..Manifest::default() };
+            m.extra.extend(no_base.then(|| (NO_BASE.to_string(), true.into())));
+            state::update_game("g", |g| *g = st.clone()).unwrap();
+            sent_from_here("g", &m, &[]).unwrap();
+            state::game("g").came
+        };
+        let begun = GameState { came: Came::begun(), ..GameState::default() };
+        let settled = Came::default();
+        assert_eq!((noted(&begun, 0, false), noted(&begun, 0, true)), (settled.clone(), Came::begun().made_into("d2")));
+        let at_one = GameState { came: Came::begun().made_into("d1"), last_synced_id: Some("d1".into()), ..GameState::default() };
+        assert_eq!((noted(&at_one, 0, false), noted(&at_one, 1, false)), (Came::begun().made_into("d2"), settled.clone()));
+        let nobodys = GameState { came: settled.clone(), ..at_one };
+        assert_eq!((noted(&nobodys, 0, false), noted(&nobodys, 1, false)), (settled.clone(), settled));
     }
 
     /// What a version that waits says of what is in it is completed by the

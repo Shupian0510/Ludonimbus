@@ -176,6 +176,27 @@ impl There {
     }
 }
 
+/// The version this device was at when the game left a line. What is here came after
+/// it since, or in its place.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LeftAt {
+    pub id: String,
+    /// What there was in that line then.
+    pub there: There,
+}
+
+impl LeftAt {
+    /// Whether `line` is as it was left: that version is the newest one, and nobody
+    /// did anything there since. A user may have chosen it over what this device has
+    /// by now, and only the copy beside the history says so.
+    pub fn is_newest(&self, line: &LineView) -> bool {
+        let usable = line.usable();
+        let newest: Vec<&str> = usable.head_entries().map(|h| h.id.as_str()).collect();
+        newest == [self.id.as_str()] && self.there.has_all(&line.there())
+    }
+}
+
 /// What is in a version, as far as it can be looked up.
 #[derive(Default)]
 struct Inside<'a> {
@@ -233,6 +254,15 @@ impl LineView {
         let inside = self.inside([id]);
         let mut these = self.history().filter(|s| !content_hash.is_empty() && s.content_hash == content_hash).peekable();
         these.peek().is_some() && these.all(|s| inside.has(s)) && kept.iter().all(|id| inside.ids.contains(id.as_str()))
+    }
+
+    /// The same of saves that a device knows to be progress of its own, whatever else
+    /// has the same contents: it `kept` versions of them itself, and those are in
+    /// `id`. Somebody saw them next to another one then, and chose.
+    pub fn has_kept(&self, id: &str, kept: &[String]) -> bool {
+        let inside = self.inside([id]);
+        let is_in = |id: &String| inside.ids.contains(id.as_str()) || self.history().any(|s| s.id == *id && inside.has(s));
+        !kept.is_empty() && kept.iter().all(is_in)
     }
 
     /// Those with these saves that `device` put beside the history: its own progress,
@@ -857,6 +887,33 @@ pub(crate) mod tests {
         assert_eq!((has("c2", "d"), has("c2", "a"), has("e2", "d")), (false, true, true));
         // Also when the user deleted it from there.
         assert_eq!((kept(&l.let_go(&["d1"]), "d", "d1"), kept(&l.forget(&["d1"]), "d", "d1")), ("d1".into(), String::new()));
+    }
+
+    /// Of what a device knows to be its own, by what it made of that: each of those,
+    /// also one that has a place in the history.
+    #[test]
+    fn saves_a_device_knows_to_be_its_own() {
+        let l = line(&["a1", "d1 on a1 beside like a1", "d2", "a2 on a1 over d2", "e1 on d1 over a2 like a1 restored", "e2 on e1"]);
+        let has = |id: &str, kept: &[&str]| l.has_kept(id, &kept.iter().map(|id| id.to_string()).collect::<Vec<_>>());
+        assert_eq!((has("a2", &[]), has("a2", &["d1"]), has("a2", &["d2"])), (false, false, true));
+        assert_eq!((has("e2", &["d1"]), has("e2", &["d1", "d2"]), has("a2", &["d1", "d2"])), (true, true, false));
+        assert!(!has("e2", &["d9"]), "one nobody has any more");
+    }
+
+    /// A line is as a device left it while what that was at is the newest version, and
+    /// nothing came since: nor beside the history, where a user may have put what they
+    /// gave up for that one.
+    #[test]
+    fn a_line_that_is_as_it_was_left() {
+        let is_newest = |id: &str, there: &str, versions: &[&str]| {
+            let l = line(versions);
+            LeftAt { id: id.into(), there: l.there_at(there) }.is_newest(&l)
+        };
+        assert!(is_newest("a2", "a2", &["a1", "a2 on a1"]) && is_newest("a2", "a2", &["a1", "b1 beside on a1", "a2 on a1"]));
+        assert!(!is_newest("a1", "a2", &["a1", "a2 on a1"]), "it knew that there was a newer one");
+        assert!(!is_newest("a1", "b1", &["a1", "b1"]), "or another one");
+        assert!(!is_newest("a1", "a1", &["a1", "b1 on a1"]) && !is_newest("a1", "a1", &["a1", "b1 beside on a1"]));
+        assert!(!is_newest("a1", "b1", &["a1", "b1 on a1 like a1 restored"]), "one with the very same saves is another one");
     }
 
     /// The saves "x" were played on a device that was in step when `there` was the

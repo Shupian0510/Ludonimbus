@@ -38,6 +38,7 @@ pub const NONE_HERE: &str = "This PC has no saves of \"Fake Game\"; the cloud do
 pub const NOTHING_NEW: &str = "The cloud has several saves of \"Fake Game\" that differ, and there is no new progress on this PC.";
 pub const BOTH_CHANGED: &str = "Both this PC and the cloud have new changes to the saves of \"Fake Game\".";
 pub const CANT_TELL: &str = "Nobody can tell whether one of these went on from the other.";
+pub const BEGUN_ANEW: &str = "You chose \"Play without saves\" at an earlier launch.";
 pub const FAILED: &str = "Syncing saves before launch failed";
 
 /// The app: it keeps what it is to show, and whether the game had started by
@@ -255,6 +256,11 @@ impl Pc {
         self.versions().iter().any(|v| v.device_name == name && v.total_size == text.len() as u64)
     }
 
+    /// Whether the cloud has one with it, whoever made that.
+    pub fn has_version_with(&self, text: &str) -> bool {
+        self.versions().iter().any(|v| v.total_size == text.len() as u64)
+    }
+
     /// `script` runs while the user reads what they are asked first.
     pub fn while_they_choose(&self, script: &str) {
         fs::write(self.here.join("meanwhile"), script).unwrap();
@@ -334,7 +340,8 @@ impl Launch {
 
 /// The one of the texts above that `shown` has.
 pub fn which(shown: &Request) -> &'static str {
-    let all: Vec<_> = [NONE_HERE, NOTHING_NEW, BOTH_CHANGED, CANT_TELL, FAILED].into_iter().filter(|t| shown.text.contains(t)).collect();
+    let texts = [NONE_HERE, NOTHING_NEW, BOTH_CHANGED, BEGUN_ANEW, CANT_TELL, FAILED];
+    let all: Vec<_> = texts.into_iter().filter(|t| shown.text.contains(t)).collect();
     let [one] = all[..] else { panic!("{all:?} in {}: {}", shown.title, shown.text) };
     one
 }
@@ -357,6 +364,13 @@ impl Cloud {
 
     pub fn folder(&self) -> PathBuf {
         self.tmp.path().join("cloud")
+    }
+
+    /// It can't be reached from now on, until this script brings it back.
+    pub fn goes_away(&self) -> String {
+        let (folder, away) = (self.folder(), self.folder().with_extension("away"));
+        fs::rename(&folder, &away).unwrap();
+        format!("mv '{}' '{}'", away.display(), folder.display())
     }
 
     /// A device named `name`, which has the game and "the first" as its save.

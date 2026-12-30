@@ -1029,9 +1029,8 @@ pub fn remove(key: &str) -> Result<()> {
     // saves played after the game is added again look like a version the
     // cloud has already.
     crate::state::update(|s| {
-        let counter = s.games.remove(key).map(|g| g.counter).unwrap_or_default();
-        if counter > 0 {
-            s.games.insert(key.to_string(), crate::state::GameState { counter, ..Default::default() });
+        if let Some(left) = s.games.remove(key).and_then(crate::state::GameState::once_removed) {
+            s.games.insert(key.to_string(), left);
         }
     })
 }
