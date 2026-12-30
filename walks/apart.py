@@ -180,7 +180,10 @@ BACK111 = os.environ.get("BACK111", "1") not in ("", "0")          # a version t
 SLEPT111 = os.environ.get("SLEPT111", "all")
 SLEPTBACK = os.environ.get("SLEPTBACK", "1")    # for the judge: a user on another device of Steam's went back to older saves, that isn't uploaded yet, and Steam put these in while this one slept, unseen. Nobody can know it (written down in 2.8): not wrong. "always": also when it is uploaded by the time these go up
 UNTOLD = os.environ.get("UNTOLD", "1")          # for the judge: what was given up on a device that has told nobody of it yet doesn't come along when its saves are carried elsewhere by hand
-GIVENUP = os.environ.get("GIVENUP", "look scar").split()      # what somebody has put in the place of the very contents this session starts from, though these contents had been there before: his device may be one of Steam's, and what he has played on from them is what Steam puts in. "look": such a version counts as what Steam may put in (put_in). "scar": the start counts as chosen over it (level)
+COPIES = os.environ.get("COPIES", "1")          # what has turned up since a device's last session counts as what Steam may have put in while it slept, whatever its contents are: somebody may have gone back to older saves, and what he has played on from them is what Steam puts in
+                                                # (put_in). What the start was chosen over (level) isn't counted when its contents are only a copy of something older, unless somebody has put that in the place of the very contents this session starts from: without this exemption two of Steam's
+                                                # by turns are asked 43.7 times a month instead of 9.7. "": the exemption in both places (the wording until 30 December, 07:46); "place": in both places but for those put in their place (07:46 to 08:40)
+PARALLEL = os.environ.get("PARALLEL", "1")      # another of the newest, that has turned up since this device's last session, lies beside the start: then a session that slept doesn't say that it goes on from the start (30 December, 08:14). "short": and says nothing of what had been there before it either
 NEARSTEAM = os.environ.get("NEARSTEAM", "all")      # step 8: what Steam may put in while a device sleeps, beside what was newest next to the start: "all" that has turned up since its last session and that the start doesn't hold, whoever's it is. "add": only of devices that Steam keeps ("said": by what each version says, not by whose the device is now). "only", "onlyall": without what was newest
 if NEARSTEAM == "none": NEARSTEAM = ""
 STEAMREC = os.environ.get("STEAMREC", "also")       # a device that Steam keeps has the contents of an older version only: the names are noted, and what is in the cloud, but not that it is at that one ("newest": nothing is noted, as in step 2; "all": that it is at that one;
@@ -189,6 +192,11 @@ if RULES == "noted": STEAMREC = "all"
 if RULES == "laid": TOOK = ""
 if RULES in ("narrow", "tops"): NEARSTEAM = ""        # without the fourth step of what Steam may have put in while the device slept (from step 8 on); without the second one only that shows
 if RULES == "label": NEARSTEAM = "said"                 # only what each version says of whose its device was then, not whose it is by now
+if RULES == "givenup": COPIES = ""
+if RULES == "parallel": PARALLEL = ""
+if RULES == "wokefirst": WOKEFIRST = ""
+if RULES == "asideused": ASIDEUSED = False
+if RULES == "back111": BACK111 = False
 if RULES == "told111": CHOSEN111 = SLEPT111 = ""        # what a 1.1.1 names is believed
 if RULES == "kept111": CHOSEN111 = ""; SLEPT111 = "1"   # ... unless the device slept: taken for played on from what it names, also when its user was asked and kept what was there
 if RULES == "slept111": SLEPT111 = ""                   # ... unless it can be seen that its user was asked
@@ -655,7 +663,15 @@ def level(w, d, lines, knows=None, had=NONE):
         d["scar"] = d["start"].difference(*[seen_before(w, int(x[1:])) for x in d["me"]])
         if SCAR == "new":                                           # only what is news to this device since its last session here: Steam puts in nothing older
             old = d["past"].union(d["me"], *[seen_before(w, int(x[1:])) for x in d["me"]]); like = {v[1] for i, v in w.v.items() if f"#{i}" in old}
-            d["scar"] = F(x for x in d["scar"] - old if x[0] == "#" and not (x[1:].isdigit() and int(x[1:]) in w.v and w.v[int(x[1:])][1] in like and not ("scar" in GIVENUP and in_its_place(w, int(x[1:]), d["marks"], w.v))))
+            d["scar"] = F(x for x in d["scar"] - old if x[0] == "#" and not (x[1:].isdigit() and int(x[1:]) in w.v and w.v[int(x[1:])][1] in like and not (COPIES and in_its_place(w, int(x[1:]), d["marks"], w.v, d["me"]))))
+def lies_beside(w, d, u):
+    """The start (or something with the same contents) is one of the newest, and beside it lies another one that has turned up since this device's last session here began. Then nobody can say which of them a session goes
+    on from in which Steam may have put something in; and whoever says that he goes on from the start goes over it unasked. What the other one holds doesn't matter: this device has never seen it, so its user is asked in any case."""
+    hs = w.heads(u); return bool(PARALLEL and NEARSTEAM and d["base"]) and any(w.v[h][1] == d["base"] for h in hs) and any(w.v[h][1] != d["base"] and f"#{h}" not in d["past"] for h in hs)
+def originals(w, d, all_):
+    """The numbers of the start itself: those it is known by, else the ones with its contents that say of no other of these that they have seen it."""
+    those = {i: w.v[i][2] for i in all_ if w.v[i][1] == d["base"]}
+    return d["me"] or F(f"#{i}" for i, k in those.items() if not k & {f"#{j}" for j in those if j != i})
 def put_in(w, n, d, all_):
     """What Steam may have put in while this device slept, so what was there then doesn't count as there before (step 8). Beside what was newest next to the start (d["near"], since step 2):
     whatever has turned up since this one's last session here began and that the start doesn't hold, whoever has uploaded it, also when it isn't the newest any more or somebody has given it
@@ -665,11 +681,11 @@ def put_in(w, n, d, all_):
     if NEARSTEAM == "said": theirs = theirs - w.ludo
     if NEARSTEAM in ("all", "onlyall"): theirs = F(f"#{i}" for i in all_ if f"#{i}" not in d["mine"])      # whoever's: nobody has to know whose a device is, or was
     held = d["past"].union(d["start"], d["me"]); has = {w.v[i][1] for i in all_ if f"#{i}" in d["start"] or f"#{i}" in d["me"]}
-    news = F(f"#{i}" for i in all_ if f"#{i}" in theirs - held and (w.v[i][1] not in has or "look" in GIVENUP and in_its_place(w, i, d["base"], all_))); like = {w.v[int(x[1:])][1] for x in news}
+    news = F(f"#{i}" for i in all_ if f"#{i}" in theirs - held and w.v[i][1] != d["base"] and (COPIES == "1" or w.v[i][1] not in has or COPIES == "place" and in_its_place(w, i, d["base"], all_, d["me"]))); like = {w.v[int(x[1:])][1] for x in news}
     return news | F(f"#{i}" for i in all_ if w.v[i][1] in like and f"#{i}" not in d["start"]) | (NONE if NEARSTEAM in ("only", "onlyall") else d["near"])
-def in_its_place(w, i, marks, all_):
+def in_its_place(w, i, marks, all_, me=NONE):
     """Whether version i has other contents and says that it has seen some with these: somebody has put it in their place, or has played on from them."""
-    return w.v[i][1] != marks and any(f"#{j}" in w.v[i][2] and w.v[j][1] == marks for j in all_)
+    return w.v[i][1] != marks and (bool(w.v[i][2] & me) or any(f"#{j}" in w.v[i][2] and w.v[j][1] == marks for j in all_))
 def seen_all(w, d, lines):
     d["there"] = d["there"] | {f"#{i}" for i, x in w.v.items() if x[0].lstrip("~") in lines}
     if d["bin"]: d["there"] = d["there"] | {f"#{i}" for i, l, c in w.bin if l in lines}; d["bin"] = False
@@ -859,7 +875,9 @@ def dozed(w, n, u):
     d = w.d[n]
     # What was seen on waking helps when it is what was there before the device slept, or something that the cloud has.
     seen = RULES != "nolook" and d["woke"] and (RULES == "looked" or d["woke"] == d["base"] or any(c == d["woke"] for c, k in {**w.known(u), **w.beside(u)}.values()))
-    if SCAR and (n in w.steam or RULES != "whosenow") and d["slept"] and not seen and d["scar"] and d["marks"] != d["base"]:      # Steam may have put in what was given up for the start
+    if SCAR and (n in w.steam or RULES != "whosenow") and d["slept"] and not seen and d["marks"] != d["base"] and (d["scar"] or lies_beside(w, d, u)):      # Steam may have put in what was given up for the start, or what lies beside it
+        if not d["scar"] and PARALLEL != "short" and d["before"] is None:      # what is certain all the same: the start, and what had been seen before it, was there before this session began. Without that the next devices go on being asked for nothing
+            me_ = originals(w, d, {**w.known(u), **w.beside(u)}); d["before"] = me_.union(*[original_before(w, int(x[1:]), True) for x in me_ if x[1:].isdigit() and int(x[1:]) in w.v])
         d["base"] = d["me"] = d["start"] = NONE; d["slept"] = False; d["chain"] = False; d["scar"] = NONE; d["knows"] = F(x for x in d["knows"] if x[0] not in "#!") | {"?"}
 def on_lines(w, n):
     if real(w, n): yield from by_111(w, n); return
@@ -1131,7 +1149,7 @@ def moves_(w):
                         if o_ != n and o_ in w.steam and comes(w, n, o_):
                             for woke in (w.d[o_]["marks"], None):
                                 e = t.copy(); o = w.d[o_]; e.d[n].update(slept=True, woke=woke, hidden=NONE if woke else d["start"], marks=o["marks"] | m, own=o["own"] | m, gone=o["gone"] | in_steam(e, w, d, o))
-                                e.d[n].update(hid=(d["own"] - o["own"]) & o["gone"] if SLEPTBACK else NONE, hid2=NONE)      # what somebody has given up over there: see nobody_told. Seen on waking: the same only when the cloud doesn't have these by the time this goes up
+                                e.d[n].update(hid=(d["own"] - o["own"]) & o["gone"] | (d["hid"] if d["slept"] else NONE) if SLEPTBACK else NONE, hid2=NONE)      # what somebody has given up over there: see nobody_told. Seen on waking: the same only when the cloud doesn't have these by the time this goes up
                                 if SLEPTBACK and not woke:
                                     if CONFLICT and not d["marks"] < o["marks"] and any(v[1] == o["marks"] for i, v in w.v.items() if f"#{i}" in d["there"]): e.d[n]["hid2"] = o["marks"] - d["marks"]      # both had been changed, and Steam's own question was answered for those that had been there before this one's last session: rule "past" goes by Steam putting in nothing older
                                 if RULES == "list" and not woke: e.d[n].update(knows=m, base=NONE, me=NONE, start=NONE, chain=False, before=NONE, slept=False, hidden=NONE)      # Steam's own list says that it has put something in
@@ -1172,7 +1190,7 @@ def moves_(w):
             if m != n and d["marks"] != had["marks"]:              # also over what was played here, and older ones over newer ones
                 was, over = unseen(d); what = f"somebody copies {m}'s saves to {n} by hand" if m[0] != "#" else f"{n} plays, and the game has come back to {m}"
                 if had["marks"] == was["marks"]:                    # as they were when a program last looked: nothing at all to be seen
-                    t = w.copy(); t.hands += ((m if m[0] != "#" else n, n),); t.d[n] = dict(was, own=was["own"] - over, gone=was["gone"] - over); yield what + ", as they were before", t; continue
+                    t = w.copy(); t.hands += ((m if m[0] != "#" else n, n),); t.d[n] = dict(was, own=was["own"] - over, gone=was["gone"] - over, **{k: d[k] for k in ("st", "anc", "sy")}); yield what + ", as they were before", t; continue
                 t = w.copy(); t.hands += ((m if m[0] != "#" else n, n),); settle(t, F(x for x in d["own"] if x.startswith(f"kept-{n}"))); o = t.d[m] if m[0] != "#" else had; own = F(x for x in o["own"] if x[:5] not in ("kept-", "took-") and not (OFFHERE and x[:4] == "kept")); lost = told_of(w, was["marks"], was["own"], was["gone"], OWNBOOK) - own if BOOK else told_of(w, d["marks"], d["own"], d["gone"], OWNBOOK) - own; t.gave = t.gave | {(o["marks"], lost)}      # from how it was when a program last looked
                 t.d[n].update(marks=o["marks"], own=own, gone=((o["gone"] & NONE.union(*[v[3] | v[4] for v in w.v.values()]) if UNTOLD else o["gone"]) | lost) - own, knows=d["knows"] | {f"h{len(t.hands)}~"}, chain=False, swap=True, unsent=n not in w.old and not any(v[1] == o["marks"] and v[0].lstrip("~") in lines_of(w, n) for v in w.v.values()), before=NONE, same=NONE, asked=None, want=None, mid=None, last=NONE if OTHERNOW else d["last"], lost=LOST and (d["lost"] or any(x[0] not in "#!?" for x in unseen(d)[0]["knows"])),
                              left=d["left"] + ((as_new(was),) if n not in w.old and any(x[0] not in "#!?" for x in was["knows"]) and (not d["left"] or d["left"][-1] != as_new(was)) else ()))      # lost: a program has seen something here that isn't uploaded, and now it is gone

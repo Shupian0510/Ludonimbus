@@ -28,7 +28,7 @@ class Life:
                 have, told = d["marks"], g["told_of"](s.w, d["marks"], d["own"], d["gone"]); theirs = [s.w.v[i] for i in d["asked"]]
                 over = [i for i, v in enumerate(theirs) if d["own"] <= g["told_of"](s.w, v[1], v[3], v[4])]; under = all(v[3] <= told for v in theirs)
                 s.n["more" if over or under else "needed"] += 1
-                pick = "mine" if under else over[0] if over else "mine" if last(have) > max(last(v[1]) for v in theirs) else max(range(len(theirs)), key=lambda i: last(theirs[i][1]))
+                pick = "mine" if under else max(over, key=lambda i: last(theirs[i][1])) if over else "mine" if last(have) > max(last(v[1]) for v in theirs) else max(range(len(theirs)), key=lambda i: last(theirs[i][1]))
                 for _ in g["answer"](s.w, n, pick): pass
             except g["Bad"] as e: s.n["bad"] += 1; s.n.setdefault("what", str(e)); return
     def brings(s, a, b):
