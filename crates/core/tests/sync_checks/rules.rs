@@ -2219,7 +2219,10 @@ impl Model {
         let page = done.said.page.as_ref().is_some_and(|page| !matches!(page.status, Status::Offline | Status::Error | Status::NoCloud));
         let starts = steams && done.said.starts && !world.devices[done.who].is_offline();
         if at.is_some() || page || starts || matches!(done.said.outcome, Some(Outcome::Skipped { .. })) {
-            let had: BTreeSet<Node> = self.all_of(mine, |node, from| self.is_seen(node, from)).into_iter().chain([mine.as_str()]).map(str::to_string).collect();
+            // Wherever these came from, it knows them as the version it is at now.
+            let these = [mine].into_iter().chain(at.filter(|at| save_of(at) == save_of(mine)));
+            let of_these = these.flat_map(|node| self.all_of(node, |node, from| self.is_seen(node, from)).into_iter().chain([node.as_str()]));
+            let had: BTreeSet<Node> = of_these.map(str::to_string).collect();
             // What another device put there in the same step isn't heard of yet.
             let was_there = |(path, v): &(&String, &Version)| old.contains_key(*path) || v.entry.device_name == self.name(done.who);
             let there: Vec<String> = self.cloud.iter().filter(was_there).map(|(_, v)| v.entry.id.clone()).collect();

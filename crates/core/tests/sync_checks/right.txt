@@ -1577,6 +1577,24 @@ Bob: Pc sky
   Ann exits
   Bob launches
 
+用手拷来线上最新的一份，程序认了出来，又用手换成另一台没有传过的：是用户在这台上选的，别的设备直接接着
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+Dan: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Cat plays c3
+  Dan launches
+  Ann plays a4
+  Ann exits
+  Bob brings a4 by hand
+  Bob exits
+  Bob brings c3 by hand
+  Bob launches
+  Dan launches
+
 断网玩出的新进度还没有传，别的设备用手拷去传了、又换成别的也传了：联网以后让用户选，不直接换掉
 Ann: Pc sky
 Bob: Pc sky
