@@ -2270,6 +2270,31 @@ Cat: Steam sky
   Bob works in the background
   Ann launches
 
+掌机睡着时换成了不要的那份，玩完没有传，用户又退回旧的一份：放到旁边的那份说不出接着谁，Steam 带到另一台、接着它玩出来的，也会让用户选
+Ann: Steam sky, synced
+Bob: Steam sky
+Cat: Steam sky
+  Cat plays c1
+  Cat exits
+  Ann launches
+  Bob launches
+  Cat launches
+  Cat plays c2
+  Cat exits
+  Ann restores c1
+  Bob works in the background
+  Bob sleeps
+  Bob plays b3
+  Bob exits; at list versions: the program ends
+  Cat goes offline
+  Cat launches
+  Bob restores c1
+  Cat plays c4
+  Cat exits
+  Cat comes online
+  Cat works in the background
+  Ann launches
+
 留下来的是断网时玩的，传得比别人接着它玩的还晚：睡着时换成了接着它玩的那份，也会让用户选
 Ann: Steam sky, synced
 Bob: Steam sky
