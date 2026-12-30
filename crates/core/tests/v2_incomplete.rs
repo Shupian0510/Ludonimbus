@@ -363,6 +363,46 @@ fn a_pack_is_put_back_from_another_pack_in_the_cloud() {
     b.fetch(&store, &place, &v3, "v3").unwrap();
 }
 
+/// The line came along when its card became part of another: the packs are in
+/// its own folder, which isn't the card's first one. They are looked for
+/// there first, and what is put back goes there.
+#[test]
+fn a_pack_is_put_back_into_the_lines_own_folder() {
+    let store = Memory::new();
+    let place = Place { folders: vec!["stardew-old".into(), GAME.into()], ..place() };
+    let mut a = Device::new("d-a");
+    a.large_save(1);
+    a.push(&store, &place, None);
+    let v2 = a.push(&store, &place, None);
+    let v3 = a.push(&store, &place, None);
+    for gone in [&v2, &v3] {
+        store.remove(&v2::pack_path(GAME, &gone.id)).unwrap();
+        saves::mark(&store, &place, &mut a.cache, &gone.id, std::slice::from_ref(&gone.id), "d-b", Utc::now()).unwrap();
+    }
+    a.large_save(8);
+
+    // From the first version's pack: two listings (one per folder), and no
+    // request for a pack that isn't there.
+    let view = a.open(&store, &place);
+    let lines = [(&place, &view)];
+    let sources = Sources { local: &a.files(), zips: &[] };
+    store.take();
+    let repaired = saves::put_back(&store, &lines, &place, &v2, None, sources, &a.staging(), "d-a", Utc::now()).unwrap();
+    assert_eq!(repaired, Repair::Repaired(vec![v2.id.clone()]));
+    let c = store.take();
+    assert_eq!((c.list, c.download, c.upload), (2, 1, 1), "{c:?}");
+    assert_whole(&store, &v2);
+
+    // Another device put the other pack back meanwhile: looked at where it
+    // is, and all there.
+    store.put(&v2::pack_path(GAME, &v3.id), &store.peek(&v2::pack_path(GAME, &v2.id)).unwrap());
+    store.take();
+    let repaired = saves::put_back(&store, &lines, &place, &v3, None, sources, &a.staging(), "d-a", Utc::now()).unwrap();
+    assert_eq!(repaired, Repair::Complete);
+    let c = store.take();
+    assert_eq!((c.list, c.download, c.upload), (2, 1, 0), "{c:?}");
+}
+
 #[test]
 fn a_waiting_version_takes_what_it_misses_from_elsewhere_before_it_goes_up() {
     let store = Memory::new();

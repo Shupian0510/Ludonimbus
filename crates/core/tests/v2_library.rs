@@ -595,3 +595,49 @@ fn two_records_of_one_game_can_keep_their_lines_apart() {
     assert_eq!(joined.lines[0].path, steam.lines[0].path);
     assert_eq!(joined.lines[0].also, [xbox.lines[0].path.clone()]);
 }
+
+/// Where packs of a line may be, for a device that knows the line from
+/// before: in the folders of every card the line has been on.
+#[test]
+fn the_folders_of_a_line_are_those_of_every_card_it_was_on() {
+    let store = Memory::new();
+    create_as(&store, "hades", "Hades", &["ludusavi:hades"], "pc", "d-a", 0);
+    let gog = create_as(&store, "hades-gog", "Hades", &["ludusavi:hades"], "pc", "d-b", 5);
+    create_as(&store, "celeste", "Celeste", &["steam:504230"], "pc", "d-b", 6);
+    let dir = gog.lines[0].path.as_str();
+    let of = |library: &Library, game: &str, dir: &str| library::folders_of_line(library, game, dir);
+    let mut cache = LibraryCache::default();
+    let (library, _) = refresh(&store, &mut cache);
+    assert_eq!(of(&library, "hades-gog", dir).unwrap(), ["hades-gog"]);
+
+    let joined = library::dedupe_with(&library.records, &|_, _| false).remove(0);
+    save(&store, &joined.survivor, "d-a", 10);
+    save(&store, &joined.losers[0], "d-a", 11);
+    let (library, _) = refresh(&store, &mut cache);
+    assert_eq!(of(&library, "hades-gog", dir).unwrap(), ["hades-gog", "hades"], "asked with the card from before");
+    assert_eq!(of(&library, "hades", dir).unwrap(), ["hades", "hades-gog"]);
+    assert!(of(&library, "gone", "games/gone/saves/main").unwrap().is_empty());
+
+    // Two devices wrote the card at the same moment, and what one of them
+    // added is lost: the record it is from still says where the line was.
+    let mut lost = library.clone();
+    let card = lost.records.iter_mut().find(|r| r.id == "hades").unwrap();
+    card.lines.truncate(1);
+    card.folders.truncate(1);
+    assert_eq!(of(&lost, "hades", dir).unwrap(), ["hades", "hades-gog"]);
+
+    // Records that each name the other as what they became: no endless loop.
+    let mut circle = library.clone();
+    circle.records.iter_mut().find(|r| r.id == "hades").unwrap().merged_into = Some("hades-gog".into());
+    assert_eq!(of(&circle, "hades-gog", dir).unwrap(), ["hades-gog", "hades"]);
+
+    // A card of the line that can't be read may name more folders. One of
+    // another game says nothing about this line.
+    store.put(&v2::game_record_path("celeste"), b"{");
+    let (library, _) = refresh(&store, &mut cache);
+    assert_eq!(of(&library, "hades-gog", dir).unwrap(), ["hades-gog", "hades"]);
+    store.put(&v2::game_record_path("hades"), b"{");
+    let (library, _) = refresh(&store, &mut cache);
+    let err = of(&library, "hades-gog", dir).unwrap_err();
+    assert!(err.to_string().contains("hades"), "{err}");
+}

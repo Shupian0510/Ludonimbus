@@ -30,6 +30,8 @@
 
 [布局 2](../crates/core/src/cloud/mod.rs) 用游戏记录、每线清单和内容包。读取再写回时按 [v2 类型](../crates/core/src/cloud/v2.rs)保留未知字段。清单外层 v、id、line、vv、side、deviceId、createdAt 和 requires 的含义必须稳定，旁支版本不竞争主线。未知的清单特性应阻止恢复对应版本。未知的全局特性须防止写入整个云盘。新增数据优先按设备隔离或不可变，传输和保留策略不编码进布局。
 
+**内容包放在存档线自己的文件夹里。** 两张卡片并成一张以后有几个文件夹，排第一的是留下的那张的，并过来的存档线还在自己原来的文件夹里。这条线的新内容包和补回去的内容包也放那里，因为别的设备可能还记着并卡以前的位置，只会去那里找。大存档要借用上一份的内容包时，只借这个文件夹里的，别处的重新打包一次。1.1.1 和更早的版本仍把它们放进第一个文件夹，所以在记着的位置找不到时，先重读卡片，把上面写着的文件夹都找过，才算缺内容包并标「不完整」。卡片读不出来就报错停下，什么都不标。位置只由 [Place::pack_folders](../crates/core/src/cloud/saves.rs) 决定，重读由 [Cloud::fetch](../crates/core/src/cloud/client.rs) 做。见 [joined_cards](../crates/core/tests/joined_cards.rs)。
+
 [旧布局升级](../crates/core/src/cloud/upgrade.rs)保留 0.6 原文件，最后写格式标记。它和换云盘复制不同。修改前跑 [旧数据升级](../crates/core/tests/v2_upgrade.rs)、[真实布局样本](../crates/core/tests/cloud_sample.rs)、[旧版设备升级](../crates/core/tests/device_upgrade.rs)与[新版写过的云盘](../crates/core/tests/newer_cloud.rs)。[Switch 协议](nx-protocol.md)的直连收发箱由电脑处理存档线，不能要求独立客户端同步升级。
 
 ## 当前缺口和已定目标

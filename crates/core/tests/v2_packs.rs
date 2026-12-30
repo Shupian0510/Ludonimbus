@@ -10,6 +10,7 @@ use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::v2::{self, FileRef, Manifest};
 use ludonimbus_core::cloud::{self, Unavailable};
 use ludonimbus_core::vv::Vv;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -517,10 +518,12 @@ fn a_snapshot_of_the_old_layout_reads_through_the_same_code() {
     let new_layout = Manifest { v: 2, ..m.clone() };
     assert!(packs::plan("S1", &local, Some(&new_layout), &large).packs.is_empty());
 
-    // The zip is gone: the same error as for a pack.
+    // The zip is gone: the same error as for a pack. It is beside its
+    // manifest or nowhere, whatever folders the game has.
     store.remove(&format!("{dir}/{id}.zip")).unwrap();
     let dest = b.dest("gone");
-    let err = packs::read(&store, &game, dir, &m, None, &dest, &b.staging()).unwrap_err();
+    let nobody_asks = || -> Result<Vec<String>> { panic!("no other folder can have it") };
+    let err = packs::read_asking(&store, &game, dir, &m, None, &dest, &b.staging(), &nobody_asks).unwrap_err();
     assert_eq!(packs::missing_pack(&err).unwrap().pack, id);
     assert!(is_empty(&dest));
 }
@@ -832,6 +835,74 @@ fn packs_are_looked_for_in_every_folder_of_the_game() {
     packs::read(&store, &both, DIR, &m2, None, &dest, &b.staging()).unwrap();
     assert_eq!(store.take(), Counts { download: 2, ..Default::default() });
     assert_eq!(tree(&dest), tree(&a.root()));
+}
+
+/// The records may have been merged since a device last read them, and it
+/// knows one of the folders only. Before it says that a pack is gone it asks,
+/// once, where else to look.
+#[test]
+fn a_reader_asks_where_else_a_pack_may_be_before_it_is_gone() {
+    let store = Memory::new();
+    let a = Device::new();
+    large_save(&a);
+    let (m1, _) = push(&store, &a, &id(1), None);
+    a.save("saves/world/region3", &bytes(33, 1024));
+    let (m2, _) = push(&store, &a, &id(2), Some(&m1));
+    let to_the_other = |pack: &str| {
+        store.put(&v2::pack_path("stardew-old", pack), &store.peek(&v2::pack_path(GAME, pack)).unwrap());
+        store.remove(&v2::pack_path(GAME, pack)).unwrap();
+    };
+
+    // Reads the second version, and says how often it asked.
+    let b = Device::new();
+    let read = |dest: &str, more: packs::More<'_>| -> (Result<()>, Counts, u32) {
+        let asked = Cell::new(0);
+        let more = || {
+            asked.set(asked.get() + 1);
+            more()
+        };
+        store.take();
+        let r = packs::read_asking(&store, &folders(), DIR, &m2, None, &b.dest(dest), &b.staging(), &more);
+        assert!(is_empty(&b.staging()), "{dest}");
+        assert_eq!(is_empty(&b.dest(dest)), r.is_err(), "{dest}: all of it or nothing");
+        (r, store.take(), asked.get())
+    };
+    let both = || Ok(vec![GAME.to_string(), "stardew-old".to_string()]);
+
+    // Nobody is asked while the packs are where it looks.
+    let (r, c, asked) = read("here", &both);
+    r.unwrap();
+    assert_eq!((c, asked), (Counts { download: 2, ..Default::default() }, 0));
+
+    // The second of the two packs is in the other folder: the first isn't
+    // fetched again, and the folder it knew isn't looked in again.
+    to_the_other(&m2.id);
+    let (r, c, asked) = read("one", &both);
+    r.unwrap();
+    assert_eq!((c, asked), (Counts { download: 3, list: 1, ..Default::default() }, 1));
+    assert_eq!(tree(&b.dest("one")), tree(&a.root()));
+
+    // Both are: from there on it knows.
+    to_the_other(&m1.id);
+    let (r, c, asked) = read("two", &both);
+    r.unwrap();
+    assert_eq!((c, asked), (Counts { download: 4, list: 1, ..Default::default() }, 1));
+    assert_eq!(tree(&b.dest("two")), tree(&a.root()));
+
+    // No other folder, or not in there either: gone, like any other.
+    let (r, c, asked) = read("nowhere else", &|| Ok(folders()));
+    assert_eq!(packs::missing_pack(&r.unwrap_err()).unwrap().pack, m1.id);
+    assert_eq!((c, asked), (Counts { download: 1, list: 1, ..Default::default() }, 1));
+    store.remove(&v2::pack_path("stardew-old", &m2.id)).unwrap();
+    let (r, _, asked) = read("gone", &both);
+    assert_eq!(packs::missing_pack(&r.unwrap_err()).unwrap().pack, m2.id);
+    assert_eq!(asked, 1);
+
+    // No answer: then nothing says that it is gone.
+    let (r, _, asked) = read("no answer", &|| Err(Unavailable("offline".into()).into()));
+    let err = r.unwrap_err();
+    assert!(packs::missing_pack(&err).is_none() && cloud::is_unavailable(&err), "{err:#}");
+    assert_eq!(asked, 1);
 }
 
 #[test]

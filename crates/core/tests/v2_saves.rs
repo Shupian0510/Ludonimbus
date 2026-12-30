@@ -532,6 +532,33 @@ fn a_place_is_where_the_record_says_and_a_0_6_key_is_what_the_upgrade_makes_of_i
     assert_eq!(old.dir(), v2::line_dir("stardew", "main"));
 }
 
+/// A card that took over others has the folders of all of them. The packs of
+/// a line belong into the folder the line itself is in, where also a device
+/// looks that doesn't know of the others yet.
+#[test]
+fn the_packs_of_a_line_belong_into_its_own_folder() {
+    let packs = |r: &GameRecord, line: usize| Place::of(r, &r.lines[line]).pack_folders();
+    let mut r = record();
+    assert_eq!(packs(&r, 0), [GAME]);
+
+    r.folders = [GAME, "stardew-gog", "stardew-xbox"].map(String::from).to_vec();
+    let of = |id: &str, path: String| Line { id: id.into(), path, ..record().lines[0].clone() };
+    r.lines.extend([
+        of("main-gog", v2::line_dir("stardew-gog", "main")),
+        of("main-xbox", v2::line_dir("stardew-xbox", "main")),
+        of("deck", v2::line_dir(GAME, "deck")),
+        of("lost", v2::line_dir("stardew-epic", "main")),
+    ]);
+    assert_eq!(packs(&r, 0), [GAME, "stardew-gog", "stardew-xbox"]);
+    assert_eq!(packs(&r, 1), ["stardew-gog", GAME, "stardew-xbox"]);
+    assert_eq!(packs(&r, 2), ["stardew-xbox", GAME, "stardew-gog"]);
+    assert_eq!(packs(&r, 3), [GAME, "stardew-gog", "stardew-xbox"]);
+    // A folder that isn't the card's is cleaned up without the card: nothing
+    // new goes there.
+    assert_eq!(packs(&r, 4), [GAME, "stardew-gog", "stardew-xbox"]);
+    assert_eq!(Place::of_key("stardew").pack_folders(), ["stardew"]);
+}
+
 #[test]
 fn a_line_read_before_the_upgrade_is_the_line_it_makes() {
     let store = sample();
@@ -1909,6 +1936,34 @@ fn requests_fetch() {
     assert_eq!(store.take(), counts(0, 0, 1, 0, 0, 0), "only the pack that holds it");
     saves::fetch(&store, &place, &view, &first, None, &a.dest("first"), &a.staging()).unwrap();
     assert_eq!(store.take(), counts(0, 0, 1, 0, 0, 0));
+}
+
+#[test]
+fn requests_of_a_base_on_a_card_of_several_folders() {
+    let store = Memory::new();
+    let one = place();
+    let mut a = Device::new("d-a", "Desktop");
+    a.large_save(1);
+    let first = a.push_at(&store, &one, tick());
+    a.save("saves/world/region3", &bytes(55, 1024));
+    let second = a.push_at(&store, &one, tick());
+    assert_eq!(second.packs().len(), 2);
+
+    store.take();
+    assert_eq!(saves::base_here(&store, &one, second.clone()).unwrap(), second);
+    assert_eq!(store.take(), counts(0, 0, 0, 0, 0, 0), "one folder: they are there");
+
+    // The line's own folder isn't the card's first one.
+    let two = Place { folders: vec!["stardew-old".into(), GAME.into()], ..one };
+    assert_eq!(saves::base_here(&store, &two, second.clone()).unwrap(), second);
+    assert_eq!(store.take(), counts(1, 0, 0, 0, 0, 0));
+
+    // A version doesn't take over what lies in the other folder.
+    store.put(&v2::pack_path("stardew-old", &first.id), &store.peek(&v2::pack_path(GAME, &first.id)).unwrap());
+    store.remove(&v2::pack_path(GAME, &first.id)).unwrap();
+    let base = saves::base_here(&store, &two, second.clone()).unwrap();
+    assert_eq!(base.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["saves/world/region3"]);
+    assert_eq!(base.id, second.id, "what the version itself holds is found by its id");
 }
 
 #[test]

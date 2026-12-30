@@ -211,6 +211,34 @@ pub fn resolve_line<'a>(records: &'a [GameRecord], game: &str, line: &str) -> Op
     Some((now, found))
 }
 
+/// The folders under `games/` that may hold packs of the save line in `dir`,
+/// which was on the card `game` when it was last looked at: those of every
+/// record that has the line (one that became part of a card keeps its own),
+/// and of the cards they became part of. Empty when no record has it.
+///
+/// An error when one of those cards is there but can't be read
+/// ([`Library::skipped`]): what it would say is unknown then.
+pub fn folders_of_line(library: &Library, game: &str, dir: &str) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    let from = library.records.iter().filter(|r| r.lines.iter().any(|l| reads(l, dir))).map(|r| r.id.as_str());
+    for id in std::iter::once(game).chain(from) {
+        let mut next = Some(id);
+        // No longer than the library, as in [`resolve`].
+        for _ in 0..=library.records.len() {
+            let Some(id) = next else { break };
+            let Some(record) = get(&library.records, id) else {
+                if library.skipped.iter().any(|file| record_id(file) == Some(id)) {
+                    bail!(crate::tr!("云端的游戏记录 {id} 读不懂", "Can't understand the game record {id} in the cloud"));
+                }
+                break;
+            };
+            add_new(&mut out, &record.folders);
+            next = record.merged_into.as_deref();
+        }
+    }
+    Ok(out)
+}
+
 // ------------------------------------------------------------------- identity
 
 /// A strong id names one game: a store's or a console's id for it, its

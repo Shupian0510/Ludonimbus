@@ -1255,6 +1255,47 @@ impl Cloud {
         Ok(true)
     }
 
+    /// Fetch files of a version ([`saves::fetch`]). `place` is the line the
+    /// version is on, which may be any line of any card; `store` is
+    /// [`Cloud::files`], or the caller's view of it.
+    ///
+    /// What this device remembers of a line may be from before its card and
+    /// another became one: packs may be in the other's folders since. So
+    /// before a pack counts as gone the cards are read again, and it is
+    /// looked for in every folder they name; those are remembered. When the
+    /// cards can't be read, that is the error: nothing says then that the
+    /// pack is gone. No request more while the packs are where `place` says.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fetch(
+        &self,
+        store: &dyn Store,
+        place: &Place,
+        view: &LineView,
+        manifest: &v2::Manifest,
+        only: Option<&[String]>,
+        dest: &Path,
+        staging: &Path,
+    ) -> Result<()> {
+        saves::fetch_asking(store, place, view, manifest, only, dest, staging, &|| self.folders_now(place))
+    }
+
+    /// The folders that may hold packs of the line at `place` by the cards as
+    /// they are now, remembered for the games here that are on it.
+    fn folders_now(&self, place: &Place) -> Result<Vec<String>> {
+        self.forget_library();
+        let folders = library::folders_of_line(&*self.library()?, &place.game, place.dir())?;
+        let new: Vec<String> = folders.iter().filter(|f| !place.folders.contains(f)).cloned().collect();
+        if !new.is_empty() {
+            logger::log("cloud", format!("{}: its card has more folders now: {new:?}", place.dir()));
+            let _ = state::update(|s| {
+                for line in s.games.values_mut().filter_map(|g| g.line.as_mut()).filter(|l| l.dir() == place.dir()) {
+                    line.folders.extend(new.iter().filter(|f| !line.folders.contains(f)).cloned().collect::<Vec<_>>());
+                }
+            });
+        }
+        Ok(folders)
+    }
+
     /// The folders under `games/` of the game `key` is an install of: those
     /// of its record, where its playtime, achievements, screenshots and
     /// artwork are ([`super::gamedata`]). What [`Cloud::place`] costs.
@@ -1340,7 +1381,8 @@ impl Cloud {
         let meta = SnapshotMeta::of(&manifest, key, line.view.get(id));
         let work = paths::staging_dir().join(format!("download-{}", ulid::Ulid::new()));
         let files = work.join("files");
-        let result = saves::fetch(&self.store, &line.place, &line.view, &manifest, None, &files, &work.join("packs"))
+        let result = self
+            .fetch(&self.store, &line.place, &line.view, &manifest, None, &files, &work.join("packs"))
             .and_then(|_| crate::snapshot::zip_dir(&files, &meta, dest));
         let _ = moment::remove_dir_all(&work);
         result

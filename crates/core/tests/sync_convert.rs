@@ -487,6 +487,7 @@ fn versions_with_two_save_formats_sync_once_converted_by_hand() {
     saves_taken_where_they_are_now(&at("11"));
     files_that_no_version_keeps(&at("12"));
     a_pak_that_no_version_keeps(&at("13"));
+    a_card_that_joined_an_older_one(&at("14"));
 }
 
 /// Eden's version syncs with the PC's on the PC's line. Off until saves were
@@ -1143,6 +1144,32 @@ fn a_pak_that_no_version_keeps(root: &Path) {
     assert_eq!(other.read(pak).unwrap(), vec![3; 0x8000], "in no version, so it stays");
     pulled(pc.sync());
     assert_eq!(pc.read(bin).unwrap(), flash(1));
+}
+
+/// The Switch's card became part of an older one, whose folder Ludonimbus up
+/// to 1.1.1 puts the packs into. The PC doesn't know of that folder yet, and
+/// finds the version it has to compare its saves with all the same (#413).
+fn a_card_that_joined_an_older_one(root: &Path) {
+    let drive = Drive::default();
+    let ann = Device::new(root, &drive, "Ann's Switch", &format!("nx-{STARDEW:016x}"), In::Console);
+    ann.play("Farm_1", "winter 1");
+    let id = uploaded(ann.sync());
+    let pc = Device::new(root, &drive, "PC", "sdv", In::Pc);
+    uploaded(pc.convert_from(&format!("nx-{STARDEW:016x}~switch-ann")).unwrap());
+    in_step(pc.turn("console:switch", true).unwrap());
+
+    let mut card = drive.card();
+    let (from, to) = (v2::pack_path(&card.folders[0], &id), v2::pack_path("stardew-first", &id));
+    card.folders.insert(0, "stardew-first".into());
+    card.rev += 1;
+    drive.inner.write(&v2::game_record_path(&card.id), &serde_json::to_vec(&card).unwrap()).unwrap();
+    drive.inner.put(&to, &drive.inner.peek(&from).unwrap());
+    drive.inner.remove(&from).unwrap();
+
+    // The Switch compresses its saves in another way than Ludonimbus: only
+    // the version itself shows that the PC has the same progress.
+    fs::remove_dir_all(pc.home.join("converted")).unwrap();
+    in_step(pc.sync());
 }
 
 const FLASH: usize = 0x20000;

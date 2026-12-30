@@ -570,7 +570,7 @@ fn fetch(cloud: &Cloud, game: &GameEntry, place: &Place, view: &LineView, id: &s
     let got = (|| -> Result<Vec<FileEntry>> {
         let files = work.join("files");
         if !only.is_empty() {
-            saves::fetch(cloud.files(), place, view, &manifest, Some(&only), &files, &work.join("packs"))?;
+            cloud.fetch(cloud.files(), place, view, &manifest, Some(&only), &files, &work.join("packs"))?;
         }
         let mut out = Vec::with_capacity(held.len());
         for f in held {

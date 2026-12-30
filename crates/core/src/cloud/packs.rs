@@ -610,6 +610,11 @@ pub fn missing_pack(e: &anyhow::Error) -> Option<&MissingPack> {
     e.chain().find_map(|c| c.downcast_ref::<MissingPack>())
 }
 
+/// Asked once, when a pack is in none of the folders at hand: the game's
+/// folders as they are now. An error ends the reading: a pack that wasn't
+/// looked for everywhere is not known to be gone.
+pub type More<'a> = &'a dyn Fn() -> Result<Vec<String>>;
+
 /// Fetch files of a snapshot into `dest` (`<dest>/<canonical path>`): all of
 /// them, or the paths in `only`.
 ///
@@ -626,6 +631,22 @@ pub fn missing_pack(e: &anyhow::Error) -> Option<&MissingPack> {
 /// device's own disk. Files already in `dest` under the same path are
 /// replaced, others are left alone.
 pub fn read(store: &dyn Store, folders: &[String], line_dir: &str, manifest: &Manifest, only: Option<&[String]>, dest: &Path, staging: &Path) -> Result<()> {
+    read_asking(store, folders, line_dir, manifest, only, dest, staging, &|| Ok(Vec::new()))
+}
+
+/// [`read`], which asks `more` where else to look before it says that a pack
+/// is gone. What is fetched by then isn't fetched again.
+#[allow(clippy::too_many_arguments)]
+pub fn read_asking(
+    store: &dyn Store,
+    folders: &[String],
+    line_dir: &str,
+    manifest: &Manifest,
+    only: Option<&[String]>,
+    dest: &Path,
+    staging: &Path,
+    more: More<'_>,
+) -> Result<()> {
     let lacking = manifest.unsupported();
     if !lacking.is_empty() {
         bail!(crate::tr!("这个版本要用更新的 Ludonimbus 才能读取（{}）", "This version needs a newer Ludonimbus to be read ({})", lacking.join(", ")));
@@ -653,11 +674,26 @@ pub fn read(store: &dyn Store, folders: &[String], line_dir: &str, manifest: &Ma
 
     let scratch = Scratch::new(staging)?;
     let checked = scratch.0.join("files");
+    let mut folders = folders.to_vec();
+    let mut asked = false;
     for (n, (pack, files)) in by_pack.iter().enumerate() {
         // Named by position: a pack id from the cloud isn't trusted as a
         // local file name.
         let zip = scratch.0.join(format!("pack-{n}.zip"));
-        fetch(store, &places(folders, line_dir, manifest, pack)?, pack, &zip)?;
+        match fetch(store, &places(&folders, line_dir, manifest, pack)?, pack, &zip) {
+            // A snapshot of the 0.6 layout has its zip in one place only.
+            Err(e) if missing_pack(&e).is_some() && manifest.v >= 2 && !asked => {
+                asked = true;
+                let new: Vec<String> = more()?.into_iter().filter(|f| !folders.contains(f)).collect();
+                if new.is_empty() {
+                    return Err(e);
+                }
+                let found = fetch(store, &places(&new, line_dir, manifest, pack)?, pack, &zip);
+                folders.extend(new);
+                found?;
+            }
+            fetched => fetched?,
+        }
         extract(&zip, pack, files, &checked)?;
         // One pack on disk at a time.
         let _ = moment::remove_file(&zip);

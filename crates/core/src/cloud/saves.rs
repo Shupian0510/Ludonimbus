@@ -43,8 +43,10 @@
 //! | [`open`], new snapshots | the same + 1 read (the index) |
 //! | [`publish`], all files in the snapshot's own packs | 1 upload per pack + 2 writes (manifest, index) |
 //! | [`publish`], some files taken from older packs | the same + 1 list (+ what putting back a pack found gone costs, see [`put_back`]) |
+//! | [`base_here`] | 1 list when the game has several folders |
 //! | [`manifest`] | 1 read |
 //! | [`fetch`] | 1 download per pack that holds a wanted file |
+//! | [`fetch_asking`], a pack that is in none of the folders at hand | the same + 1 failed download and 1 list per folder + what the caller's look costs |
 //! | [`keep`] | 1 write; renaming a kept save 1 read + 1 write |
 //! | [`unkeep`] | 1 remove per folder of the line |
 //! | [`trash`] | 1 read + 1 write + 1 remove |
@@ -175,8 +177,8 @@ pub struct Place {
     pub game: String,
     /// The line's id; the `line` of new manifests.
     pub line: String,
-    /// The game's folders under `games/`. New packs go to the first, packs
-    /// are looked for in all of them.
+    /// The game's folders under `games/`, in the order its record has them.
+    /// For the packs of this line: [`Place::pack_folders`].
     pub folders: Vec<String>,
     /// The line's folders: [`Line::path`], then [`Line::also`]. Never empty.
     pub dirs: Vec<String>,
@@ -201,6 +203,28 @@ impl Place {
     /// Where the line is written to.
     pub fn dir(&self) -> &str {
         &self.dirs[0]
+    }
+
+    /// Where the packs of this line are: the game's folders, the one the
+    /// line itself is in first. New packs go into the first of these, and
+    /// they are looked for in this order.
+    ///
+    /// A card that took over another has the folders of both, its own first,
+    /// and the lines that came along stay where they are. A device that
+    /// knows such a line from before looks for its packs in the line's own
+    /// folder alone: if they were put into the card's first one it would find
+    /// none, take the version for incomplete and mark it for everybody. So
+    /// whatever a new version needs belongs in the line's own folder, also
+    /// what it takes from an earlier one ([`base_here`]).
+    pub fn pack_folders(&self) -> Vec<String> {
+        let mut out = self.folders.clone();
+        // A card that lost the folder of one of its lines (written back by a
+        // device that didn't know it yet) is cleaned up without it: nothing
+        // new goes there.
+        if let Some(own) = v2::folder_of(self.dir()).and_then(|own| out.iter().position(|f| f == own)) {
+            out[..=own].rotate_right(1);
+        }
+        out
     }
 
     /// The folder that holds the manifest of `id` in `view` (a view of this
@@ -321,6 +345,23 @@ pub fn draft_with(place: &Place, draft: &Draft, files: &[LocalFile], carried: &[
     }
 }
 
+/// `base` as a new snapshot of the line may build on it: with the files only
+/// whose packs are where the line's packs go ([`Place::pack_folders`]). In
+/// the other folders of a card made of several there may be packs of this
+/// line too: up to 1.1.1 all of a card's packs went into its first folder. A
+/// snapshot that took files from those would be out of reach for a device
+/// that knows only the line's own folder, so what they hold is packed anew,
+/// once. One listing for a card with several folders, none for any other.
+pub fn base_here(store: &dyn Store, place: &Place, mut base: Manifest) -> Result<Manifest> {
+    let folders = place.pack_folders();
+    if folders.len() < 2 {
+        return Ok(base);
+    }
+    let there = packs::present_in(store, &folders[..1])?;
+    base.files.retain(|f| there.contains(f.pack.as_deref().unwrap_or(&base.id)));
+    Ok(base)
+}
+
 /// Put a snapshot on this device's disk, ready to upload: every pack the
 /// manifest brings itself as `<dir>/<pack id>.zip` ([`packs::build`]), then
 /// the manifest as `<dir>/<id>.json`, written last and atomically. From then
@@ -406,8 +447,9 @@ pub fn unstage(dir: &Path, manifest: &Manifest) -> Result<()> {
 ///
 /// In this order, each step only when the one before succeeded:
 ///
-/// 1. upload the snapshot's own packs from `dir` into the game's first
-///    folder, `<id>` first, then `<id>-2`, ...; of several packs, the ones
+/// 1. upload the snapshot's own packs from `dir` into the first of
+///    [`Place::pack_folders`], `<id>` first, then `<id>-2`, ...; of several
+///    packs, the ones
 ///    an earlier call got through before it broke off are not sent again
 ///    (one listing of the packs then, to see that they are still there and
 ///    whole);
@@ -467,7 +509,8 @@ pub fn publish_noting(
 ) -> Result<()> {
     check_id(&manifest.id)?;
     let home = writable(place)?;
-    let Some(folder) = place.folders.first() else {
+    let folders = place.pack_folders();
+    let Some(folder) = folders.first() else {
         bail!(crate::tr!("这个游戏在云端没有文件夹", "This game has no folder in the cloud"));
     };
     // What `stage` built, not the save files: they may have changed since.
@@ -504,7 +547,7 @@ pub fn publish_noting(
     shown.set(true);
     line::write_manifest(store, home, manifest)?;
     let verified = (|| -> Result<Vec<(String, String)>> {
-        let (missing, present) = packs::gone_since(store, &place.folders, manifest)?;
+        let (missing, present) = packs::gone_since(store, &folders, manifest)?;
         if missing.is_empty() {
             return Ok(Vec::new());
         }
@@ -558,9 +601,28 @@ pub fn manifest(store: &dyn Store, place: &Place, view: &LineView, id: &str) -> 
 /// folder the manifest is in, so `dest` is as it was after any error, and a
 /// pack that is gone is a [`packs::MissingPack`]. Putting the files where
 /// the game looks for them is the caller's business.
+///
+/// For a place that was made from the game's record just now. One that is
+/// remembered may be out of date: [`super::Cloud::fetch`].
 pub fn fetch(store: &dyn Store, place: &Place, view: &LineView, manifest: &Manifest, only: Option<&[String]>, dest: &Path, staging: &Path) -> Result<()> {
+    fetch_asking(store, place, view, manifest, only, dest, staging, &|| Ok(Vec::new()))
+}
+
+/// [`fetch`], which asks `more` for further folders of the game before it
+/// says that a pack is gone ([`packs::read_asking`]).
+#[allow(clippy::too_many_arguments)]
+pub fn fetch_asking(
+    store: &dyn Store,
+    place: &Place,
+    view: &LineView,
+    manifest: &Manifest,
+    only: Option<&[String]>,
+    dest: &Path,
+    staging: &Path,
+    more: packs::More<'_>,
+) -> Result<()> {
     let dir = place.dir_of(view, &manifest.id).ok_or_else(not_found)?;
-    packs::read(store, &place.folders, dir, manifest, only, dest, staging)
+    packs::read_asking(store, &place.pack_folders(), dir, manifest, only, dest, staging, more)
 }
 
 // ------------------------------------------------------- incomplete versions
@@ -680,7 +742,8 @@ fn restore_packs(
     device_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Restored> {
-    let Some(home) = place.folders.first() else {
+    let folders = place.pack_folders();
+    let Some(home) = folders.first() else {
         bail!(crate::tr!("这个游戏在云端没有文件夹", "This game has no folder in the cloud"));
     };
     let listed;
@@ -744,7 +807,7 @@ fn holds_all(store: &dyn Store, place: &Place, view: &LineView, manifest: &Manif
     let refs: Vec<&FileRef> = files.iter().collect();
     let dir = place.dir_of(view, &manifest.id).unwrap_or(place.dir());
     let into = work.path().join(format!("check-{}", ulid::Ulid::new()));
-    let checked = packs::take(store, &place.folders, dir, manifest, pack, &refs, &into, work.path());
+    let checked = packs::take(store, &place.pack_folders(), dir, manifest, pack, &refs, &into, work.path());
     let _ = moment::remove_dir_all(&into);
     match checked {
         Ok(()) => Ok(true),
@@ -908,7 +971,7 @@ pub fn find_content(
         let mut entries: Vec<&FileRef> = files.iter().map(|(_, c)| c).collect();
         entries.sort_by(|a, b| a.path.cmp(&b.path));
         entries.dedup_by(|a, b| a.path == b.path);
-        match packs::take(store, &place.folders, dir, &m, &pack, &entries, &into, work.path()) {
+        match packs::take(store, &place.pack_folders(), dir, &m, &pack, &entries, &into, work.path()) {
             Ok(()) => {
                 for (f, c) in &files {
                     found.push(as_found(f, packs_local(&into, &c.path)));
