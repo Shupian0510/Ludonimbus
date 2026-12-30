@@ -189,8 +189,10 @@ struct On {
     /// The device slept since.
     slept: bool,
     /// The versions it had heard of before the last one of what was played here,
-    /// and that one: Steam doesn't bring any of these here any more.
+    /// and that one (`past_of`): Steam doesn't bring any of these here any more.
+    /// Once other saves took the place of that one, it may.
     past: BTreeSet<String>,
+    past_of: Option<String>,
     /// The save the game wrote last since then, or since it was left last.
     playing: Option<Node>,
     /// The saves its user chose an older one over. Back on a line where one of
@@ -315,9 +317,10 @@ pub struct Model {
     kept: BTreeSet<String>,
     /// The saves a user went back from, to the newest there was.
     went_back: BTreeSet<Node>,
-    /// The saves that Steam put others in the place of, which don't go on from
-    /// them: it hadn't heard of what the user restored. The device's next
-    /// version takes their place all the same.
+    /// The saves that Steam put others in the place of as the game was started,
+    /// which don't go on from them: it hadn't heard of what the user restored. The
+    /// device's next version takes their place all the same. Not when Steam did
+    /// that while the device slept: nobody saw what was played on then.
     put_back: BTreeSet<Node>,
     /// The versions of the devices that keep their saves to themselves.
     own: BTreeSet<String>,
@@ -1256,7 +1259,7 @@ impl Model {
         match (&done.said.steam, &last) {
             (Some(Steam::Brought(save)), _) => {
                 let theirs = self.newest_of(save);
-                self.put_back.extend(last.filter(|mine| !self.goes_on(&theirs, mine)));
+                self.put_back.extend(last.filter(|mine| *done.act != Act::Sleep && !self.goes_on(&theirs, mine)));
                 self.on[done.who].last = Some(theirs);
             }
             // Ludonimbus doesn't know of that: only what it makes of these saves
@@ -2221,10 +2224,17 @@ impl Model {
             (self.on[n].forgot, self.on[n].came) = (false, false);
         }
         let on = &self.on[n];
+        let took = done.said.asked.iter().filter(|asked| asked.took == Some(Side::Cloud)).filter_map(|asked| self.versions.get(&asked.shown));
+        let is_here = |node: &Node| on.here == Here::One(save_of(node).to_string());
+        if matches!(done.said.outcome, Some(Outcome::Pulled { .. })) || took.chain(&done.said.restored).any(is_here) {
+            self.on[n].past.clear();
+        }
+        let on = &self.on[n];
         let made_here = |id: &&String| on.waiting.contains_key(*id) || self.cloud.values().any(|v| v.entry.id == **id && v.entry.device_name == self.name(n));
-        let is_played = |id: &&String| self.versions.get(*id) == on.played.as_ref() && !on.past.contains(*id);
+        let is_played = |id: &&String| self.versions.get(*id) == on.played.as_ref() && on.past_of.as_ref() != Some(*id);
         if let Some(id) = on.at.clone().filter(|id| is_played(&id) && made_here(&id)) {
-            self.on[n].past = self.on[n].heard.iter().cloned().chain([id]).collect();
+            self.on[n].past = self.on[n].heard.iter().cloned().chain([id.clone()]).collect();
+            self.on[n].past_of = Some(id);
         }
         if !unsure && at.is_some() {
             let uploads = *done.act == Act::Checkpoint && self.on[n].at != was.at;

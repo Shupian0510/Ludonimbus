@@ -2346,6 +2346,65 @@ Cat: Steam sky
   Cat exits
   Ann launches
 
+掌机断网也玩过一场，用户两份都不要，在掌机上退回更早的一份；Steam 趁它睡着放进了另一台的那份，接着它玩完：也会让用户选
+Ann: Steam sky
+Bob: Steam sky
+Cat: Steam sky, synced
+  Bob plays b1
+  Bob exits
+  Cat launches
+  Ann launches
+  Ann exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob comes online
+  Bob works in the background
+  Ann syncs
+  Ann goes offline
+  Ann launches
+  Ann plays a3
+  Ann exits
+  Ann comes online
+  Ann works in the background
+  Ann restores b1
+  Ann launches
+  Bob launches
+  Ann sleeps
+  Ann plays a4
+  Ann exits
+  Cat launches
+
+退回去的那一份当时没有传成，后来才补传：也一样
+Ann: Steam sky
+Bob: Steam sky
+Cat: Steam sky, synced
+  Bob plays b1
+  Bob exits
+  Cat launches
+  Ann launches
+  Ann exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob comes online
+  Bob works in the background
+  Ann syncs
+  Ann goes offline
+  Ann launches
+  Ann plays a3
+  Ann exits
+  Ann comes online
+  Ann works in the background
+  Ann restores b1; at put pack: offline
+  Ann works in the background
+  Ann launches
+  Bob launches
+  Ann sleeps
+  Ann plays a4
+  Ann exits
+  Cat launches
+
 每一场都睡过，用户选留的正是这台自己上一场玩的：以后接着玩，不用每次都选
 Ann: Steam sky, synced
 Bob: Steam sky

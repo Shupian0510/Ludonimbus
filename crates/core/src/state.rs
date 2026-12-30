@@ -151,6 +151,9 @@ pub struct GameState {
     /// and that version, where the game is from Steam. Steam Cloud doesn't bring
     /// any of that here by itself any more: what was played here is newer to it
     /// ([`LineView::is_over_news`](crate::cloud::line::LineView::is_over_news)).
+    /// Empty once other saves took the place of that progress (the user went
+    /// back, or took the cloud's): those may be what Steam had here before, and
+    /// it brings the newer ones again.
     #[serde(skip_serializing_if = "There::is_unknown")]
     pub past: There,
     /// What was seen of the last session.

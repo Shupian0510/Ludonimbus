@@ -13,10 +13,11 @@ use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
 use super::publish::{flush, flush_ready, publish_aside, ready_to_write, May};
 use super::queue::{make_aside, queue_aside, sent_from_here, stage_local, with_queue, Played, Shot};
 use super::watched::{local_in, steams};
-use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, note_synced, remember_base, Ctx, Outcome};
+use super::{base_manifest, holding, local_of, log, must_wait, note_replaced, note_synced, remember_base, Ctx, Outcome};
 use crate::cloud::decide::{self, Action, Base, Local, WhoChanged};
 use crate::cloud::known::Known;
 use crate::cloud::line::LineView;
+use crate::cloud::lineage::There;
 use crate::cloud::saves;
 use crate::cloud::v2::{self, IndexEntry, Manifest, Origin};
 use crate::cloud::{packs, Cloud, OpenLine};
@@ -383,7 +384,11 @@ impl<'a> Session<'a> {
         }
         let mut at = Base::of(&target, &self.line.view);
         at.knows.join(&replaced);
-        mark_synced(self.key(), at, &target.device_name, self.ctx.device().0, &left_out)?;
+        state::update_game(self.key(), |g| {
+            note_synced(g, &at, &target.device_name, self.ctx.device().0, &left_out);
+            // These don't go on from what was played here last.
+            g.past = There::default();
+        })?;
         remember_base(self.key(), Some(&manifest));
         note_replaced(self.key(), back, id, &target.device_name);
         if !left_out.is_empty() {

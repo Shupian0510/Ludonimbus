@@ -3382,6 +3382,80 @@ fn a_device_that_slept_while_steams_saves_were_played() {
     }
 }
 
+/// K's user gives up what another device played, and what was played on K after
+/// that: level 1 is here again. To Steam it is what it brought there last, so it
+/// may still put the other's in while K sleeps, though K had known of it before it
+/// was played here. What K leaves then doesn't go over that choice unasked.
+#[test]
+fn a_device_that_sleeps_after_its_user_went_back() {
+    let (_one, tmp, _) = bench();
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Back {
+        Restored,
+        /// What that makes current has to wait.
+        RestoredLate,
+        FromAFile,
+        /// The user of S goes back, and K's takes that.
+        TookTheClouds,
+    }
+    let ways = [Back::Restored, Back::RestoredLate, Back::FromAFile, Back::TookTheClouds];
+    // Whether K is looked at between that and the next session.
+    for (way, looked, slept) in ways.into_iter().flat_map(|way| [(true, true), (false, true), (true, false)].map(|(l, s)| (way, l, s))) {
+        println!("--- {way:?}, looked at {looked}, slept {slept}");
+        let (root, store) = (tmp.path().join(format!("{way:?} {looked} {slept}")), Logged::default());
+        let (s, k) = synced_and_kept(&root, &store);
+        let t = synced(&root, &store, "Third");
+        s.steam.save("slot1.sav", "level 1");
+        let first = uploaded(s.sync());
+        assert!(matches!(t.sync(), Outcome::Pulled { .. }));
+        k.steam.save("slot1.sav", "level 1");
+        assert!(matches!(k.sync(), Outcome::UpToDate));
+        uploaded(t.play("level 2, on T"));
+        assert!(matches!(k.sync(), Outcome::Skipped { why: Skip::SteamCloud, .. }));
+        k.activate();
+        uploaded(k.play("level 2, on K"));
+
+        let restore = |d: &Device| sync::restore(&d.ctx(), &d.entry(), &first).unwrap();
+        match way {
+            Back::Restored => drop(uploaded(restore(&k))),
+            Back::RestoredLate => {
+                store.fail(nth(1, |r| r.starts_with("upload ")), Failure::Away);
+                assert!(matches!(restore(&k), Outcome::Queued { .. }));
+            }
+            Back::FromAFile => {
+                let game = k.entry();
+                let from_a_file = || {
+                    k.steam.save("slot1.sav", "level 1");
+                    Ok(())
+                };
+                uploaded(sync::apply_external(&k.ctx(), &game, "a file", None, from_a_file).unwrap());
+            }
+            Back::TookTheClouds => {
+                uploaded(restore(&s));
+                assert!(matches!(k.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { .. }));
+            }
+        }
+        assert_eq!(k.steam.read_save("slot1.sav").as_deref(), Some("level 1"));
+        if looked {
+            assert!(matches!(k.sync(), Outcome::UpToDate));
+        }
+        let asleep = Duration::from_secs(if slept { 3600 } else { 0 });
+        k.activate();
+        k.played_asleep_for("level 3", asleep);
+        uploaded(k.sync());
+        assert_eq!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Conflict { .. }), slept);
+        // They are asked once: K has progress of its own again.
+        if slept {
+            assert!(matches!(s.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { .. }));
+            assert!(matches!(k.sync(), Outcome::UpToDate));
+        }
+        k.activate();
+        k.played_asleep_for("level 4", asleep);
+        uploaded(k.sync());
+        assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Pulled { .. }));
+    }
+}
+
 /// A device that is new to the game uploads in its first session, sleeps, and
 /// goes on. What it leaves goes on from that upload, which nobody chose over
 /// anything: nobody is asked. Nor when the session after that begins with it.

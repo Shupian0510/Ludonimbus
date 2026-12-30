@@ -686,9 +686,11 @@ fn made_here(key: &str, m: &Manifest, left_out: &[String]) -> Result<()> {
 /// If it was played here, and is no copy of the one this device was at, that is
 /// when what there had been is noted, with `m` ([`GameState::past`]). Not what
 /// the line has by now: `m` may go up late, and somebody have gone on from it
-/// before that, whom Steam Cloud brought it.
+/// before that, whom Steam Cloud brought it. Nothing of that counts any more
+/// when the user restored `m` or took it from elsewhere.
 fn note_made(g: &mut GameState, m: &Manifest, left_out: &[String]) {
-    let was_played = m.platform == STEAM && g.last_synced_hash.as_ref() != Some(&m.content_hash);
+    let was_brought = Trigger::parse(&m.trigger) == Trigger::Restore;
+    let was_played = m.platform == STEAM && !was_brought && g.last_synced_hash.as_ref() != Some(&m.content_hash);
     let past = was_played.then(|| {
         let there = there_before(g);
         There { line: there.line.and(&m.device_id, m.vv.get(&m.device_id)), beside: there.beside, ..There::default() }
@@ -698,6 +700,8 @@ fn note_made(g: &mut GameState, m: &Manifest, left_out: &[String]) {
     if let Some(past) = past {
         g.past = past;
         g.there.over_news = (!is_over_others).then_some(false);
+    } else if was_brought {
+        g.past = There::default();
     }
 }
 
@@ -1176,7 +1180,7 @@ mod tests {
 
     /// With each version of progress made here it is noted what there had been
     /// before that: what this device knew as it was played, not what the line has
-    /// as it goes up.
+    /// as it goes up. That is over once the user goes back to other saves.
     #[test]
     fn what_there_had_been_before_the_last_progress() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1184,11 +1188,13 @@ mod tests {
         env.set("LUDONIMBUS_HOME", tmp.path());
         let view = lineage::tests::line(&["a1", "e1 on a1 beside", "b1 on a1"]);
         let base = view.at("a1");
+        let before = There { line: Vv::next([], "c", 0), ..There::default() };
         let was = GameState {
             last_synced_id: Some(base.id.clone()),
             last_synced_hash: Some(base.content_hash.clone()),
             last_synced_vv: base.vv.clone(),
             there: view.there_at("e1"),
+            past: before.clone(),
             ..GameState::default()
         };
         let next = |over: &[&str]| Vv::next(over.iter().map(|id| &view.get(id).unwrap().vv).chain([&base.vv]), "c", 0);
@@ -1204,9 +1210,13 @@ mod tests {
         // The user chose it over b1: whether that was news is for the line.
         assert_eq!(noted(Manifest { vv: next(&["b1"]), ..played.clone() }), (past, None));
         // The saves were there already, or Steam Cloud can't keep them.
-        let nothing = (There::default(), None);
-        assert_eq!(noted(Manifest { content_hash: base.content_hash.clone(), ..played.clone() }), nothing);
-        assert_eq!(noted(Manifest { platform: "pc".into(), ..played }), nothing);
+        let as_before = (before, None);
+        assert_eq!(noted(Manifest { content_hash: base.content_hash.clone(), ..played.clone() }), as_before);
+        assert_eq!(noted(Manifest { platform: "pc".into(), ..played.clone() }), as_before);
+        // The user went back to these: Steam may have had them here last.
+        let restored = Manifest { trigger: Trigger::Restore.as_str().into(), ..played };
+        assert_eq!(noted(restored.clone()), (There::default(), None));
+        assert_eq!(noted(Manifest { content_hash: base.content_hash.clone(), ..restored }), (There::default(), None));
     }
 
     /// What a version that waits says of what is in it is completed by the
