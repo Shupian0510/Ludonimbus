@@ -185,7 +185,7 @@ COPIES = os.environ.get("COPIES", "1")          # what has turned up since a dev
                                                 # by turns are asked 43.7 times a month instead of 9.7. "": the exemption in both places (the wording until 30 December, 07:46); "place": in both places but for those put in their place (07:46 to 08:40)
 STEAMOLD = os.environ.get("STEAMOLD", "")      # 2.4, how long a newest one of a device of Steam's stays: "" for ever, "1" as long as it is that device's last, "based" and as long as another device stands at it
 COUNTS = os.environ.get("COUNTS", "1")          # 2.3, which are the newest: every line is first put in order by its numbers (`vv`), and only then by what each version says it has seen. So a later one covers an earlier one of the same device's that it doesn't name.
-                                                # "1": and a version that would cover all the newest of its line without naming them, or one that a user has decided on, counts under another name of its device (2.2, no. 11, step 8). "all": only when it covers all. "covered": or when one that a user has decided on is covered already. "first": never (until step 8). "": only by what they say (this model until 30 December, 09:10)
+                                                # "1": and a version that would cover all the newest of its line without naming them, or that doesn't name one of the newest that this device has uploaded under its name since a user decided something here, counts under another name of its device (2.2, no. 11, step 8). "tags": the second only when what was decided isn't named (30 December, 10:06 to 10:40). "all": only when it covers all. "covered": or when one that a user has decided on is covered already. "first": never (until step 8). "": only by what they say (this model until 30 December, 09:10)
 REMEMBERS = os.environ.get("REMEMBERS", "1")    # what says that it has seen a version with the start's contents that has been cleared out of the cloud, but that this device was at once, counts the same as when that one is still there
 PARALLEL = os.environ.get("PARALLEL", "1")      # another of the newest, that has turned up since this device's last session, lies beside the start: then a session that slept doesn't say that it goes on from the start (30 December, 08:14). "short": and says nothing of what had been there before it either
 NEARSTEAM = os.environ.get("NEARSTEAM", "all")      # step 8: what Steam may put in while a device sleeps, beside what was newest next to the start: "all" that has turned up since its last session and that the start doesn't hold, whoever's it is. "add": only of devices that Steam keeps ("said": by what each version says, not by whose the device is now). "only", "onlyall": without what was newest
@@ -478,7 +478,7 @@ class W:
     device has never uploaded. was: after something that no program has looked at yet (a copy
     by hand, a game nobody watched): how it was just after that, and when a program last looked. excused: for the judge only: what somebody had in hand or
     had wished for, and what was gone over because nobody could know better (nobody_knows)."""
-    __slots__ = ("v", "x", "files", "asked", "recs", "d", "plays", "late", "done", "gave", "kept", "went", "old", "put", "hands", "cleared", "bin", "excused", "truly", "again", "forgot", "steam", "ludo", "false", "taken", "c", "cnt", "hid")
+    __slots__ = ("v", "x", "files", "asked", "recs", "d", "plays", "late", "done", "gave", "kept", "went", "old", "put", "hands", "cleared", "bin", "excused", "truly", "again", "forgot", "steam", "ludo", "false", "taken", "c", "cnt", "hid", "chose")
     def __init__(s):
         s.v = {}; at = {}; no = {}
         for i, l in enumerate(sorted(set(START.values()))): m = F([l]); s.v[i] = (l, m, F([f"#{i}"]), m, NONE); at[l] = m; no[l] = f"#{i}"
@@ -494,26 +494,31 @@ class W:
         for n in NEW:
             m = F([f"{n.lower()}0~"]); s.d[n].update(marks=m, own=m, knows=m, base=NONE, lev=NONE, me=NONE, start=NONE, there=NONE, stood=NONE, past=NONE, came=NONE, chain=False, pos=None, unsent=n not in s.old, **(dict(at=(-2 if WAY in NAMED_ or FORGET else -1, NONE)) if n in s.old else {}))
         if WORLD == "empty": m = F(["x"]); s.v = {0: ("x", m, F(["#0"]), m, NONE)}
-        s.c = {i: (x[0], F(("*", 0, j) for j, y in s.v.items() if y[0] == x[0] and f"#{j}" in x[2]) | {("*", 0, i)}, ("*", 0, i)) for i, x in s.v.items()}; s.cnt = {n: (0,) for n in NAMES}; s.hid = NONE
+        s.c = {i: (x[0], F(("*", 0, j) for j, y in s.v.items() if y[0] == x[0] and f"#{j}" in x[2]) | {("*", 0, i)}, ("*", 0, i)) for i, x in s.v.items()}; s.cnt = {n: (0,) for n in NAMES}; s.hid = s.chose = NONE
     def key(s):
         m = lambda x: tuple(sorted(x)); q = lambda x: m(x) if isinstance(x, F) else x
-        return (tuple((i, l) + tuple(m(x) for x in r) + tuple(map(q, s.x[i])) for i, (l, *r) in sorted(s.v.items())), m(s.files), s.cleared, tuple(sorted(s.asked.items())), tuple((l, m(b)) for l, b in s.recs.values()), s.done, tuple(sorted((m(a), m(b)) for a, b in s.gave)), tuple(sorted((a, m(b), m(c)) for a, b, c in s.kept)), s.plays, s.late, s.went, m(s.old), s.put, s.forgot, m(s.steam), m(s.taken), tuple((i, tuple(sorted(c[1]))) for i, c in sorted(s.c.items()) if i in s.v) if COUNTS else 0, (tuple(sorted(s.cnt.items())), tuple(sorted(map(m, s.hid)))) if COUNTS else 0, s.hands, tuple((i, l, m(c)) for i, l, c in s.bin),
+        return (tuple((i, l) + tuple(m(x) for x in r) + tuple(map(q, s.x[i])) for i, (l, *r) in sorted(s.v.items())), m(s.files), tuple(sorted(s.chose)), s.cleared, tuple(sorted(s.asked.items())), tuple((l, m(b)) for l, b in s.recs.values()), s.done, tuple(sorted((m(a), m(b)) for a, b in s.gave)), tuple(sorted((a, m(b), m(c)) for a, b, c in s.kept)), s.plays, s.late, s.went, m(s.old), s.put, s.forgot, m(s.steam), m(s.taken), tuple((i, tuple(sorted(c[1]))) for i, c in sorted(s.c.items()) if i in s.v) if COUNTS else 0, (tuple(sorted(s.cnt.items())), tuple(sorted(map(m, s.hid)))) if COUNTS else 0, s.hands, tuple((i, l, m(c)) for i, l, c in s.bin),
                 tuple(tuple(tuple(q(y) for y in x) if k == "doing" and x else q(x) if k != "was" else hash(x) for k, x in d.items()) for d in s.d.values()))
     def copy(s):
-        t = W.__new__(W); t.v = dict(s.v); t.x = dict(s.x); t.c = dict(s.c); t.cnt = dict(s.cnt); t.hid = s.hid; t.recs = dict(s.recs); t.asked = dict(s.asked)
+        t = W.__new__(W); t.v = dict(s.v); t.x = dict(s.x); t.c = dict(s.c); t.cnt = dict(s.cnt); t.hid = s.hid; t.chose = s.chose; t.recs = dict(s.recs); t.asked = dict(s.asked)
         for k in ("files", "plays", "late", "done", "gave", "kept", "went", "old", "put", "hands", "cleared", "bin", "excused", "truly", "again", "forgot", "steam", "ludo", "false", "taken"): setattr(t, k, getattr(s, k))
         t.d = {n: dict(d) for n, d in s.d.items()}; return t
     def on(s, lines): return {i: (x[1], x[2]) for i, x in s.v.items() if x[0] in lines}
     def beside(s, lines, all_=False): return {i: (x[1], x[2]) for i, x in s.v.items() if x[0][0] == "~" and x[0][1:] in lines and (all_ or f"#{i}" in x[2])}
     def heads(s, lines):
         u = s.on(lines)
-        return newest_of(tuple(({i: x for i, x in u.items() if i in s.by_number(s.v[i][0])} if COUNTS else u).items()))
+        if COUNTS: first = {l: s.by_number(l) for l in {s.v[i][0] for i in u}}; u = {i: x for i, x in u.items() if i in first[s.v[i][0]]}
+        return newest_of(tuple(u.items()))
     def by_number(s, line, but=-1):
         """The newest of one line as 1.1.1 has it: by the numbers alone."""
-        these = [i for i, x in s.v.items() if x[0] == line and i != but]; return [i for i in these if not any(s.c[i][1] < s.c[j][1] for j in these)] if len(these) > 1 else these
+        these = tuple((i, s.c[i][1]) for i, x in s.v.items() if x[0] == line and i != but); return first_of(these) if len(these) > 1 else [i for i, _ in these]
     def known(s, lines): u = s.on(lines); more = closed(tuple(u.items())); return {i: (c, more[i]) for i, (c, k) in u.items()}
 
 def real(w, n): return n in w.old and n != "S"
+@functools.lru_cache(100000)
+def first_of(these):
+    """Of those (id, numbers) the ones that no other covers."""
+    return tuple(i for i, c in these if not any(c < d for _, d in these))
 @functools.lru_cache(10000)
 def upto(n, name, m): return F((n, name, x) for x in range(1, m + 1))
 RENAMED = [0, 0]; COVERED = [0]
@@ -524,10 +529,11 @@ def counted(w, n, i):
     l, marks, k, own, gone = w.v[i]; old = real(w, n); named = lambda j: w.v[j][2] <= k if j in w.v else f"#{j}" in k; has = NONE.union(*[x[1] for j, x in w.c.items() if x[0] == l and j != i and named(j)])
     top = w.by_number(l, i); cnt = w.cnt[n]; name = 0 if old else len(cnt) - 1; c = has | upto(n, name, cnt[name] + 1)
     decided = lambda h: F(x for x in w.v[h][2] - k if x[0] == "!" and x[:4] != "!off")      # what a user has decided there, and this one doesn't name
-    over = [h for h in top if w.c[h][1] <= c and not named(h)]; mine = [h for h in top if w.c[h][2][:2] == (n, name) and not named(h) and decided(h)]      # also where it isn't covered yet: this device's next number covers its own part, and whoever names both this and the rest covers it all
-    if COUNTS != "first" and not old and (over and all(w.c[h][1] <= c for h in top) or COUNTS == "1" and mine or COUNTS == "covered" and any(map(decided, over))):
+    over = [h for h in top if w.c[h][1] <= c and not named(h)]; mine = [h for h in top if w.c[h][2][:2] == (n, name) and not named(h) and (decided(h) if COUNTS == "tags" else (n, name) in w.chose)]      # also where it isn't covered yet: this device's next number covers its own part, and whoever names both this and the rest covers it all
+    if COUNTS != "first" and not old and (over and all(w.c[h][1] <= c for h in top) or COUNTS in ("1", "tags") and mine or COUNTS == "covered" and any(map(decided, over))):
         name += 1; cnt += (0,); c = has | upto(n, name, 1); RENAMED[0] += 1; RENAMED[1] = max(RENAMED[1], name)
     w.cnt[n] = cnt[:name] + (cnt[name] + 1,) + cnt[name + 1:]; w.c[i] = (l, c, (n, name, cnt[name] + 1))
+    if (n, -1) in w.chose: w.chose = w.chose - {(n, -1)} | {(n, name)}      # a user has decided something here, or this is a copy for another line: from this one on all that go up under this name are told apart
     if old:
         more = NONE.union(*[x[2] for j, x in w.v.items() if x[0] == l and j != i and w.c[j][1] <= c]) - k
         if more: w.v[i] = (l, marks, k | more, own, gone); w.d[n]["knows"] = w.d[n]["knows"] | more
@@ -535,7 +541,7 @@ def counted(w, n, i):
     for h in top:
         if w.c[h][1] <= c and not named(h):      # a later one of the same device's doesn't name it: that device had it in its hands, and Steam has put others there since, or somebody by hand. Nobody is asked about it from now on; it stays in the history
             by = w.c[h][2][0]
-            if decided(h): bad(f"{n}: covers what a user has decided on {by} by the numbers, and says nothing of it")
+            if decided(h) - NONE.union(*[w.v[j][2] for l_ in {x[0] for x in w.c.values()} for j in w.by_number(l_) if j != i]): bad(f"{n}: covers what a user has decided on {by} by the numbers, and says nothing of it")      # nobody will be shown it any more: no other of the newest tells of it either
             if w.v[h][1] <= marks: continue      # the same progress a second time: it was stopped just after it had uploaded that
             COVERED[0] += 1; w.hid = w.hid | {w.v[h][2]}
             if by not in w.steam and by not in w.taken and (by == "*" or f"#{h}" not in w.d[by]["byhand"]): bad(f"{n}: covers one of {by} by the numbers and says nothing of it: {sorted(w.v[h][1] - marks)}")      # nobody has changed anything there past the programs
@@ -575,7 +581,8 @@ def untold(w, d, prior_):
         x = dict(prior_[1]); x = dict(d, was=None, asked=None, **{k: x[k] for k in ("marks", "own", "gone", "came", "swap", "chain", "mid", "ends", "unsent", "sawit", "again", "last", "lost")}, knows=x["knows"] | names(d["knows"])); d["was"] = (state_of(d), state_of(x), prior_[2])
 def new_name(w, n):
     """Just updated: what 1.1.1 uploaded under this name and isn't known as this device's own, somebody else may have (2.2, nos. 1 and 2)."""
-    if COUNTS == "1" and any((n, 0, x) in c[1] for j, c in w.c.items() for x in (w.cnt[n][0],) if x and f"#{j}" not in w.d[n]["knows"] and not any((n, 0, x) in w.c[h][1] and f"#{h}" in w.d[n]["knows"] for h in w.c)): w.cnt[n] += (0,)
+    if COUNTS in ("1", "tags") and any((n, 0, x) in c[1] for j, c in w.c.items() for x in (w.cnt[n][0],) if x and f"#{j}" not in w.d[n]["knows"] and not any((n, 0, x) in w.c[h][1] and f"#{h}" in w.d[n]["knows"] for h in w.c)): w.cnt[n] += (0,)
+    w.chose = w.chose | {(n, len(w.cnt[n]) - 1)}                # nobody has noted whether a user had decided something under this name: as if so
 def by_111(w, n):
     """What 1.1.1 does, as its `decide` has it: it reads its own line only, and goes by the version in state.json and by whether these are still its
     contents. A question is asked here only: nobody else sees that there is something."""
@@ -816,6 +823,7 @@ def choose(w, n, shown, pick, lines, back=False, clear=False):
     said from what the saves given up here were played on, and the one that is picked is the only newest and no copy; that is what this returns."""
     if RULES != "asides" and not real(w, n): dozed(w, n, lines)
     aware(w, n, lines); d = w.d[n]
+    if not real(w, n): w.chose = w.chose | {(n, -1)}
     stays = clear and n not in w.old and n not in w.steam and pick != "mine" and not back and d["chain"] and bool(d["me"]) and "?" not in d["knows"] and original(w, shown[pick % len(shown)], lines)
     if pick != "mine" and not back: settle(w, F(t for t in d["own"] if t.startswith(f"kept-{n}")))        # for the judge: what was wished for here before is over
     if d["before"] is None or RULES == "anew": d["before"] = names(d["knows"]) | d["mine"]    # all that comes now comes by what the user decides
@@ -958,7 +966,7 @@ def lacking(w, n):
         if RULES == "rash" or all(k2 <= k for c2, k2 in there): out.append(((l, c, k, own, gone), (NONE.union(*[seen_before(w, h) for h in hs]), NONE, NONE, True, F(f"#{h}" for h in (w.heads([l]) if WAY == "parent" else hs)) if WAY != "stop" else NONE)))
     return out
 def hand_on(w, n):
-    for new, says in lacking(w, n): i = max(w.v) + 1; w.v[i] = new; w.x[i] = says; counted(w, n, i); yield "has put a copy on the line of one that reads only that"
+    for new, says in lacking(w, n): i = max(w.v) + 1; w.v[i] = new; w.x[i] = says; w.chose = w.chose | {(n, -1)}; counted(w, n, i); yield "has put a copy on the line of one that reads only that"
 
 def turn_on(w, n, m):
     """The user turns the switch of this copy on, for the copy `m` as the page shows it: both sides are read as one, and judged as
