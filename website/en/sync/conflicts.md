@@ -30,7 +30,7 @@ The window before launch and the game page both say it:
 | **Different saves in the cloud** | Other devices uploaded saves that differ, nobody can tell which of them went on from which, and nobody chose between them yet. This device has no new progress, but it needs that choice before it can go on |
 | **The saves differ** | Nobody can tell whether one went on from the other |
 
-Below "The saves differ" there may be a line naming a device: it has saves made by an older Ludonimbus, which doesn't say which ones they went on from, so whether this device's progress is in them can't be told, and you have to choose. Update Ludonimbus there if you haven't yet. A device you have updated already may be named too, as the cloud still has saves from before its update. Choose one and you can go on playing; your other devices may each need that choice too.
+Below "The saves differ" there may be a line naming a device: it made saves with an older Ludonimbus, which doesn't say which ones they went on from, so whether this device's progress is in them can't be told, and you have to choose. Update Ludonimbus there if you haven't yet. A device you have updated already may be named too, as it made saves before its update. Choose one and you can go on playing; your other devices may each need that choice too.
 
 ## In Ludonimbus
 

@@ -261,7 +261,7 @@ const TEXT = {
     apartNone: "云端有几份不同的进度，这台设备没有存档。取回这一份使用：",
     cantTell: "本机和云端的存档不一样，看不出一份是不是接着另一份玩的。选一份使用：",
     unsure: (device: string) =>
-      `本机和云端的存档不一样，选一份使用。「${device}」的存档里有旧版本的 Ludonimbus 存的，看不出云端这份是不是接着这台设备的进度玩的。「${device}」还没更新的话，请更新。`,
+      `本机和云端的存档不一样，选一份使用。「${device}」用旧版本的 Ludonimbus 存过存档，看不出云端这份是不是接着这台设备的进度玩的。「${device}」还没更新的话，请更新。`,
     useCloud: "使用云端存档",
     useLocal: "使用本机存档",
     // The same words as the app's conflict cards.
@@ -405,7 +405,7 @@ const TEXT = {
     apartNone: "The cloud has several saves that differ, and this device has no saves. Bring this one here:",
     cantTell: "The saves on this device and in the cloud differ, and nobody can tell whether one went on from the other. Choose one:",
     unsure: (device: string) =>
-      `The saves on this device and in the cloud differ. Choose one. ${device} has saves made by an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Update Ludonimbus on ${device} if you haven't yet.`,
+      `The saves on this device and in the cloud differ. Choose one. ${device} made saves with an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Update Ludonimbus on ${device} if you haven't yet.`,
     useCloud: "Use cloud saves",
     useLocal: "Use this PC's saves",
     cloudSide: (device: string, at: string) => `Cloud: ${device} · ${at}`,

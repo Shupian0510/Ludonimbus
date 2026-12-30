@@ -2409,8 +2409,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           ),
           unsure: L("看不出一份是不是接着另一份玩的。", "Nobody can tell whether one of these went on from the other."),
           older: L(
-            "「GPD-Win-Mini」的存档里有旧版本的 Ludonimbus 存的，看不出云端这份是不是接着这台设备的进度玩的。「GPD-Win-Mini」还没更新的话，请更新。",
-            "GPD-Win-Mini has saves made by an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Update Ludonimbus on GPD-Win-Mini if you haven't yet.",
+            "「GPD-Win-Mini」用旧版本的 Ludonimbus 存过存档，看不出云端这份是不是接着这台设备的进度玩的。「GPD-Win-Mini」还没更新的话，请更新。",
+            "GPD-Win-Mini made saves with an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Update Ludonimbus on GPD-Win-Mini if you haven't yet.",
           ),
         };
         return delay<LaunchInfo>({

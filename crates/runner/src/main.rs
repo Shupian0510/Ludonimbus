@@ -428,8 +428,8 @@ fn why_asked(why: Why, who_changed: WhoChanged, older_app: Option<&str>) -> Vec<
     };
     let older = older_app.map(|device| {
         tr!(
-            "「{device}」的存档里有旧版本的 Ludonimbus 存的，看不出云端这份是不是接着这台设备的进度玩的。「{device}」还没更新的话，请更新。",
-            "{device} has saves made by an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Update Ludonimbus on {device} if you haven't yet."
+            "「{device}」用旧版本的 Ludonimbus 存过存档，看不出云端这份是不是接着这台设备的进度玩的。「{device}」还没更新的话，请更新。",
+            "{device} made saves with an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Update Ludonimbus on {device} if you haven't yet."
         )
     });
     let cant_tell = (who_changed == WhoChanged::Unknown && older.is_none())

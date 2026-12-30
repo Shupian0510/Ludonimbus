@@ -348,18 +348,20 @@ fn same_saves<'a>(hash: &'a str, line: &'a LineView) -> impl DoubleEndedIterator
 /// because 1.1.1 or older made that version, or one before it, nobody can tell
 /// whether what is here is in it ([`LineView::unsaid`]). `None` for any other
 /// question, when there is none, when that device has uploaded with a newer
-/// Ludonimbus since, and when that version is cleaned up: which device made it
-/// nobody can tell then. Never the one that asks, `device` (id and name): it has
-/// this Ludonimbus, whatever it made its versions with. A device that was set up
-/// anew has another id, so the name counts as well, for either. A Switch doesn't
-/// upload by itself, and its versions don't say which PC did it. Nor when the
-/// question would come all the same, as Steam may have changed the saves here
+/// Ludonimbus since, and when that version is cleaned up and not remembered
+/// here either ([`LineView::gone`]): which device made it nobody can tell then.
+/// Never the one that asks, `device` (id and name): it has this Ludonimbus,
+/// whatever it made its versions with. A device that was set up anew has
+/// another id, so the name counts as well, for either. A Switch doesn't upload
+/// by itself, and its versions don't say which PC did it. Nor when the question
+/// would come all the same, as Steam may have changed the saves here
 /// ([`Local::maybe_steams`]).
 ///
-/// It may be up to date by now without the line showing it, and what it made
-/// before is asked about all the same, on every device that can't tell. So the
-/// user is told to update it if they haven't yet, and nothing about questions
-/// to come.
+/// It may be up to date by now without the line showing it, the cloud may not
+/// have that version any more, and what it made before its update is asked about
+/// all the same, on every device that can't tell. So the user is told that it
+/// made saves with one, and to update it if they haven't yet: nothing about how
+/// that device or the cloud is now, nor about questions to come.
 pub fn older_app(local: &Local, line: &LineView, device: (&str, &str)) -> Option<String> {
     if local.maybe_steams {
         return None;
@@ -1353,6 +1355,9 @@ mod tests {
         // Nor whether its user saw what is here, and passed it over (#378).
         let l = line(&["a1", "b1 on a1", "old c1 on a1", "old c2 on c1 over b1"]);
         assert_eq!(told(&at(&l, "b1", "b1"), &l, "b"), [Unknown]);
+        // What it left out is about its own versions, not about one beside them.
+        let l = line(&["steam a1", "steam a2 on a1", "old steam b1 on a2", "steam c1 on a1"]);
+        assert_eq!(["b1", "c1"].map(|shown| who_changed(&at(&l, "a2", "a2"), &l, "a", shown)), [Unknown, Both]);
     }
 
     /// c went over b1 while that missed a pack, so nobody saw it there. It is
