@@ -14,10 +14,12 @@
 //! A device's line says what it has the game in and the game's id there; of a
 //! game installed through Steam it says `synced` when Ludonimbus syncs it, not
 //! Steam's own cloud. A save is called by who made it and a number that grows
-//! (`a1`, `b2`). What goes wrong in a step stands behind it, with the moment
-//! it happens at.
+//! (`a1`, `b2`). One that came out just like another, file by file, has that one in
+//! its name: `c5=a3` is what Cat played, and looks like `a3`. What goes wrong in a
+//! step stands behind it, with the moment it happens at.
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use std::collections::BTreeSet;
 use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
 
@@ -226,6 +228,17 @@ pub struct Story {
     /// needs an older one.
     pub tidy: bool,
     pub steps: Vec<Step>,
+}
+
+impl Story {
+    /// All that is done, also in the middle of something else.
+    pub fn acts(&self) -> impl Iterator<Item = &Act> {
+        self.steps.iter().flat_map(|step| match step {
+            Step::Do { act, trouble: Some((_, Trouble::Meanwhile(_, other))), .. } => vec![act, other],
+            Step::Do { act, .. } => vec![act],
+            Step::Days(_) => vec![],
+        })
+    }
 }
 
 impl Step {
@@ -466,6 +479,10 @@ pub fn read<'a>(lines: impl IntoIterator<Item = &'a str>) -> Result<Story> {
             line => story.steps.push(step(line, &story.devices)?),
         }
     }
+    let mut played = BTreeSet::new();
+    for save in story.acts().filter_map(|act| if let Act::Play(save) = act { Some(save) } else { None }) {
+        ensure!(played.insert(save), "{save} was played already. One that comes out just like it has a name of its own, too: c5={save}");
+    }
     Ok(story)
 }
 
@@ -495,6 +512,7 @@ Dan: Steam sky, synced
   Bob syncs; at read index #?: fails
   Bob exits; at own file #3: held
   Cat restores a1; at request #13: refused
+  Bob plays b2=a1
   Bob turns Eden off
   Bob picks the folder with b2
   40 days pass
@@ -504,4 +522,5 @@ Dan: Steam sky, synced
     for (words, act) in WORDS {
         assert_eq!((act.to_string().as_str(), words.parse::<Act>().unwrap()), (words, act));
     }
+    assert!(read(["Ann: Pc sky", "Bob: Pc sky", "Ann plays a1", "Bob plays a1"]).is_err(), "whose is it?");
 }

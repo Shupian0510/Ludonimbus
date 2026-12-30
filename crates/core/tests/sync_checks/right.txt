@@ -2566,3 +2566,236 @@ Cat: Steam sky
   Bob launches
   Bob restores c14
   Bob exits
+
+上传的最后一步断了网，这一份后来被清理掉：联网以后照样直接拿到接着它玩的那份，不用选
+Old versions are let go soon.
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits; at put index: offline
+  Bob launches
+  Bob plays b2
+  Bob uploads while playing
+  Bob exits
+  Ann launches
+
+选了「备份」的那台这样以后，被清理掉的这一份不会再排到最新
+Old versions are let go soon.
+Ann: Steam sky, synced
+Bob: Steam sky
+  Bob plays b1
+  Bob exits; at put index: the program ends
+  Ann launches
+  Ann plays a2
+  Ann uploads while playing
+  Ann exits
+  Bob exits
+
+启动时选了从头玩，玩出来的恰好和历史里更早的一份一模一样：退出时让用户选，不能不问就换成最新的
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Cat launches
+  Cat exits
+  Cat deletes its saves
+  Bob pauses auto-sync
+  Bob plays b2
+  Bob exits
+  Ann plays a3
+  Ann exits
+  Ann plays a4
+  Ann exits
+  Bob resumes auto-sync
+  Bob syncs
+  Cat launches, keeps its own
+  Bob syncs, keeps its own
+  Cat plays c5=a3
+  Cat exits
+
+还没说用哪一份就关掉「和 Switch 一起同步」：回到同样的模拟器原来那条线上也要问，不能不问就盖过那边最新的
+Ann: Switch sky
+Bob: Eden sky-9
+Cat: Eden sky-8
+Dan: Eden sky-7
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob turns Switch off
+  Bob plays b2
+  Bob exits
+  Dan launches
+  Ann plays a4
+  Ann exits
+  Bob turns Switch on
+  Bob launches, takes the cloud's
+  Bob exits
+  Cat plays c5
+  Cat syncs
+  Cat turns Switch off
+  Dan launches
+
+关掉「和 Switch 一起同步」时，自己那条线上已经有别的设备的新进度，这台还没选：一起过去的那台也要问，不能不问就被换掉
+Ann: Switch sky
+Bob: Eden sky-9
+Cat: Eden sky-8
+Dan: Eden sky-7
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob turns Switch off
+  Bob plays b2
+  Bob exits
+  Dan launches
+  Ann plays a4
+  Ann exits
+  Bob turns Switch on
+  Bob launches, takes the cloud's
+  Bob exits
+  Cat launches
+  Cat exits
+  Dan plays d5
+  Dan exits
+  Bob turns Switch off
+  Cat reads the cards
+  Cat launches
+
+打开「和 Switch 一起同步」以后还没选用哪一份，没经过这次选择的另一台把它关掉：也要问，不能盖过还没选的那份
+Ann: Switch sky
+Bob: Eden sky
+Cat: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob turns Switch off
+  Bob plays b2
+  Bob exits
+  Bob turns Switch on
+  Cat exits
+  Cat turns Switch off
+
+一直自己玩、没和 Switch 同步过的那台关掉它：同样的模拟器那条线上有别人的进度，也要问
+Ann: Switch sky
+Bob: Eden sky
+Cat: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Cat looks
+  Cat plays c2
+  Cat exits
+  Bob turns Switch off
+  Bob turns Switch on
+  Cat turns Switch off
+
+关掉「和 Switch 一起同步」的那台刚选了用哪一份，跟着过去的另一台手上还是没被选的那份：也要问，不能不问就盖过刚选的
+Ann: Switch sky
+Bob: Eden sky
+Cat: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Cat turns Switch off
+  Cat plays c3
+  Cat exits
+  Cat turns Switch on
+  Cat launches, takes the cloud's
+  Bob turns Switch off
+  Bob launches, takes the cloud's
+  Cat reads the cards
+  Cat exits
+
+把存档留给 Steam 的设备，暂停时留的那份还没传，断网又玩了：还等着传的时候，页面不能说云端较新
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob pauses auto-sync
+  Bob launches
+  Bob exits
+  Ann plays a2
+  Ann exits
+  Bob goes offline
+  Bob launches
+  Bob plays b4
+  Bob exits
+  Bob comes online
+  Bob looks
+
+从来没有同步过的设备断网玩，玩出来的恰好和历史里更早的一份一模一样：游戏还开着的时候点「立即同步」，也要让用户选
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann exits
+  Bob goes offline
+  Bob launches
+  Bob plays b3=a1
+  Bob comes online
+  Bob looks
+  Bob syncs
+
+第一次玩，启动器中途被关掉，没人看到怎么结束，存档又恰好和云端更早的一份一模一样：下次启动要让用户选，不能不问就换成最新的
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann launches
+  Ann plays a1
+  Cat plays c2=a1
+  Cat exits
+  Bob launches
+  Bob plays b4
+  Bob exits
+  Ann launches
+
+离线玩了两局，又玩回和上次同步时一模一样的内容：上线后要问，也不能说这台没有新的进度
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann goes offline
+  Ann plays a4
+  Ann exits
+  Ann plays a5=a1
+  Ann exits
+  Ann comes online
+  Ann exits
+
+传到一半断掉，别台这时关掉了「一起同步」，这台又移除再添加了游戏：没传完的那份去了另一条线，问一次
+Ann: Switch sky
+Bob: Eden sky
+Cat: Eden sky-9
+  Ann plays a1
+  Ann exits
+  Bob exits
+  Cat launches
+  Cat plays c2
+  Cat exits; at put version: the program ends
+  Bob turns Switch off
+  Cat adds the game again
+  Cat exits
+
+接着自己线上玩的那份，在「一起同步」时丢开了：别台关掉以后回到那条线，手上的直接接上去，不再问一次
+Ann: Switch sky
+Bob: Eden sky
+Cat: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob turns Switch off
+  Bob plays b2
+  Bob exits
+  Bob plays b4
+  Bob turns Switch on
+  Bob launches, takes the cloud's
+  Cat turns Switch off
+  Bob reads the cards
+  Bob launches

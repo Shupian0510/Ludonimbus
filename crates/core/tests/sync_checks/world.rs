@@ -15,7 +15,7 @@ use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::Store;
 use ludonimbus_core::cloud::{self, Cloud, CloudGame};
 use ludonimbus_core::cloudimport;
-use ludonimbus_core::config::{self, AppConfig, GameEntry};
+use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::discover::Found;
 use ludonimbus_core::games::{self, FoundChoice};
 use ludonimbus_core::played::Sitting;
@@ -43,10 +43,16 @@ const EDEN_USER: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 
 
 // ------------------------------------------------------------------ the saves
 
+/// The save that has the very files of this one: itself, unless it came out just
+/// like another (`c5=a3`).
+pub fn looks(save: &str) -> &str {
+    save.split_once('=').map_or(save, |(_, other)| other)
+}
+
 /// The files a save consists of. Every third save has one more, so going from
 /// one save to another also adds and removes files.
 pub fn files_of(save: &str) -> &'static [&'static str] {
-    let number: usize = save.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or_default();
+    let number: usize = looks(save).trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or_default();
     if number.is_multiple_of(3) {
         &["a.sav", "b.sav", "c.sav"]
     } else {
@@ -56,7 +62,7 @@ pub fn files_of(save: &str) -> &'static [&'static str] {
 
 /// What is in such a file.
 pub fn text_of(save: &str, file: &str) -> String {
-    format!("{save}\n{file}\n")
+    format!("{}\n{file}\n", looks(save))
 }
 
 /// What is in a save folder.
@@ -242,10 +248,14 @@ pub struct Said {
     pub steam: Option<Steam>,
     /// The launch wrapper started the game, and watches it from here on.
     pub starts: bool,
+    /// It did so with none of its saves: the user leaves the cloud's where they
+    /// are, and begins anew.
+    pub begins_anew: bool,
     /// What the game left wasn't noted: something came right then.
     pub unnoted: bool,
-    /// The version restored.
+    /// The saves restored ([`looks`]), and the id of the version they were in.
     pub restored: Option<String>,
+    pub restored_id: Option<String>,
     pub error: Option<String>,
     /// The program ended before it was done.
     pub ended: bool,
@@ -370,6 +380,8 @@ impl Device {
         // at random.
         cfg.device.id = format!("d-{:0>26}", who.name.to_lowercase());
         cfg.language = "en".into();
+        // It has a cloud, which the one in memory stands for.
+        cfg.cloud = CloudConfig::LocalFolder { path: root.join("cloud") };
         if tidy {
             cfg.retention.keep_recent = 1;
             cfg.retention.keep_daily_days = 0;
@@ -616,7 +628,7 @@ impl Device {
                 said.stopped = Some(Stop::There(self.in_cloud()));
             }
             Act::Bring(name) => {
-                if self.is_out() || self.read() == Here::One(name.clone()) {
+                if self.is_out() || self.read() == Here::One(looks(name).to_string()) {
                     return idle();
                 }
                 save(&self.saves(), name);
@@ -754,7 +766,8 @@ impl Device {
             Act::Restore(save) => {
                 let (ctx, game) = open()?;
                 let Some(id) = version_of(ctx.cloud()?, key, save)? else { return idle() };
-                said.borrow_mut().restored = Some(save.clone());
+                said.borrow_mut().restored = Some(looks(save).to_string());
+                said.borrow_mut().restored_id = Some(id.clone());
                 came(sync::restore(&ctx, &game, &id)?);
             }
             Act::Delete | Act::CardOut | Act::CardIn => {
@@ -920,6 +933,7 @@ impl Device {
             let choice = match took {
                 None if without && plays => {
                     sync::play_without(&self.who.key)?;
+                    said.borrow_mut().begins_anew = true;
                     return Ok(true);
                 }
                 None => return Ok(false),

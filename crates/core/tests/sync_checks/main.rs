@@ -169,7 +169,8 @@ fn stories_drawn_by_chance() {
     }
     let all: Vec<String> = short.into_iter().map(|(what, of)| format!("Story {of:?}:\n{what}")).collect();
     assert!(all.is_empty(), "{} stories go wrong in a way that known.txt doesn't have (docs/testing.md):\n\n{}", found.len(), all.join("\n\n"));
-    if numbers.end - numbers.start >= STORIES {
+    // Some come by once in a thousand, so of any other range of that size not each does.
+    if numbers.start == 0 && numbers.end >= STORIES {
         let tally = tally.0.into_inner().unwrap();
         let missed = walk::COMES_BY.iter().map(|(what, _)| *what).find(|what| !tally.contains_key(*what));
         assert_eq!(missed, None, "no story came by this: what they do isn't drawn well (walk.rs)");

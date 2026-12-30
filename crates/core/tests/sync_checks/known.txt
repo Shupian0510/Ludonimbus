@@ -70,6 +70,23 @@ Bob: Pc sky-9
   Bob syncs
   Bob plays b1
 
+#367 归 Steam 的设备玩到一半睡着，Steam 放进来的恰好和历史里旧的一份一样：当成这台接着玩出来的，不问就盖过别的设备刚留下的
+breaks: GoneOver
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+  Bob launches
+  Ann launches
+  Bob plays b3=a1
+  Bob exits
+  Bob restores b2
+  Ann syncs
+* Ann sleeps
+  Ann exits
+
 #369 模拟器版和 PC 版编号相同时共用一条存档线，存档会原样写进对方的存档文件夹
 breaks: Foreign
 Ann: Pc sky
@@ -114,6 +131,16 @@ Bob: Eden sky-9
   Ann exits
   Bob turns Switch off
   Cat plays c2
+
+#369 一台设成各存各的，编号和它们都不同的另一台同样的模拟器就接不上 Switch
+breaks: Differs
+The ids change nothing.
+Ann: Switch sky
+Bob: Eden sky
+Cat: Eden sky
+  Ann plays a1
+* Bob keeps games apart
+  Bob plays b2
 
 #371 第一次同步前先用了「用这份存档」、存档转换或导入分享，游戏就和 Switch 等版本各留各的
 breaks: Apart
@@ -182,6 +209,16 @@ Ann: Pc sky
   Ann plays a3
   Ann exits
 * Ann restores a3; at read staging/<name>/files/data/Sky Islands/a.sav: the program ends
+  Ann plays a4
+  Ann exits
+
+#377 取回存档时有个文件正被别的程序占着，没有换成，留下的半截文件还在：接着玩以后，游戏没有的那个文件从它补进新的一份
+breaks: Mixed
+Ann: Pc sky
+  Ann plays a3
+  Ann exits
+  Ann deletes its saves
+* Ann launches; at read c.sav.lntmp: held
   Ann plays a4
   Ann exits
 
@@ -389,6 +426,18 @@ Bob: Pc sky
   Bob plays b2
 * Bob exits; at read state.json #?: fails
 
+#384 同步记录恰好有一会读不出，玩出来的又恰好和历史里更早的一份一样：当成没有同步过，不问就换成最新的
+breaks: Replaced
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob plays b3=a1
+* Bob exits; at read state.json #?: held
+
 #385 上传没有做完，存档还在等，页面却说已同步
 breaks: Page
 Ann: Switch sky
@@ -420,32 +469,6 @@ Ann: Pc sky
   Ann exits; at put pack: fails
 * Ann adds the game from the cloud
   Ann looks
-
-#386 上传的最后一步断了网，这一份后来被清理掉，联网以后和接着它玩的那份并列，让用户选
-breaks: Question
-* Old versions are let go soon.
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-* Ann exits; at put index: offline
-  Bob launches
-  Bob plays b2
-  Bob uploads while playing
-  Bob exits
-  Ann launches
-
-#386 选了「备份」的那台这样以后，被清理掉的这一份再传一次，还排到最新
-breaks: Older
-* Old versions are let go soon.
-Ann: Steam sky, synced
-Bob: Steam sky
-  Bob plays b1
-  Bob exits; at put index: the program ends
-  Ann launches
-  Ann plays a2
-  Ann uploads while playing
-  Ann exits
-  Bob exits
 
 #387 打开和 Switch 的互通，问用哪一份之前断了网，下次启动时这台的进度不问就被换掉
 breaks: Replaced
@@ -651,3 +674,39 @@ Bob: Pc sky
   Ann comes online
   Bob exits
   Ann launches
+
+#402 换过存档文件夹的设备第一次同步时有一次问不到云盘，手上的和云端最新的一样，也当成两份来问
+breaks: Question
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+* Bob picks the folder with a1
+* Bob exits; at read version: fails
+
+#404 设成各存各的游戏，移除再添加以后，第二次同步起又和别的设备共用一份
+breaks: Choice
+Ann: Pc sky
+Bob: Pc sky
+  Ann keeps games apart
+  Ann plays a1
+  Ann exits
+* Ann adds the game again
+  Ann syncs
+  Ann syncs
+  Bob launches
+
+#409 两台断网时玩出一样的存档：联网以后没有别的可选了，要选哪一份的提示还一直留着
+breaks: Stuck
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann goes offline
+  Ann plays a2
+  Ann exits
+  Bob goes offline
+* Bob plays b3=a2
+  Bob exits
+  Bob comes online
+  Bob exits

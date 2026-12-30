@@ -166,17 +166,7 @@ fn tell(story: &Story, settled: bool) -> Ran {
 
 /// Every save made in a story.
 fn saves_in(story: &Story) -> Vec<String> {
-    let acts = story.steps.iter().flat_map(|step| match step {
-        Step::Do { act, trouble, .. } => {
-            let other = trouble.as_ref().and_then(|(_, t)| match t {
-                Trouble::Meanwhile(_, act) => Some(act),
-                _ => None,
-            });
-            vec![Some(act), other]
-        }
-        Step::Days(_) => vec![],
-    });
-    let saves = acts.flatten().filter_map(|act| match act {
+    let saves = story.acts().filter_map(|act| match act {
         Act::Play(save) | Act::Pick(save) => Some(save.clone()),
         _ => None,
     });
