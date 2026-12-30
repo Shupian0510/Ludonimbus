@@ -1096,17 +1096,24 @@ def moves(w):
             for i in sorted({w1.v[i][1]: i for i in (*w1.beside(u, True), *w1.on(u))}.values()):
                 if w1.v[i][1] != d["marks"]:
                     t = w1.copy(); t.went += ((n, i),); e = t.d[n]; e["asked"] = e["want"] = None
-                    if real(w, n):                                 # it has to reach the cloud for that; what waits goes up first
-                        if len(e["at"]) > 2: send_waiting(t, n, u)
-                        if t.heads(u) == (i,): only_here(t, n, i)
-                        else: choose(t, n, tuple(t.heads(u)) + (i,), len(t.heads(u)), u, back=True); put(t, n, e["line"], u, asked=True, parent=i, origin=i)
-                    else: choose(t, n, hs + (i,), len(hs), u, back=True)
-                    what = f"{n}: the user goes back to {'|'.join(sorted(x.split('<')[0] for x in w1.v[i][1]))}"; yield what, t
+                    what = f"{n}: the user goes back to {'|'.join(sorted(x.split('<')[0] for x in w1.v[i][1]))}"
+                    try:                                           # with a rule left out this can go wrong at once
+                        if real(w, n):                             # it has to reach the cloud for that; what waits goes up first
+                            if len(e["at"]) > 2: send_waiting(t, n, u)
+                            if t.heads(u) == (i,): only_here(t, n, i)
+                            else: choose(t, n, tuple(t.heads(u)) + (i,), len(t.heads(u)), u, back=True); put(t, n, e["line"], u, asked=True, parent=i, origin=i)
+                        else: choose(t, n, hs + (i,), len(hs), u, back=True)
+                    except Bad as e_: yield what, e_; continue
+                    yield what, t
                     if not real(w, n):                              # without network: all it goes by is what this device has seen
                         t = w.copy(); hid = {j: x for j, x in t.v.items() if x[0].lstrip("~") in u and f"#{j}" not in d["knows"] | d["there"]}
                         if hid and i in t.v and i not in hid:
                             t.v.update({j: ("?" + x[0], *x[1:]) for j, x in hid.items()}); t.went += ((n, i),); e = t.d[n]; e["asked"] = e["want"] = None
-                            if t.on(u): h_ = tuple(t.heads(u)); choose(t, n, h_ + (i,), len(h_), u, back=True); t.v.update({j: hid[j][:1] + t.v[j][1:] for j in hid}); yield what + ", offline", t
+                            if t.on(u):
+                                h_ = tuple(t.heads(u))
+                                try: choose(t, n, h_ + (i,), len(h_), u, back=True)
+                                except Bad as e_: yield what + ", offline", e_; continue
+                                t.v.update({j: hid[j][:1] + t.v[j][1:] for j in hid}); yield what + ", offline", t
         if real(w, n) and w.forgot < FORGET and d["at"][0] >= 0 and len(d["at"]) == 2:
             t = w.copy(); t.forgot += 1; t.d[n].update(at=(-2, NONE), asked=None)
             if UNLOOKED: carry(d, t.d[n], lambda x: x.update(at=(-2, NONE), asked=None))      # that is no look at the saves
