@@ -1145,7 +1145,7 @@ def in_steam(t, w, d, o):
     if not CONFLICT or d["marks"] < o["marks"] and (not TAKES or d["st"] in o["anc"] or d["sy"][1] == d["marks"] and d["sy"][0] in o["anc"]): return NONE      # also when these are the older ones: somebody has answered over there that they are to stay
     all_ = told_of(w, d["marks"], d["own"], d["gone"]); lost = all_ - o["own"]; t.excused = t.excused | lost | (all_ & o["own"] - d["own"] if TAKES else NONE); return lost      # and what had been given up here and those have is wanted again: that is what was answered
 def nobody_saw(d, e, over=NONE):
-    was, more = unseen(d); e["was"] = (state_of(e), state_of(was), over | more); e["byhand"] = e["mine"]
+    was, more = unseen(d); e["byhand"] = e["mine"]; e["was"] = (state_of(e), state_of(was), over | more)      # the first before the second: else nobody finds again how it was when a program last looked
 def comes(w, n, m):
     """Whether Steam can bring m's saves to n. Where the devices of Steam's go back to older saves, too (TAKES): when m's have come about from what n has in hand, whatever is in them. Else both
     have been changed, and Steam asks its own question: with CONFLICT it has been answered, for m's."""
