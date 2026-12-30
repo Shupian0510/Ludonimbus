@@ -1078,6 +1078,159 @@ Bob: Steam sky
   Ann exits
   Bob launches
 
+从「备份」改成「同步」，手上那份有一场没看到尾、没传过，Steam 带到另一台传了又退掉：第一次同步要问，云端有一份一模一样的也不能当成就是那份
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Ann plays a2
+  Ann exits; at read a.sav: the program ends
+  Bob launches
+  Bob exits
+  Bob restores a1
+  Ann goes to sync
+  Ann launches
+
+后来又开过一次、从头看到尾，什么都没有变：也一样
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Ann plays a2
+  Ann launches
+  Ann exits; at list versions: the program ends
+  Bob brings a2 by hand
+  Bob exits
+  Bob restores a1
+  Ann goes to sync
+  Ann launches
+
+最后一场从头看到尾，可是接着的那份没有人看着、也没传过：也一样
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Ann plays a2
+  Ann launches
+  Ann plays a3
+  Ann exits; at list versions: the program ends
+  Bob brings a3 by hand
+  Bob exits
+  Bob restores a1
+  Ann goes to sync
+  Ann launches
+
+改成「同步」以后、第一次同步以前又玩了一场：也一样
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Ann plays a2
+  Ann goes to sync
+  Ann plays a3
+  Bob brings a3 by hand
+  Bob exits
+  Bob restores a1
+  Ann launches
+
+第一次同步问了、还没有选，又玩了一场：也一样
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann plays a3
+  Ann goes to sync
+  Ann launches
+  Ann plays a4
+  Bob brings a4 by hand
+  Bob exits
+  Bob restores a1
+  Ann launches
+
+本来就是「同步」，玩完没传就改成「备份」，又改回来：也一样
+Ann: Steam sky, synced
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Ann plays a2
+  Ann goes to backup
+  Bob brings a2 by hand
+  Bob exits
+  Bob restores a1
+  Ann goes to sync
+  Ann launches
+
+不是恢复旧的，是另一台选了用云端的、又接着玩了：也一样
+Ann: Steam sky
+Bob: Steam sky, synced
+Cat: Steam sky, synced
+  Ann plays a1
+  Ann exits
+  Cat exits
+  Bob exits
+  Cat goes offline
+  Cat plays c2
+  Cat exits
+  Ann plays a3
+  Bob brings a3 by hand
+  Bob exits
+  Cat comes online
+  Cat exits
+  Bob launches, takes the cloud's
+  Bob plays b5
+  Bob exits
+  Ann goes to sync
+  Ann launches
+
+改成「同步」以前后台先同步过，那时云端已经有更新的：第一次同步照样要问
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Ann plays a2
+  Ann exits; at read a.sav: the program ends
+  Bob launches
+  Bob exits
+  Bob restores a1
+  Bob exits
+  Bob launches
+  Bob plays b4
+  Bob exits
+  Ann works in the background
+  Ann goes to sync
+  Ann launches
+
+改成「同步」以前，手上那份正是当时最新的：记成停在那一份，别的设备接着玩出来的直接取，不用问
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann launches
+  Ann exits
+  Bob launches
+  Bob plays b3
+  Bob exits
+  Ann goes to sync
+  Ann launches
+
 Steam 先把没传过的进度带到了别处，那里接着玩、传了，用户没有要：原来那台后来才传，也会让用户选
 Ann: Steam sky
 Bob: Steam sky

@@ -61,6 +61,8 @@ struct Cause {
     /// The file that is held from the moment on when it was to be written:
     /// nobody can read it either then.
     holds: Option<String>,
+    /// It comes in the middle of a restore.
+    restores: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -130,7 +132,12 @@ fn read(lines: &[&str]) -> Result<Row> {
             (_, Step::Do { act, who, trouble: Some((_, trouble)) }) => {
                 let ran = run(&story);
                 let this = |step: &Step| matches!(step, Step::Do { act: a, who: w, trouble: Some((_, t)) } if (a, w, t) == (&act, &who, &trouble));
-                Change::Calm(ran.story.steps.iter().enumerate().filter(|(_, step)| this(step)).find_map(|(n, step)| cause(&ran, n, step)))
+                let mut cause = ran.story.steps.iter().enumerate().filter(|(_, step)| this(step)).find_map(|(n, step)| cause(&ran, n, step));
+                // Files that are half in place are the same whatever put them there.
+                if let Some(cause) = cause.as_mut().filter(|_| matches!(breaks, Rule::Mixed | Rule::Torn)) {
+                    cause.restores = false;
+                }
+                Change::Calm(cause)
             }
             (_, Step::Days(_)) => bail!("days can't be marked"),
         });
@@ -161,13 +168,14 @@ fn one_of(story: Story, breaks: Rule) -> Story {
 
 /// What happened in the middle of this step, the one with the number `at`.
 fn cause(ran: &Ran, at: usize, step: &Step) -> Option<Cause> {
-    let Step::Do { trouble: Some((when, what)), .. } = step else { return None };
+    let Step::Do { act, trouble: Some((when, what)), .. } = step else { return None };
     let (of, _) = ran.seen.get(at)?.iter().find(|(_, w)| w == when)?;
-    let When::Named(name, _) = when else { return Some(Cause { what: what.clone(), of: *of, reads: None, holds: None }) };
+    let restores = matches!(act, Act::Restore(_));
+    let When::Named(name, _) = when else { return Some(Cause { what: what.clone(), of: *of, reads: None, holds: None, restores }) };
     let (does, file) = name.split_once(' ').unwrap_or((name, ""));
     let reads = matches!(does, "read" | "list" | "check").then(|| if *of == Group::Requests { "the cloud" } else { file }.to_string());
     let holds = (*what == Trouble::Held && reads.is_none()).then(|| file.to_string());
-    Some(Cause { what: what.clone(), of: *of, reads, holds })
+    Some(Cause { what: what.clone(), of: *of, reads, holds, restores })
 }
 
 /// The same thing done, whatever the save, and whatever a sync began with.
@@ -195,12 +203,13 @@ impl Cause {
     /// the same why. That something can't be read is a cause of its own,
     /// though, for each file: only a row where the same can't be read explains
     /// it. With the cloud out of reach nothing can be read there either, nor a
-    /// file that is held.
+    /// file that is held. What the user restored and isn't noted explains nothing
+    /// where nobody restored anything.
     fn is(&self, row: &Cause) -> bool {
         match (&self.what, &row.what) {
             (Trouble::Meanwhile(_, a), Trouble::Meanwhile(_, b)) => alike(a, b),
             (Trouble::Meanwhile(..), _) | (_, Trouble::Meanwhile(..)) => false,
-            _ if self.of != row.of => false,
+            _ if self.of != row.of || (row.restores && !self.restores) => false,
             (Trouble::Offline, _) => true,
             _ => match row.unread() {
                 None => self.unread().is_none(),

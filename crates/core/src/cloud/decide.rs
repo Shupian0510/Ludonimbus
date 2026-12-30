@@ -37,6 +37,7 @@
 //! | none | a head | pull it (heads with different contents: conflict among them) |
 //! | any | empty | push (first upload); nothing without saves |
 //! | any | the base is kept beside the history | as with no base |
+//! | Steam may have changed them since the last sync | a head that is something else | conflict: the head, or the saves here |
 //!
 //! **Same content, no transfer.** Saves here that are byte-identical to the
 //! head never cause a transfer or a question, whatever the vectors say: two
@@ -109,6 +110,14 @@
 //! are changed. Snapshots kept on the side do not count as history here: that
 //! is where the saves of a conflict nobody answered yet are kept, and finding
 //! them there must not answer it.
+//!
+//! **Steam may have changed them.** Ludonimbus syncs the saves, Steam Cloud
+//! kept them before, and nobody saw what the ones here now went on from
+//! ([`Local::maybe_steams`]). A version of the line may be exactly these.
+//! Steam may have brought that one here. As well it may be the other way
+//! round: these were played here and never uploaded, and got to the device
+//! that did upload them by Steam, or by hand. Whoever gave them up there gave
+//! up nothing here. So the user is asked, once, whatever the history has.
 //!
 //! **A base beside the history.** A version kept on the side has no place
 //! among the line's versions: what its vector says can't be compared with
@@ -204,6 +213,11 @@ pub struct Local {
     /// session: Steam may have brought another device's then, for the running
     /// game to go on with (Dynamic Cloud Sync).
     pub slept: bool,
+    /// Ludonimbus syncs these saves, and Steam may have changed them since it
+    /// did last. Nobody saw what they went on from, so there is no base. They
+    /// may be progress from here that was never uploaded, also where a version
+    /// of the line is exactly these.
+    pub maybe_steams: bool,
     /// What there was when the saves here were last what this device synced
     /// last ([`crate::state::GameState::there`]).
     pub there: There,
@@ -297,8 +311,9 @@ fn decide_on(local: &Local, line: &LineView) -> Action {
     let (changed, in_a_head) = match &local.base {
         Some(base) => (base.content_hash != mine, heads.iter().any(|h| line.has(&h.id, base))),
         // No memory of a sync: saves that equal a version of the line are
-        // that version, unchanged. No other row asks where no head has it.
-        None => (false, heads.iter().any(|h| line.has_these(&h.id, mine, &local.kept))),
+        // that version, unchanged, but not when Steam may have changed them.
+        // No other row asks where no head has it.
+        None => (false, !local.maybe_steams && heads.iter().any(|h| line.has_these(&h.id, mine, &local.kept))),
     };
 
     // The base left the line, and had every head in it.
@@ -334,8 +349,12 @@ fn same_saves<'a>(hash: &'a str, line: &'a LineView) -> impl DoubleEndedIterator
 /// whether what is here is in it ([`LineView::unsaid`]). `None` for any other
 /// question, when there is none, and when that device has uploaded with a newer
 /// Ludonimbus since. A Switch doesn't upload by itself, and its versions don't
-/// say which PC did it.
+/// say which PC did it. Nor when the question would come all the same, as Steam
+/// may have changed the saves here ([`Local::maybe_steams`]).
 pub fn older_app(local: &Local, line: &LineView) -> Option<String> {
+    if local.maybe_steams {
+        return None;
+    }
     let local = compared(local, line);
     let line = &line.usable();
     let Action::Conflict { candidates, local_is_candidate: true } = decide_on(&local, line) else { return None };
@@ -1123,6 +1142,7 @@ mod tests {
         assert_eq!(who(&["steam a1", "old steam b1 on a1", "steam c1 on b1"], |l| at(l, "a1", "a1")), "the PC of b", "c only went on from it");
         // It is asked for another reason, or for one more.
         assert_eq!(who(&old, |l| at(l, "a1", "x")), "", "played here");
+        assert_eq!(who(&old, |_| Local { maybe_steams: true, ..forgot("a1") }), "", "Steam may have brought it");
         assert_eq!(who(&["steam a1", "old steam b1 on a1", "c1"], |l| at(l, "a1", "a1")), "", "two newest ones");
         // It has a newer Ludonimbus by now.
         assert_eq!(who(&["steam a1", "old steam b1 on a1", "steam c1 on b1", "steam b2 on c1"], |l| at(l, "a1", "a1")), "");
@@ -1135,6 +1155,32 @@ mod tests {
         let here = at(&l, "a1", "a1");
         assert!(matches!(decide(&here, &l), Action::Conflict { .. }) && l.unsaid("b1", &l.at("a1")).is_some());
         assert_eq!(older_app(&here, &l), None);
+    }
+
+    /// Steam Cloud kept the saves before, and nobody saw what the ones here went
+    /// on from. That a version is exactly these doesn't say that they are from
+    /// there, so the user is asked, whatever that version has become since.
+    #[test]
+    fn saves_that_steam_may_have_changed_are_asked_about() {
+        let maybe = |here: &str| Local { maybe_steams: true, ..forgot(here) };
+        let ask = |newest: &[&str], local_is_candidate| {
+            let candidates = newest.iter().map(|id| id.to_string()).collect();
+            Action::Conflict { candidates, local_is_candidate }
+        };
+        for newest in ["b3 on b2", "b3 on a1 over b2"] {
+            let l = line(&["a1", "b2 on a1", newest]);
+            for here in ["a1", "b2", "x"] {
+                assert_eq!((decide(&maybe(here), &l), told(&maybe(here), &l, "a")), (ask(&["b3"], true), vec![WhoChanged::Unknown]), "{here} and {newest}");
+            }
+            assert_eq!(decide(&maybe("b3"), &l), Action::Adopt { id: "b3".into() });
+            assert_eq!(decide(&forgot("b2"), &l), Action::Pull { id: "b3".into() }, "one that never synced takes it for that one");
+        }
+        // Next to several they are one more, but for one of those.
+        let l = line(&["a1", "b2 on a1", "b3 on b2", "c1 on b2"]);
+        let of = |here: Local| (decide(&here, &l), told(&here, &l, "a"));
+        assert_eq!(of(maybe("b2")), (ask(&["b3", "c1"], true), vec![WhoChanged::Unknown; 2]));
+        assert_eq!(of(maybe("c1")), (ask(&["b3", "c1"], false), vec![WhoChanged::Cloud]));
+        assert_eq!(of(forgot("b2")), (ask(&["b3", "c1"], false), vec![WhoChanged::Cloud; 2]));
     }
 
     /// What the user of `device` is told, about each version that can be shown:

@@ -374,10 +374,11 @@ pub(super) fn local_in(device: &str, game: &GameEntry, local: &LocalState, st: &
     }
     let seen = seen_from(game, st, local);
     loc.slept = seen.as_ref().is_some_and(|seen| seen.slept);
+    let was_at_one = loc.base.is_some();
     match went_on_from(game, st, local) {
         From::LastSync => {}
-        // Nothing was played: they are what Steam brought. Which version that
-        // is, is told by what is in them, and is still to be noted here.
+        // Nothing was played: they are what Steam brought, or what was played
+        // before and nobody saw.
         From::Seen(hash) if hash == local.hash => loc.base = None,
         From::Seen(hash) => {
             let last = loc.base.take().filter(|b| b.content_hash == hash);
@@ -385,6 +386,7 @@ pub(super) fn local_in(device: &str, game: &GameEntry, local: &LocalState, st: &
         }
         From::Unknown => loc.base = None,
     }
+    loc.maybe_steams = was_at_one && loc.base.is_none() && !game.backup_only();
     // Exactly a newest version, and not what was synced last: somebody put
     // it here (a card that came back, files copied by hand). It didn't go on
     // from the other one, and which one it is, is told by what is in it.
@@ -698,6 +700,41 @@ mod tests {
         let seen = Watched { since: Utc::now(), before: Some("b1".into()), after: Some("b1".into()), slept: false };
         let brought = local_in("a", &game, &saves("b1"), &GameState { watched: Some(seen), ..at("a1") }, &line);
         assert_eq!(decide::decide(&brought, &line), decide::Action::Adopt { id: "b1".into() });
+    }
+
+    /// Ludonimbus has just taken the saves over from Steam Cloud, and they aren't
+    /// what was synced last. The user is asked once, also where a version of the
+    /// line is exactly these, unless it was seen that they go on from one of its
+    /// versions, or they are the newest.
+    #[test]
+    fn saves_that_steam_kept_are_asked_about_when_they_are_taken_over() {
+        let line = lineage::tests::line(&["a1", "b2 on a1", "b3 on b2"]);
+        let session = |before: &str, after: &str| Watched { since: Utc::now(), before: Some(before.into()), after: Some(after.into()), slept: false };
+        let of = |here: &str, watched: Option<Watched>, st: GameState| {
+            let of = |game: GameEntry| local_in("a", &game, &saves(here), &GameState { watched: watched.clone(), ..st.clone() }, &line);
+            let still_steams = of(GameEntry { store: Some(Default::default()), ..GameEntry::default() });
+            assert!(!still_steams.maybe_steams, "nobody asks here as long as Steam keeps them");
+            let ours = of(GameEntry::default());
+            (ours.maybe_steams, decide::decide(&ours, &line))
+        };
+        let was_steams = || GameState { was_steams: true, ..at("a1") };
+        let ask = decide::Action::Conflict { candidates: vec!["b3".into()], local_is_candidate: true };
+        // Nobody saw a session, or only one after it that changed nothing, or one
+        // that began with what nobody had seen.
+        for watched in [None, Some(session("b2", "b2")), Some(session("x", "b2"))] {
+            assert_eq!(of("b2", watched.clone(), was_steams()), (true, ask.clone()), "{watched:?}");
+        }
+        assert_eq!(of("b3", None, was_steams()), (true, decide::Action::Adopt { id: "b3".into() }));
+        // It is known what they went on from.
+        for before in ["a1", "b2"] {
+            assert_eq!(of("x", Some(session(before, "x")), was_steams()), (false, ask.clone()), "{before}");
+        }
+        // They are what was synced last, or nothing ever was.
+        let never = || GameState { was_steams: true, ..GameState::default() };
+        for st in [GameState { was_steams: true, ..at("b2") }, never()] {
+            assert_eq!(of("b2", None, st), (false, decide::Action::Pull { id: "b3".into() }));
+        }
+        assert!(matches!(of("x", Some(session("b3", "x")), never()), (false, decide::Action::Push { .. })), "seen to go on from it");
     }
 
     /// Whoever wants to know whether the saves here were watched since the last
