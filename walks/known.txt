@@ -56,3 +56,10 @@ apart | steam | E plays, unseen; Steam brings E's saves to D; E plays; somebody 
 narrow | steamlate | D plays; E plays; A plays; E syncs; A: the user goes back to l1; A syncs; D syncs; E is given back to Steam; D plays, slept, and Steam put E's saves in meanwhile, which nobody saw
 narrow | steam | D plays; Steam brings D's saves to E; E plays; A plays; E syncs; A: the user goes back to l1; A syncs; D syncs; D plays, slept, and Steam put E's saves in meanwhile, which nobody saw
 kept111 | steam | E plays; E syncs; Steam brings E's saves to D; D plays; Steam brings D's saves to E; E plays; A is put back on 1.1.1; somebody copies E's saves to A by hand; A plays, and is offline when that ends; somebody copies D's saves to A by hand
+noted | taken | D plays, unseen; Steam brings D's saves to E; E syncs; E: the user goes back to l1; E plays; E syncs; D syncs; D is taken over from Steam; D syncs
+taken | taken | D plays, unseen; Steam brings D's saves to E; E syncs; E: the user goes back to l1; E plays; E syncs; D is taken over from Steam; D syncs
+taken | taken | D plays; Steam brings D's saves to E; E syncs; E: the user goes back to l1; E plays; E syncs; D is taken over from Steam; D syncs
+taken | taken | E plays; Steam brings E's saves to D; E syncs; E: the user goes back to l1; E plays; E syncs; D is taken over from Steam; D plays; D syncs; E is taken over from Steam; E syncs
+taken | taken | D plays; Steam brings D's saves to E; D is taken over from Steam; E is taken over from Steam; D syncs; E syncs; D plays; E plays; D syncs; E syncs
+asleep-back | taken2 | E plays; Steam brings E's saves to D; E: the user goes back to l1; A: the user goes back to e1|l1; D plays, slept, and Steam put E's saves in meanwhile, which nobody saw
+slept111 | steamold | A plays, and nobody watches; A syncs, stopped after it uploaded; somebody copies D's saves to A by hand; A syncs; E plays, unseen; Steam brings E's saves to D; E plays; somebody copies E's saves to A by hand, while the game is open; A is put back on 1.1.1; somebody copies D's saves to A by hand; D plays, slept, and Steam put E's saves in meanwhile, which nobody saw

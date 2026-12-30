@@ -5,7 +5,7 @@ import sys, os, random, time, collections, re
 world, secs, seed = sys.argv[1], float(sys.argv[2]), int(sys.argv[3]); here_ = os.path.dirname(os.path.abspath(__file__))
 sys.argv = ["apart.py", "apart", "1", "1", world, "6"]; exec(open(os.environ.get("MODEL", os.path.join(here_, "apart.py"))).read().split("if __name__")[0])
 PLAYS = 6; BACKS = 3; PUTS = 0; HANDS = 5; CLEARS = 0; BINS = 0
-W8 = {"turns on": 0, "turns it off": 0, "nobody watches": 1, "slept": 1, "cleared": 0, "plays": 6, "goes on": 0, "looks at": 0, "picks": 9, "syncs": 7, "goes back": 5, "brings": 5, "put back on": 0, "copies": 8, "updated again": 0, "deletes": 0}
+W8 = {"turns on": 0, "turns it off": 0, "nobody watches": 1, "slept": 1, "cleared": 0, "plays": 6, "goes on": 0, "looks at": 0, "picks": 9, "syncs": 7, "goes back": 5, "brings": 5, "taken over": 4, "put back on": 0, "copies": 8, "updated again": 0, "deletes": 0}
 for k_ in os.environ.get("KINDS", "").split(","):
     if "=" in k_: a_, b_ = k_.split("="); W8[a_] = float(b_)
 BINS = 2 if W8["deletes"] else 0; CLEARS = 2 if W8["cleared"] else 0; PUTS = 1 if W8["put back on"] else 0

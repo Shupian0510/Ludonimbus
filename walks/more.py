@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Ordinary months in which the devices that Steam does NOT keep play and upload too, next to one or two of Steam's that sleep in every session: does it cost questions to count what THEY have
-uploaded as something Steam may have put in? more.py [seeds] ; NEARSTEAM=none (only what was newest), add (only devices of Steam's), all (whoever's)"""
+uploaded as something Steam may have put in? more.py [seeds] ; NEARSTEAM="" (only what was newest), add (only devices of Steam's), all (whoever's)"""
 import os, sys
 seeds = sys.argv[1] if len(sys.argv) > 1 else "3"; sys.argv = ["days.py", "apart", seeds]
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "days.py")).read().split("only = sys.argv[3]")[0])

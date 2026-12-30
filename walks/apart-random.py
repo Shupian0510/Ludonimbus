@@ -10,7 +10,7 @@ sys.argv = ["apart.py", rules, "1", "1", world, "6"]
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.environ.get("MODEL", "apart.py"))).read().split("if __name__")[0])
 PLAYS = 9; BACKS = 3; PUTS = 2; HANDS = 2; CLEARS = 3; BINS = 2
 FORGET = int(os.environ.get("FORGET", "1"))                       # how often a game is removed on 1.1.1 and added again: it has no record then
-WEIGHT = {"come back": 0, "turns on": 4, "turns it off": 3, "nobody watches": 2, "slept": 3, "cleared": 1, "plays": 5, "goes on": 5, "looks at": 1, "picks": 6, "syncs": 5, "goes back": 2, "brings": 4, "put back on": 1, "copies": 1, "updated again": 3, "deletes": 1, "removed and added": 2, "given back": 1}
+WEIGHT = {"come back": 0, "turns on": 4, "turns it off": 3, "nobody watches": 2, "slept": 3, "cleared": 1, "plays": 5, "goes on": 5, "looks at": 1, "picks": 6, "syncs": 5, "goes back": 2, "brings": 4, "taken over": 2, "put back on": 1, "copies": 1, "updated again": 3, "deletes": 1, "removed and added": 2, "given back": 1}
 if os.environ.get("FOCUS"):                                      # no switches: what is given up, and saves carried by hand
     WEIGHT.update({"turns on": 0, "turns it off": 0, "copies": 4, "goes back": 5, "plays": 6, "picks": 9, "put back on": 2, "goes on": 0}); PLAYS = 6; HANDS = int(os.environ.get("HANDS", "2")); BACKS = 3
 if SMALL: HANDS = 12; PLAYS = 4; WEIGHT.update({"plays": 2, "copies": 2, "come back": 14, "goes back": 2, "syncs": 8, "nobody watches": 1, "removed and added": int(os.environ.get("REMOVES", "2"))})      # a game whose saves are one of a few kinds only: it comes back to them again and again
