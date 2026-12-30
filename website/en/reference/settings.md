@@ -83,7 +83,7 @@ Enter or delete your SteamGridDB API key. See [Artwork and SteamGridDB](../steam
 |---|---|
 | Version | The current version; "Check for updates" checks right away |
 | Game rules | Where games keep their saves, which versions have the same saves, and how the others are converted. New ones are downloaded once a day, without waiting for a release. Turn off "Update automatically", or check right away |
-| Data folder | `%APPDATA%\Ludonimbus`: settings, sync records and logs; click to open |
+| Data folder | `%APPDATA%\Ludonimbus`: settings, sync records and logs; click to open. Don't let OneDrive, Syncthing or similar tools sync it: these are this device's own records, and several devices would overwrite each other's |
 | Ludusavi | Where the bundled Ludusavi is; "Not found" only affects adding PC games from Ludusavi's database |
 | Device id | This PC's unique id in the cloud |
 | Links | Documentation, GitHub, reporting a problem, and "Show the first-run guide again" (see [First-run guide](../guide/first-run.md)) |

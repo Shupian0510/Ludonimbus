@@ -10,6 +10,8 @@
 //! - [`snapshot`] scanning, hashing, zip snapshots, restoring
 //! - [`cloud`]    cloud providers (local folder, Google Drive, WebDAV, S3)
 //! - [`sync`]     Steam-Cloud-like sync decisions and conflict handling
+//! - [`ledger`]   the sync records: a database of what this device knows of
+//!   each game's saves (nothing uses it yet)
 //! - [`playtime`] play sessions per device, totals over all versions and devices
 //! - [`playclock`] play time that platforms and emulators count themselves
 //! - [`lastplayed`] when each version of a game was last played, which is current
@@ -73,6 +75,7 @@ pub mod installs;
 pub mod join;
 pub mod keephere;
 pub mod lastplayed;
+pub mod ledger;
 pub mod localapi;
 pub mod localart;
 pub mod lockfile;

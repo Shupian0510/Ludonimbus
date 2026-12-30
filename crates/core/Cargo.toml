@@ -40,6 +40,9 @@ crc32fast = "1"
 notify = "9.0.0"
 aes = "0.8"
 zstd = { version = "0.13", default-features = false }
+# The sync records (ledger/). SQLite itself is built in, so every system has
+# the same version of it. `backup`: how a whole file takes a broken one's place.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "backup"] }
 # Reading compressed saves for their game version (crosssaves.rs).
 flate2 = "1"
 ico = "0.6"

@@ -284,6 +284,7 @@ ludonimbus-run：从你的云盘拉取较新的存档
 - [borealis](https://github.com/xfangfang/borealis)（Apache-2.0）：Switch 客户端的界面。
 - [Kenney Input Prompts](https://kenney.nl/assets/input-prompts)（CC0）：大屏幕模式的手柄按键图标。
 - [Tauri](https://tauri.app/)
+- [SQLite](https://sqlite.org/)（公有领域）和 [rusqlite](https://github.com/rusqlite/rusqlite)（MIT）：这台设备上的同步记录存在它的数据库里。
 
 ## 许可
 

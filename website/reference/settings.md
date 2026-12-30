@@ -83,7 +83,7 @@ Xbox、Epic Games、GOG、EA、Ubisoft Connect、Rockstar Games、Amazon Games�
 |---|---|
 | 版本 | 当前版本，「检查更新」手动检查新版本 |
 | 游戏规则 | 游戏的存档在哪里、哪些版本的存档通用、不通用的怎么转换，不用等新版本，每天自动下载新的。可以关掉「自动更新」，或者马上「检查更新」 |
-| 数据目录 | `%APPDATA%\Ludonimbus`：设置、同步记录、日志都在这里，点一下打开 |
+| 数据目录 | `%APPDATA%\Ludonimbus`：设置、同步记录、日志都在这里，点一下打开。不要让 OneDrive、Syncthing 这类工具同步它：里面是这一台设备自己的记录，几台设备会互相盖掉 |
 | Ludusavi | 附带的 Ludusavi 程序位置；「未找到」只影响从 Ludusavi 数据库添加 PC 游戏 |
 | 设备 id | 这台电脑在云端的唯一标识 |
 | 链接 | 文档、GitHub、反馈问题，以及「重新打开新手引导」（见[首次使用引导](../guide/first-run.md)） |

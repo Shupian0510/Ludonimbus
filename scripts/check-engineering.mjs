@@ -79,6 +79,18 @@ const generated = "app/src/bindings/";
 const product = /^(?:crates|app|plugin-[^/]+)\/.+\.(?:rs|tsx?|css|m?js|py|lua)$/s;
 const aside = /\/(?:tests\/|test_[^/]+$|[^/]+\.test\.[^/]+$|i18n\/(?:[^/]+\.)?(?:en|zh-CN)\.ts$)/;
 
+// Only the module of the sync records opens their file (crates/core/src/ledger/mod.rs says why): whoever else does,
+// if only to copy it, can break the database. Documentation may name it.
+const ledger = /^crates\/core\/(?:(?:src|tests)\/ledger\/|Cargo\.toml$)/;
+const source = /^(?:crates|app|plugin-[^/]+|scripts|packaging|services)\/.+\.(?:rs|toml|tsx?|m?js|py|lua|sh|ps1)$/s;
+export function checkRecords(files, load = read) {
+  for (const file of files) {
+    if (!source.test(file) || ledger.test(file) || /(?:^|\/)check-engineering\.(?:test\.)?mjs$/.test(file)) continue;
+    const name = /\bsync\.db\b|\brusqlite\b|\blibsqlite3/.exec(load(file))?.[0];
+    if (name) throw new Error(file + ": " + name + " belongs to crates/core/src/ledger alone, call that");
+  }
+}
+
 // The note for a pull request: the rows it hits, and the code no row knows.
 export function review(rows, paths) {
   const hits = affected(rows, paths).map(([key, row]) => "- " + key + " — " + row.surface);
@@ -194,6 +206,7 @@ function run() {
   const files = tracked();
   const docs = new Set([...entries, ...[...files].filter((file) => file.startsWith("docs/") && file.endsWith(".md"))]);
   for (const file of docs) checkLinks(file, read(file), files);
+  checkRecords(files);
   const rows = capabilities(read(matrix));
   console.log("Checked %d guides and %d capabilities", docs.size, rows.size);
   const base = pull ? target() : process.argv[2];
