@@ -1577,6 +1577,42 @@ Bob: Pc sky
   Ann exits
   Bob launches
 
+断网玩出的进度用手拷到另一台，那边先传了、又接着玩了：各问一次，只说不一样，不说两边都有新进度
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann goes offline
+  Ann plays a2
+  Ann exits
+  Bob brings a2 by hand
+  Bob launches
+  Bob plays b3
+  Bob exits
+  Ann comes online
+  Ann exits
+  Bob launches
+
+反过来，拷过去的那份先传，原来那台接着玩出来的后传：也一样
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b2
+  Ann brings b2 by hand
+  Ann exits
+  Bob exits
+  Bob launches
+  Bob plays b3
+  Bob exits
+  Bob comes online
+  Bob exits
+  Ann launches
+  Bob launches
+
 用手拷来线上最新的一份，程序认了出来，又用手换成另一台没有传过的：是用户在这台上选的，别的设备直接接着
 Ann: Pc sky
 Bob: Pc sky

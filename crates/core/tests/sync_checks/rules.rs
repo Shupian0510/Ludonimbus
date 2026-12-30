@@ -1816,7 +1816,13 @@ impl Model {
     fn look_at_what_it_says(&self, n: usize, here: &Here, mine: Option<&Node>, shown: &str, says: Option<WhoChanged>) -> Result<(), Wrong> {
         let (name, Some(theirs)) = (self.name(n), self.versions.get(shown)) else { return Ok(()) };
         let ways = |mine: &Node| [(mine.clone(), theirs.clone()), (theirs.clone(), mine.clone())];
-        let can_know = |newer: &str, older: &str| self.can_know(newer, older) && (newer != theirs || self.is_known_there(n, newer, older));
+        // Or it sees that theirs was played on from the same saves.
+        let on = |id: &String| self.cloud.values().find(|v| v.entry.id == *id).and_then(|v| v.entry.parent.clone());
+        let is_on_these = |older: &str| {
+            std::iter::successors(on(&shown.to_string()), on).any(|id| self.versions.get(&id).is_some_and(|node| save_of(node) == save_of(older)))
+        };
+        let is_known = |newer: &str, older: &str| self.is_known_there(n, newer, older) || is_on_these(older);
+        let can_know = |newer: &str, older: &str| self.can_know(newer, older) && (newer != theirs || is_known(newer, older));
         let one_way = mine.and_then(|mine| ways(mine).into_iter().find(|(newer, older)| can_know(newer, older) && self.played_on(newer, older)));
         let elsewhere = |mine: &Node| {
             let others = self.cloud.values().filter(|v| v.entry.device_name != name);

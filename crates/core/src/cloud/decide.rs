@@ -400,6 +400,9 @@ fn made_here(local: &Local, line: &LineView, device: &str) -> bool {
 /// have in it. Where the line doesn't say which one it was, saves that aren't
 /// uploaded yet count from what was synced here last. When they are an older
 /// version of the line (a memory card came back), somebody put them here.
+///
+/// When one of the two was played on from saves just like the other, somebody
+/// may have copied those over by hand before they were uploaded.
 fn changed_here(local: &Local, line: &LineView, device: &str, shown: &str) -> Option<bool> {
     let (here, base, other) = (local.content_hash.as_ref()?, went_from(local, line)?, line.get(shown)?);
     let not_uploaded = *here != base.content_hash;
@@ -411,17 +414,19 @@ fn changed_here(local: &Local, line: &LineView, device: &str, shown: &str) -> Op
         return None;
     }
     let mut made_here = not_uploaded || made_here(local, line, device);
-    let mut at = line.get(&base.id);
     // Each version once at most, whatever they name.
-    for _ in &line.snapshots {
-        let Some(s) = at else { break };
+    let back_from = |id: &str| std::iter::successors(line.get(id), |s| line.get(s.parent.as_deref()?)).take(line.snapshots.len());
+    for s in back_from(&base.id) {
+        if s.content_hash == other.content_hash {
+            return None;
+        }
         if line.has(shown, &Base::of(s, line)) {
             let changed = *here != s.content_hash;
-            // The other may be a copy of it, and these another device's.
-            return (s.content_hash != other.content_hash && (made_here || !changed)).then_some(changed);
+            let is_on_these = changed && back_from(shown).take_while(|v| v.id != s.id).any(|v| v.content_hash == *here);
+            // These may be another device's.
+            return (!is_on_these && (made_here || !changed)).then_some(changed);
         }
         made_here |= s.device_id == device;
-        at = s.parent.as_deref().and_then(|id| line.get(id));
     }
     (not_uploaded && other.content_hash != base.content_hash).then_some(true)
 }
@@ -1198,6 +1203,17 @@ mod tests {
         assert_eq!(who_changed(&at(&l, "a2", "a2"), &l, "a", "c1"), Unknown);
         assert_eq!(who_changed(&at(&l, "a2", "x"), &l, "a", "c1"), Unknown, "played twice");
         assert_eq!(who_changed(&at(&l, "c1", "a1"), &l, "c", "a2"), Cloud, "c only went back to older saves");
+        // Somebody had copied a2 to b by hand and played on there, and both
+        // uploaded it: b2 goes on from it, and can't say so of that version.
+        let l = line(&["a1", "a2 on a1", "b1 on a1 like a2", "b2 on b1"]);
+        assert_eq!(told(&at(&l, "b2", "b2"), &l, "b"), [Unknown]);
+        assert_eq!(who_changed(&at(&l, "b2", "x"), &l, "b", "a2"), Unknown, "played twice");
+        assert_eq!(told(&at(&l, "a2", "a2"), &l, "a"), [Unknown], "nor whether b2 goes on from what is here");
+        let l = line(&["a1", "a2 on a1", "b1 on a1", "b2 on b1"]);
+        assert_eq!([told(&at(&l, "b2", "b2"), &l, "b"), told(&at(&l, "a2", "a2"), &l, "a")], [[Both], [Both]]);
+        // Both went back to a1, and nobody played on here since.
+        let l = line(&["a1", "b1 on a1", "b2 on b1 like a1", "b3 on b2", "a2 on a1 like a1"]);
+        assert_eq!(told(&at(&l, "a2", "a1"), &l, "a"), [Cloud]);
         // Nor what was played here when they are saves from before.
         let l = line(&["a1", "b1 on a1", "c1 on b1"]);
         assert_eq!(told(&at(&l, "b1", "a1"), &l, "b"), [Unknown]);
