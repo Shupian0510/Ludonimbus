@@ -14,6 +14,7 @@ WEIGHT = {"come back": 0, "turns on": 4, "turns it off": 3, "nobody watches": 2,
 if os.environ.get("FOCUS"):                                      # no switches: what is given up, and saves carried by hand
     WEIGHT.update({"turns on": 0, "turns it off": 0, "copies": 4, "goes back": 5, "plays": 6, "picks": 9, "put back on": 2, "goes on": 0}); PLAYS = 6; HANDS = int(os.environ.get("HANDS", "2")); BACKS = 3
 if SMALL: HANDS = 12; PLAYS = 4; WEIGHT.update({"plays": 2, "copies": 2, "come back": 14, "goes back": 2, "syncs": 8, "nobody watches": 1, "removed and added": int(os.environ.get("REMOVES", "2"))})      # a game whose saves are one of a few kinds only: it comes back to them again and again
+if SMALL == "life": HANDS = 8; PLAYS = 9; WEIGHT.update({"plays": 5, "copies": 3, "come back": 7, "goes back": 3, "syncs": 9, "nobody watches": 2, "removed and added": 1})      # an ordinary game: something new nearly every time, now and then a setting that is changed back, one put back from the list, old saves put there by hand
 bad_ = collections.OrderedDict(); ends = made = clicks = 0; t0 = time.time()
 each = []
 for k in range(walks):
@@ -31,7 +32,7 @@ for k in range(walks):
         except Bad as e: out = [str(e)]
         if out: x = bad_.setdefault(kind(out[0]), [0, path + (f"then {'/'.join(left)} go on, the user picks {'/'.join(map(str, picks))}",), out[0], []]); x[0] += 1; x[3].append(k); break
     clicks += len(w.done); each.append(ASKED[0] - q0)
-print(f"{rules}, {world}, seed {seed}: {walks} walks, {made} steps, {clicks / walks:.1f} switches in one, {ends} endings, {time.time() - t0:.0f} s, kinds of trouble: {len(bad_)}, {told()}{', waited and went up beside the same contents: ' + str(DUPS) if DUP else ''}, came back and wasn't asked: {FALSE[0]}, of them never had: {FALSE[1]}, lines read at a sync in the end: {LISTS[0] / max(LISTS[1], 1):.2f}")
+print(f"{rules}, {world}, seed {seed}: {walks} walks, {made} steps, {clicks / walks:.1f} switches in one, {ends} endings, {time.time() - t0:.0f} s, kinds of trouble: {len(bad_)}, {told()}{', waited and went up beside the same contents: ' + str(DUPS) if DUP else ''}, came back and wasn't asked: {FALSE[0]}, of them never had: {FALSE[1]}, only by hand: {FALSE[2]}, lines read at a sync in the end: {LISTS[0] / max(LISTS[1], 1):.2f}")
 for what, (c, p, e, k) in bad_.items(): print(f"  {c:6} x {e}  (walk {k[0]})\n           " + "\n           ".join(p) + (f"\n        the others: walks {', '.join(map(str, k[1:20]))}" if k[1:] else ""))
 
 if os.environ.get("EACH"): open(os.environ["EACH"], "w").write("\n".join(map(str, each)))

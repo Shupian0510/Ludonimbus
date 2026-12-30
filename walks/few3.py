@@ -1,5 +1,5 @@
 """few3.py <folder of the model> [days]: a small game played by turns on a device nobody watches (A) and on one with 1.1.1 (O). How often A asks, on which days.
-A's user goes on with what is in hand each time. kept: how many versions stay in the cloud."""
+A's user goes on with what is in hand each time. kept: how many versions stay in the cloud. START_= (empty): what is replaced may be there for the first time."""
 import sys, os, random
 folder = sys.argv[1]; days = int(sys.argv[2]) if len(sys.argv) > 2 else 28; os.chdir(folder); g0 = open("apart.py", encoding="utf-8").read().split("if __name__")[0]
 def model():
@@ -27,8 +27,9 @@ def go(kinds, who, seed=None, kept=None, lost=()):
     for day in range(1, days + 1):
         n = who(day, r); sync(w, n, day)
         if day in lost: w.d["O"]["at"] = (-2, frozenset())
-        if len(had) < kinds: w = do(w, "O plays" if n == "O" else "A plays, and nobody watches"); had.append(w.d[n]["marks"]); turn = len(had) - 1
-        else: turn = (turn + 1) % kinds if seed is None else r.choice([k for k in range(kinds) if had[k] != w.d[n]["marks"]]); w = back(w, n, had[turn])
+        pick = r.randrange(kinds - 1) if seed is not None else None      # at random any of them comes next, seen before or not
+        if len(had) < kinds and (pick is None or pick >= len(had) - 1): w = do(w, "O plays" if n == "O" else "A plays, and nobody watches"); had.append(w.d[n]["marks"]); turn = len(had) - 1
+        else: turn = (turn + 1) % kinds if seed is None else r.choice([k for k in range(len(had)) if had[k] != w.d[n]["marks"]]); w = back(w, n, had[turn])
         sync(w, n, day)
         old.update({v[1]: v for v in w.v.values()})
         while kept and len(w.v) > kept:
@@ -36,12 +37,14 @@ def go(kinds, who, seed=None, kept=None, lost=()):
             if i in w.heads({"l1"}): break
             del w.v[i]; del w.x[i]
     return asked, bad, g
-SEEDS = range(1, 11)
+SEEDS = range(1, 25)
 print(f"{os.environ.get('WAY', 'from')}: questions in {days} days on A, the saves of the game are one of 2, 3, 5 kinds")
-for what, who in (("by turns", lambda d, r: "AO"[d % 2]), ("three days O, one day A", lambda d, r: "O" if d % 4 else "A"), ("three days A, one day O", lambda d, r: "A" if d % 4 else "O"), ("at random", lambda d, r: r.choice("AO"))):
-    for kept in (None, 10):
+ONLY = os.environ.get("ONLY", "")
+for what, who in (("by turns", lambda d, r: "AO"[d % 2]), ("three days O, one day A", lambda d, r: "O" if d % 4 else "A"), ("three days A, one day O", lambda d, r: "A" if d % 4 else "O"), ("at random", lambda d, r: r.choice("AO")), ("only A", lambda d, r: "A"), ("only A, at random", lambda d, r: "A")):
+    if ONLY and ONLY not in what: continue
+    for kept in ((None,) if ONLY else (None, 10)):
         row = []
         for kinds in (2, 3, 5):
-            if what == "at random": x = [go(kinds, who, s, kept) for s in SEEDS]; row.append(f"{sum(len(a['A']) for a, b, g in x) / len(x):.1f}{' ' + b[0][:80] if (b := sum((b for a, b, g in x), [])) else ''}")
+            if "at random" in what: x = [go(kinds, who, s, kept) for s in SEEDS]; row.append(f"{sum(len(a['A']) for a, b, g in x) / len(x):.1f}{' ' + b[0][:80] if (b := sum((b for a, b, g in x), [])) else ''}")
             else: a, b, g = go(kinds, who, None, kept); row.append(f"{len(a['A'])} {a['A'] if len(a['A']) < 7 else ''}{b[:1] or ''}")
         print(f"  {what}, {'all kept' if not kept else f'{kept} kept'}: " + " | ".join(row))
