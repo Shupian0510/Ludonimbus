@@ -220,6 +220,10 @@ AGAINSTEAM = os.environ.get("AGAINSTEAM", "1")      # judge: older saves that St
 HARDPICK = os.environ.get("HARDPICK", "1")   # a harder judge: whoever picks other saves than those that somebody had gone back to has decided against that, too, and what is played on from these older ones must not go over his choice unasked
 YOUNG = os.environ.get("YOUNG", "1")      # 2.3: just taken over from Steam and not in step with the cloud or asked since: what no program has watched from its beginning to its end is no evidence of where these saves come from, also when it happened after that
 TAKENCHOSE = os.environ.get("TAKENCHOSE", "1")      # 2.2, no. 11: that the user lets Ludonimbus sync it from now on counts like a decision under this name
+TRACEH = os.environ.get("TRACEH", "1")          # for the judge: what a cleared copy of a 1.1.1's would have told can still be seen only where it lies beside the history, or where the version in question says that it has seen it; that somebody plays on with it on another line of versions tells nothing
+WOKE6 = os.environ.get("WOKE6", "1")            # for the judge: seen on waking, but nobody has uploaded those yet: then no program can tell whether Steam had put them in or the game had saved before it slept (9.1, no. 6, says so)
+PLACED111 = os.environ.get("PLACED111", "1")    # a 1.1.1's version is one that somebody restored or took when the one it names has the same contents: whoever reads can see nothing else (2.3)
+NOREC111 = os.environ.get("NOREC111", "1")      # a 1.1.1 that has no record any more and plays offline: the version that waits names nobody at all (walked with the real one), so all the newest are asked about once it is back
 WIPEDALL = os.environ.get("WIPEDALL", "1")      # for the judge: what a copy of a 1.1.1's, cleared from beside the history, would have told: also what had been given up on the way there, but only to devices that haven't seen it
 OWNWINDOW = os.environ.get("OWNWINDOW", "1")      # for the judge: Steam's own window was answered for older saves that a user had gone back to
 ASIDESAME = os.environ.get("ASIDESAME", "all")   # what a 1.1.1 has laid beside the history with the same contents as the start: these had been there, and its user has put something else in their place, or is about to. "" counts only those with other contents; "1" not what it lays there while it only asks
@@ -747,6 +751,7 @@ def put(w, n, line, over, asked=False, waits=False, parent=None, origin=None):
     d = w.d[n]; mid_ = bool(d["mid"]); says = names(d["knows"]); d["back"] = d["unsent"] = d["young"] = False; seen = d["chain"] and not d["slept"] and "?" not in d["knows"] and n not in w.old and any(x[0] not in "#!?" for x in d["knows"]) and not d["again"]
     if real(w, n) and not waits:                                    # by its own line only: the one it went on from, and all the newest when nothing or nobody is against it
         says = NONE.union(*[w.v[h][2] for h in w.heads(over)], *[w.v[i][2] for i in [d["at"][0]] if i in w.v], [x for x in says if x[0] == "!" and asked])
+    elif NOREC111 and real(w, n) and waits and d["at"][0] == -2: says = NONE
     if STEAM111 and real(w, n) and (n in w.steam or n in w.taken) and (not asked or waits) and d["at"][0] in w.v and not w.v[d["at"][0]][1] <= d["marks"]:      # for the judge: Steam has put other saves in, and a 1.1.1 says all the same that these go on from the version it was last in step with. Nobody can see that (3.4), so whoever is at that one goes on with these
         CLAIMS111[0] += 1; _, _, _, own_, lost_ = w.v[d["at"][0]]; d["gone"] = (d["gone"] | own_ | lost_) - d["own"]; w.excused = w.excused | own_ | lost_
     put_in_ = d["marks"] - w.v[d["at"][0]][1] - F(x for x in d["knows"] if x[0] not in "#!?") if STEAM111 and real(w, n) and n in STEAM and parent is None and d["at"][0] in w.v else NONE      # for the judge: what Steam has put into a device on 1.1.1, which says all the same that it goes on from its last one: somebody may have given that up, and whoever goes by what it says gets it back unasked (9.1, no. 16)
@@ -757,7 +762,7 @@ def put(w, n, line, over, asked=False, waits=False, parent=None, origin=None):
             _, c, k, own, lost = w.v[h]
             if not k <= says: continue
             over_it = not c <= d["marks"] and not wished(own) <= told_of(w, d["marks"], d["own"], d["gone"]); back = undoes(w, d["marks"], d["own"], d["gone"], own - stay, NONE.union(*[x for j, x in w.claims if f"#{j}" in d["knows"]]))
-            if back and not over_it and not undoes(w, d["marks"], d["own"], d["gone"], own - stay, traceless(w, d, over).union(*[x for j, x in w.claims if f"#{j}" in d["knows"]])): d["gone"] = (d["gone"] | own | lost) - d["own"]; w.excused = w.excused | own | lost; continue
+            if back and not over_it and not undoes(w, d["marks"], d["own"], d["gone"], own - stay, traceless(w, d, over, k).union(*[x for j, x in w.claims if f"#{j}" in d["knows"]])): d["gone"] = (d["gone"] | own | lost) - d["own"]; w.excused = w.excused | own | lost; continue
             if over_it and not back and any(j != h and c <= w.v[j][1] and not w.v[j][2] <= says for j in w.heads(over)): continue      # the same saves stay among the newest under another number: whoever has them is asked
             if (over_it or back) and STEAM111 and real(w, n) and n in w.steam: w.past111 = w.past111 | {k}; OVER111[0] += 1; continue      # nobody will be shown that one any more, and only an update of that device helps (3.4). Whoever has it in hand has to be asked all the same
             if nobody_knows(w, d, c, own, lost, over_it or back): continue
@@ -766,8 +771,8 @@ def put(w, n, line, over, asked=False, waits=False, parent=None, origin=None):
             if over_it and d["slept"]: w.excused = w.excused | nobody_told(w, d, over)
             if over_it and (CONFLICT or SLEPTBACK and d["slept"]) and c - d["marks"] <= w.excused: d["gone"] = (d["gone"] | own | lost) - d["own"]; w.excused = w.excused | own | lost; continue
             if back and SLEPTBACK and d["slept"] and not c <= d["marks"] and c - d["marks"] <= nobody_told(w, d, over): d["gone"] = (d["gone"] | own | lost) - d["own"]; w.excused = w.excused | own | lost; continue      # the same where somebody has just chosen what had been given up over there: what he gave up for it was put in by Steam (9.1, no. 6)
-            hid2_ = NONE.union(*[x for m_, x, was_ in d["hid2"] if was_ or not any(v[1] == F(m_) for v in w.v.values() if v[0].lstrip("~") in over)])      # or nobody has uploaded those yet: then no program can tell what Steam has put in
-            if back and CONFLICT and d["slept"] and not d["woke"] and hid2_ and not undoes(w, d["marks"] - hid2_, d["own"] - hid2_ if OWNWINDOW else d["own"], d["gone"], own - stay): OLDER[0] += 1; d["gone"] = (d["gone"] | own | lost) - d["own"]; w.excused = w.excused | own | lost; continue
+            hid2_ = NONE.union(*[x for m_, x, was_ in d["hid2"] if (was_ is None or not d["woke"]) and (was_ or not any(v[1] == F(m_) for v in w.v.values() if v[0].lstrip("~") in over))])      # or nobody has uploaded those yet: then no program can tell what Steam has put in
+            if back and CONFLICT and d["slept"] and hid2_ and not undoes(w, d["marks"] - hid2_, d["own"] - hid2_ if OWNWINDOW else d["own"], d["gone"], own - stay): OLDER[0] += 1; d["gone"] = (d["gone"] | own | lost) - d["own"]; w.excused = w.excused | own | lost; continue
             if over_it: bad(f"{n}: went over the newest without asking: {sorted(c - d['marks'])}")
             if back: raise Bad(f"{n}: went over what somebody had gone back to" + OPEN * (f"#{h}" in d["hidden"]))
             passed = passed | lost | (NONE if c <= d["marks"] else own)      # these were gone, and somebody began anew: what had been chosen there is given up with them. And what somebody else had given up for the saves these were played on from: whoever is asked about this one has been told of it, too
@@ -794,6 +799,7 @@ def put(w, n, line, over, asked=False, waits=False, parent=None, origin=None):
         if WAY == "parent" and p not in w.v: p = newest_
         if d["at"][0] == -2 and parent is None and asked and p in w.v and w.v[p][2] & d["mine"] - {f"#{i}"}: w.false = w.false | {(i, d["marks"])}      # 1.1.1 has lost its record: it names what its user has just been asked about, and that looks as if it had been played on from
         had = w.v[p][2] if p in w.v else NONE; knows_own = bool(had & (d["mine"] - {f"#{i}"})); w.x[i] = (None if RULES == "oldall" else (seen_before(w, p) if BACK111 and p in w.v else had) if parent is not None else had | d["mine"] if had & (d["mine"] - {f"#{i}"}) else NONE, NONE, F([f"#{origin}"]) if FROM and origin is not None else NONE)
+    if PLACED111 and real(w, n) and parent is None: q_ = d["at"][0] if waits else p; placed = q_ in w.v and w.v[q_][1] == d["marks"]
     w.x[i] = w.x[i][:3] + ((placed, F([f"#{d['at'][0]}"]) if d["at"][0] in w.v else NONE, False, f"#{d['at'][0]}" not in d["mine"]) if real(w, n) and waits and WAY in NAMED_ else (placed,) if real(w, n) and (waits or WAY == "stop") else (placed, F([f"#{p}"]) if p in w.v and (parent is not None or knows_own or (WAY == "parent" or WAY in NAMED_)) else NONE, False, f"#{p}" not in d["mine"]) if real(w, n) else (placed, F([f"#{newest_}"]) if WAY == "parent" and placed and newest_ >= 0 else d["last"] or d["stood"], seen))
     if d["last"] and asked and origin is None: w.truly = w.truly | {d["marks"]}      # for the book: the user says that these are played on
     d["last"] = NONE
@@ -894,7 +900,7 @@ def take(w, n, hs, all_, lines, told=None):
     d = w.d[n]; c = w.v[hs[0]][1]; own, gone = (NONE.union(*[w.v[h][j] for h in told or hs]) for j in (3, 4)); gone = gone - own; k = NONE.union(*[all_[h][1] for h in hs])
     waits = real(w, n) and len(joined(d["line"], w.files)) > 1 and not one(w, w.heads(joined(d["line"], w.files)))      # rule 8 of lines.md: see WAITING111
     mine_ = d["own"] - passed_over(w, d) - only_there(w, d)
-    if undoes(w, c, own, gone, mine_, NONE.union(*[x for i, x in w.claims if f"#{i}" in k])) and not undoes(w, c, own, gone, mine_, traceless(w, d, lines or F([d["line"]])).union(*[x for i, x in w.claims if f"#{i}" in k])): gone = gone | d["own"] - own; w.excused = w.excused | d["own"]; mine_ = NONE
+    if undoes(w, c, own, gone, mine_, NONE.union(*[x for i, x in w.claims if f"#{i}" in k])) and not undoes(w, c, own, gone, mine_, traceless(w, d, lines or F([d["line"]]), k).union(*[x for i, x in w.claims if f"#{i}" in k])): gone = gone | d["own"] - own; w.excused = w.excused | d["own"]; mine_ = NONE
     if undoes(w, c, own, gone, mine_, NONE.union(*[x for i, x in w.claims if f"#{i}" in k])):
         between_old = real(w, n) and any(x[1] == d["marks"] and any(x[2] <= h for h in w.past111) for x in w.v.values())      # both are on 1.1.1: one on a device of Steam's has gone over it without asking, and the other goes by the numbers. As it is today (3.4)
         if not waits and not between_old: raise Bad(f"{n}: what was given up comes back without asking")
@@ -913,11 +919,11 @@ def passed_over(w, d):
     at_ = d["pos"][0] if d["pos"] else NONE
     over_ = w.past111 | (w.hid if HIDTOO else NONE)      # or it is covered by the numbers since a 1.1.1 went on counting under its first name (9.1, no. 21): nobody else may cover what a user has decided
     return F(t for t in d["own"] if t[:5] in ("kept-", "took-") and all(any(v[2] <= h for h in over_) and (f"#{i}" not in at_ or t[5] in w.old and t[5] in w.steam) for i, v in w.v.items() if t in v[3])) if over_ else NONE
-def traceless(w, d, lines):
+def traceless(w, d, lines, k=None):
     """For the judge: what a 1.1.1 had laid beside the history without a number, and it isn't there any more: cleared, or a user has deleted it before this device saw it. No version tells of it, so nobody can know that it was given up (9.1, nos. 2 and 3)."""
     if not TRACELESS2: return NONE
     lost = NONE.union(*[c for i, c in w.wiped if not WIPEDALL or f"#{i}" not in d["there"]], *[c for i, l, c, mute in w.bin if not THROWNBAD and mute and l in lines and f"#{i}" not in d["there"]])
-    return lost - NONE.union(*[v[1] for v in w.v.values() if v[0].lstrip("~") in lines]) if lost else NONE
+    return lost - NONE.union(*[v[1] for i, v in w.v.items() if v[0].lstrip("~") in lines and (not TRACEH or k is None or v[0][0] == "~" or f"#{i}" in k)]) if lost else NONE
 def only_there(w, d):
     """For the judge: what a user has decided on another device, and that came here along with the saves (Steam, or a hand): no version tells of it yet, so no program here can know. Once it is uploaded, those who are asked are told."""
     return F(t for t in d["own"] if t[:5] in ("kept-", "took-") and "!" + t[5:] not in d["knows"] and "!" + t[5:] + "~" not in d["knows"] and not any("!" + t[5:] in v[2] or "!" + t[5:] + "~" in v[2] or t in v[3] for v in w.v.values())) if ONLYTHERE else NONE
@@ -1402,6 +1408,7 @@ def moves_(w):
                                 e = t.copy(); o = w.d[o_]; e.d[n].update(slept=True, woke=woke, hidden=NONE if woke else d["start"], marks=o["marks"] | m, own=o["own"] | m, gone=o["gone"] | in_steam(e, w, d, o))
                                 e.d[n]["hidnew"] = F(x for x in o["knows"] if x[0] == "!" and x[:4] != "!off" and not any(x in v[2] for v in w.v.values()))      # what a user has decided there and no version tells of yet: as long as none does, nobody can know what he has given up, also when somebody else had once given up a part of it for others
                                 e.d[n].update(hid=(d["own"] - o["own"]) & o["gone"] | (d["hid"] if d["slept"] else NONE) if SLEPTBACK else NONE, hid2=d["hid2"] if d["slept"] else NONE, hid3=F((x, y) for x in (o["marks"] | o["gone"]) - d["marks"] if "^<" in x for y in told_of(w, d["marks"], d["own"], d["gone"]) - o["own"]) | (d["hid3"] if d["slept"] else NONE))      # what somebody has given up over there: see nobody_told. Seen on waking: the same only when the cloud doesn't have these by the time this goes up
+                                if SLEPTBACK and WOKE6 and woke and CONFLICT and not d["marks"] < o["marks"]: e.d[n]["hid2"] = e.d[n]["hid2"] | {(tuple(sorted(o["marks"])), tuple(sorted(o["marks"] - d["marks"] | (F(x for x in o["own"] - d["own"] if x[:5] == "kept-") if OWNWINDOW else NONE))), None)}
                                 if SLEPTBACK and not woke:
                                     was_ = any(v[1] == o["marks"] for i, v in w.v.items() if f"#{i}" in d["there"])
                                     if CONFLICT and not d["marks"] < o["marks"] and (was_ or not any(v[1] == o["marks"] for v in w.v.values())): e.d[n]["hid2"] = e.d[n]["hid2"] | {(tuple(sorted(o["marks"])), tuple(sorted(o["marks"] - d["marks"] | (F(x for x in o["own"] - d["own"] if x[:5] == "kept-") if OWNWINDOW else NONE))), was_)}      # both had been changed, and Steam's own question was answered for those that had been there before this one's last session: rule "past" goes by Steam putting in nothing older
