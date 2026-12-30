@@ -111,6 +111,9 @@ rules: apart    All rules. Before the first small file the device writes into it
                 if all it has seen had been
        adds     what was known before the saves were changed from outside still goes for them
        behind   an older version that somebody has put here by hand is taken for being behind
+       sideorig where only the contents of the start are known, the version they come from is looked for beside the history, too: that one was given up
+       putback  whether somebody has put back what is in hand counts only when it was there at the last look or lies beside the history, not when
+                another device has uploaded it since
      done otherwise, mostly to see how many questions that makes; all but `asks`, `nolook` and `quiet` without any trouble:
        goesup   older saves that somebody has put here by hand are uploaded as played on from where the device was, and its user isn't asked (how
                 step 2 leaves it)
@@ -202,7 +205,7 @@ def played_on(w, d, all_, n):
     if RULES in ("asks", "hold") or not d["base"]: return []
     if RULES in ("later", "loose", "guess"):
         return [k for c, k in all_.values() if c == d["base"] and (RULES == "guess" or d["chain"]) and (RULES == "loose" or d["lev"] <= k) and not between(c, d["marks"], all_) & k]
-    those = {i: k for i, (c, k) in all_.items() if c == d["base"]}; same = {f"#{i}" for i in those}; first = []; slept = d["slept"] and RULES != "doze"
+    those = {i: k for i, (c, k) in all_.items() if c == d["base"] and (RULES == "sideorig" or w.v[i][0][0] != "~")}; same = {f"#{i}" for i, (c, k) in all_.items() if c == d["base"]}; first = []; slept = d["slept"] and RULES != "doze"
     watched = d["chain"] and not (d["again"] and not FEW) and not (ONCE and played_elsewhere(w, n, d))
     if not watched and RULES != "blind" and TOOK and d["marks"] != d["base"] and was_here(w, n, d): return []      # somebody has put them back: maybe the very ones that version was chosen over
     if not watched and RULES != "blind": slept = True; those = {i: k for i, k in those.items() if (w.x[i][2] | NONE.union(*[w.x[int(x[1:])][2] for x in w.x[i][2] if FROM and int(x[1:]) in w.x])) & d["me"]}
@@ -211,7 +214,7 @@ def played_on(w, d, all_, n):
         if RULES != "mute": those = {i: k for i, k in those.items() if k & d["me"] or SIDE and i in w.v and w.v[i][0][0] != "~" and (says_played(w, i) or made_of_it(w, i))}
     elif RULES == "origin": return list(those.values())
     else:
-        first = [i for i, k in those.items() if not (k & same) - {f"#{i}"}]
+        first = [i for i, k in those.items() if not k & {f"#{j}" for j in those if j != i}]
         if ORIG and len([i for i in first if w.v[i][0][0] != "~"]) > 1: return []       # nobody can say which one of them it was
     if PLAIN:
         mine = d["prior"] if RULES != "listed" and d["me"] else d["start"]
@@ -287,7 +290,9 @@ def played_elsewhere(w, n, d):
                for c in ({d["marks"]} | {F(x) for x in d["ends"]} if RULES != "lastonly" else {d["marks"]}))
 def was_here(w, n, d):
     """Whether what is in hand was in the line already when these were last at hand with nothing unsent, or lies beside the history."""
-    return not is_past(w, n, d["marks"], True) and (any(v[1] == d["marks"] and (f"#{i}" in d["knows"] or f"#{i}" in d["there"]) for i, v in w.v.items()) or laid_aside(w, n, d["marks"], lines_of(w, n)))
+    mine = lines_of(w, n); later = lambda i, v: RULES != "putback" and v[0] in mine and had_elsewhere(w, n, d, i)
+    return any(not is_past(w, n, c, True) and (any(v[1] == c and (f"#{i}" in d["knows"] or f"#{i}" in d["there"] or later(i, v)) for i, v in w.v.items()) or laid_aside(w, n, c, mine))
+               for c in {d["marks"]} | ({F(x) for x in d["ends"]} if RULES != "putback" else set()))
 def what_waited(w, n, lines):
     """The device was offline when these were played: they wait as a version of their own, and go up although the same contents are there by now."""
     d = w.d[n]; here = {i: k for i, (c, k) in ({**w.known(lines), **w.beside(lines)} if n not in STEAM else w.known(lines)).items() if c == d["marks"]}      # also when only a copy of them was given up elsewhere: that was no answer to a question asked here
@@ -559,12 +564,13 @@ def choose(w, n, shown, pick, lines, back=False, clear=False):
         i = max(w.v) + 1; w.v[i] = ("~" + d["line"], d["marks"], (names(d["knows"]) if d["chain"] or RULES == "claims" else NONE) | {f"#{i}"}, d["own"], d["gone"]); d["knows"] = names(d["knows"]) | {f"#{i}"}; sign(w, n, i)
     more = w.known(lines); all_ = [w.v[i][:2] + (more[i][1] if i in more else w.v[i][2],) + w.v[i][3:] for i in shown]; own = d["own"] if pick == "mine" else all_[pick % len(shown)][3]
     all_marks = d["marks"].union(*[v[1] for v in all_])
+    seen_ = d["own"].union(d["gone"], *[v[3] | v[4] for v in all_]) - own       # for the book: what this user has seen given up. Not what another one did with the same saves and hasn't told anybody yet
     d["gone"] = told_of(w, d["marks"], d["own"], d["gone"]).union(*[told_of(w, v[1], v[3], v[4]) for v in all_]) - own; d["own"] = own
     d["knows"] = (d["knows"] if pick == "mine" else names(d["knows"])).union(*[v[2] for v in all_]) | (NONE if stays else {f"!{n}{max(w.v) + 1}.{len(w.went)}" + "~" * real(w, n)})
     if pick != "mine": d["mid"] = None; d["marks"] = d["came"] = all_[pick % len(shown)][1]; d["lev"] = d["knows"]; level(w, d, lines); i = shown[pick % len(shown)]; d["same"] = w.x[i][2] | {f"#{i}"} if RULES != "number" and (not back or RULES == "older") else NONE
     elif d["marks"] == d["base"] and d["me"] and RULES == "older": d["same"] = d["me"]
     if pick != "mine" and RULES == "anew": d["before"] = NONE.union(*[v[2] for v in w.v.values() if v[1] == d["marks"]])
-    d["back"] = d["unsent"] = False; w.gave = w.gave | {(d["marks"], d["gone"])}; t = f"{'kept' if pick == 'mine' or back else 'took'}-{n}{max(w.v) + 1}.{len(w.went)}"; d["own"] = d["own"] | {t}; w.kept = w.kept | {(t, d["marks"], (all_marks | wished(d["gone"])) - d["marks"])}
+    d["back"] = d["unsent"] = False; w.gave = w.gave | {(d["marks"], d["gone"])}; t = f"{'kept' if pick == 'mine' or back else 'took'}-{n}{max(w.v) + 1}.{len(w.went)}"; d["own"] = d["own"] | {t}; w.kept = w.kept | {(t, d["marks"], (all_marks | wished(seen_)) - d["marks"])}
     return stays
 
 def one(w, hs): return len({w.v[h][1] for h in hs}) == 1            # several with the same contents count as one
