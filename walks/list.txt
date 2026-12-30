@@ -122,178 +122,72 @@ F apart oldhand 8000 121
 F apart steam 8000 121
 F apart oldsteam 8000 121
 F apart steam2 8000 121
-R apart fresh 20000 7
-R apart empty 20000 7
-R apart freshold 20000 7
-R apart freshsteam 20000 7
-R apart steam 20000 7
-R apart hand 20000 7
-R apart twice 20000 7
-R apart group 20000 7
-R apart three 20000 7
-R apart old 20000 7
-R apart player 20000 7
-R apart both 20000 7
-R apart counts 20000 7
-R apart oldhand 20000 7
-R apart oldsteam 20000 7
-R apart cards 20000 7
+P apart fresh 7 0 5000
+P apart fresh 7 5000 10000
+P apart fresh 7 10000 15000
+P apart fresh 7 15000 20000
+P apart empty 7 0 5000
+P apart empty 7 5000 10000
+P apart empty 7 10000 15000
+P apart empty 7 15000 20000
+P apart freshold 7 0 5000
+P apart freshold 7 5000 10000
+P apart freshold 7 10000 15000
+P apart freshold 7 15000 20000
+P apart freshsteam 7 0 5000
+P apart freshsteam 7 5000 10000
+P apart freshsteam 7 10000 15000
+P apart freshsteam 7 15000 20000
+P apart steam 7 0 5000
+P apart steam 7 5000 10000
+P apart steam 7 10000 15000
+P apart steam 7 15000 20000
+P apart hand 7 0 5000
+P apart hand 7 5000 10000
+P apart hand 7 10000 15000
+P apart hand 7 15000 20000
+P apart twice 7 0 5000
+P apart twice 7 5000 10000
+P apart twice 7 10000 15000
+P apart twice 7 15000 20000
+P apart group 7 0 5000
+P apart group 7 5000 10000
+P apart group 7 10000 15000
+P apart group 7 15000 20000
+P apart three 7 0 5000
+P apart three 7 5000 10000
+P apart three 7 10000 15000
+P apart three 7 15000 20000
+P apart old 7 0 5000
+P apart old 7 5000 10000
+P apart old 7 10000 15000
+P apart old 7 15000 20000
+P apart player 7 0 5000
+P apart player 7 5000 10000
+P apart player 7 10000 15000
+P apart player 7 15000 20000
+P apart both 7 0 5000
+P apart both 7 5000 10000
+P apart both 7 10000 15000
+P apart both 7 15000 20000
+P apart counts 7 0 5000
+P apart counts 7 5000 10000
+P apart counts 7 10000 15000
+P apart counts 7 15000 20000
+P apart oldhand 7 0 5000
+P apart oldhand 7 5000 10000
+P apart oldhand 7 10000 15000
+P apart oldhand 7 15000 20000
+P apart oldsteam 7 0 5000
+P apart oldsteam 7 5000 10000
+P apart oldsteam 7 10000 15000
+P apart oldsteam 7 15000 20000
+P apart cards 7 0 5000
+P apart cards 7 5000 10000
+P apart cards 7 10000 15000
+P apart cards 7 15000 20000
 D apart 3
-D wide 3
-D chosen 3
-D asks 3
-D hold 3
-D list 3
-D tops 3
-D nolook 3
-D asleep 3
-D clear 3
-D named 3
-D copies 3
-D looked 3
-D binned 3
-D number 3
-D nap 3
-D quiet 3
-D later 3
-D upload 3
-D outside 3
-D itself 3
 U apart 3
-U hold 3
-U asks 3
-F sideorig freshsteam 8000 161
-F sideorig steam 8000 161
-F sideorig oldsteam 8000 161
-F sideorig steam2 8000 161
-F putback freshsteam 8000 161
-F putback steam 8000 161
-F putback oldsteam 8000 161
-F putback steam2 8000 161
-F putback hand 8000 161
-F putback oldhand 8000 161
-R waiting cards 1500 41
-R waiting old 1500 41
-R waiting three 1500 41
-R waiting twice 1500 41
-R waiting hand 1500 41
-R waiting oldhand 1500 41
-R waiting both 1500 41
-R waiting player 1500 41
-F lastonly freshsteam 8000 81
-F lastonly hand 8000 81
-F lastonly fresh 8000 81
-F lastonly oldhand 8000 81
-F apart+cut fresh 3000 111
-F apart+cut empty 3000 111
-F apart+cut freshold 3000 111
-F apart+cut freshsteam 3000 111
-F apart+cut hand 3000 111
-F apart+cut oldhand 3000 111
-F apart+cut steam 3000 111
-F apart+cut oldsteam 3000 111
-F apart+cut hand 8000 81
-F apart+cut steam 8000 81
-F copied oldsteam 8000 81
-F copied hand 8000 81
-F copied oldhand 8000 81
-F copied steam2 8000 81
-F copied oldsteam 8000 101
-F copied hand 8000 101
-F copied oldhand 8000 101
-F copied steam2 8000 101
-F laid hand 8000 81
-F laid oldhand 8000 81
-F laid steam 8000 81
-F laid hand 8000 101
-F laid oldhand 8000 101
-F laid steam 8000 101
-F next hand 8000 81
-F next oldhand 8000 81
-F next steam 8000 81
-F twins hand 8000 81
-F twins oldhand 8000 81
-F twins steam 8000 81
-F aside hand 8000 81
-F aside oldhand 8000 81
-F aside steam 8000 81
-F upload steam 8000 81
-F upload steam2 8000 81
-F outside steam 8000 81
-F outside steam2 8000 81
-F outside oldsteam 8000 81
-F outside hand 8000 81
-F itself steam 8000 81
-F itself steam2 8000 81
-F tops steam 8000 81
-F tops steam2 8000 81
-F tops oldsteam 8000 81
-F looked steam 8000 81
-F looked oldsteam 8000 81
-F binned oldhand 8000 81
-F binned hand 8000 81
-F clear oldhand 8000 81
-F clear hand 8000 81
-F clear oldsteam 8000 81
-F named hand 8000 81
-F named oldhand 8000 81
-F named steam 8000 81
-F named oldsteam 8000 81
-F history hand 8000 81
-F history oldhand 8000 81
-F beside oldhand 8000 81
-F beside oldsteam 8000 81
-F silent hand 8000 81
-F silent steam 8000 81
-F byhand oldhand 8000 81
-F byhand oldsteam 8000 81
-F blind hand 8000 81
-F blind steam 8000 81
-F doze steam 8000 81
-F doze oldsteam 8000 81
-F chosen steam 8000 81
-F chosen oldsteam 8000 81
-F mute hand 8000 81
-F listed hand 8000 81
-F listed oldhand 8000 81
-F goesup hand 8000 81
-F goesup oldhand 8000 81
-F byhand hand 8000 81
-F moves+cut steam 8000 81
-F moves+cut hand 8000 81
-F whole hand 8000 81
-F whole oldhand 8000 81
-F anew hand 8000 81
-F anew oldhand 8000 81
-F oldall oldhand 8000 81
-F oldall oldsteam 8000 81
-F alike hand 8000 81
-F alike fresh 8000 81
-F alike empty 8000 81
-F alike freshold 8000 81
-F eachname hand 8000 81
-F eachname steam 8000 81
-F eachname fresh 8000 81
-F wholly hand 8000 81
-F wholly steam 8000 81
-F wholly oldhand 8000 81
-F wholly oldsteam 8000 81
-F swings hand 8000 81
-F swings steam 8000 81
-F swings oldhand 8000 81
-F swings oldsteam 8000 81
-F often hand 8000 81
-F often steam 8000 81
-F often oldhand 8000 81
-F often oldsteam 8000 81
-F gone hand 8000 81
-F gone steam 8000 81
-F gone oldhand 8000 81
-F gone oldsteam 8000 81
-F said hand 8000 81
-F said steam 8000 81
-F said oldhand 8000 81
-F said oldsteam 8000 81
 T apart old 2000 81
 T apart old 2000 101
 T apart both 2000 81
@@ -322,582 +216,10 @@ E apart hand 3 1 0 1
 E apart steam 3 0 0 1
 E apart old 3 1 1 1
 E apart counts 4 2 0 1
-B group
-B three
-B twice
-B old
-B player
-B both
-B counts
-B steam
-B hand
-R back group 800 7
-R back three 800 7
-R back twice 800 7
-R back old 800 7
-R back player 800 7
-R back both 800 7
-R back counts 800 7
-R back steam 800 7
-R back hand 800 7
-R same group 800 7
-R same three 800 7
-R same twice 800 7
-R same old 800 7
-R same player 800 7
-R same both 800 7
-R same counts 800 7
-R same steam 800 7
-R same hand 800 7
-R reads group 800 7
-R reads three 800 7
-R reads twice 800 7
-R reads old 800 7
-R reads player 800 7
-R reads both 800 7
-R reads counts 800 7
-R reads steam 800 7
-R reads hand 800 7
-R mute group 800 7
-R mute three 800 7
-R mute twice 800 7
-R mute old 800 7
-R mute player 800 7
-R mute both 800 7
-R mute counts 800 7
-R mute steam 800 7
-R mute hand 800 7
-R blind group 800 7
-R blind three 800 7
-R blind twice 800 7
-R blind old 800 7
-R blind player 800 7
-R blind both 800 7
-R blind counts 800 7
-R blind steam 800 7
-R blind hand 800 7
-R trust group 800 7
-R trust three 800 7
-R trust twice 800 7
-R trust old 800 7
-R trust player 800 7
-R trust both 800 7
-R trust counts 800 7
-R trust steam 800 7
-R trust hand 800 7
-R doze group 800 7
-R doze three 800 7
-R doze twice 800 7
-R doze old 800 7
-R doze player 800 7
-R doze both 800 7
-R doze counts 800 7
-R doze steam 800 7
-R doze hand 800 7
-R older group 800 7
-R older three 800 7
-R older twice 800 7
-R older old 800 7
-R older player 800 7
-R older both 800 7
-R older counts 800 7
-R older steam 800 7
-R older hand 800 7
-R unnamed group 800 7
-R unnamed three 800 7
-R unnamed twice 800 7
-R unnamed old 800 7
-R unnamed player 800 7
-R unnamed both 800 7
-R unnamed counts 800 7
-R unnamed steam 800 7
-R unnamed hand 800 7
-R names group 800 7
-R names three 800 7
-R names twice 800 7
-R names old 800 7
-R names player 800 7
-R names both 800 7
-R names counts 800 7
-R names steam 800 7
-R names hand 800 7
-R half group 800 7
-R half three 800 7
-R half twice 800 7
-R half old 800 7
-R half player 800 7
-R half both 800 7
-R half counts 800 7
-R half steam 800 7
-R half hand 800 7
-R early group 800 7
-R early three 800 7
-R early twice 800 7
-R early old 800 7
-R early player 800 7
-R early both 800 7
-R early counts 800 7
-R early steam 800 7
-R early hand 800 7
-R late group 800 7
-R late three 800 7
-R late twice 800 7
-R late old 800 7
-R late player 800 7
-R late both 800 7
-R late counts 800 7
-R late steam 800 7
-R late hand 800 7
-R oldsame group 800 7
-R oldsame three 800 7
-R oldsame twice 800 7
-R oldsame old 800 7
-R oldsame player 800 7
-R oldsame both 800 7
-R oldsame counts 800 7
-R oldsame steam 800 7
-R oldsame hand 800 7
-R alone group 800 7
-R alone three 800 7
-R alone twice 800 7
-R alone old 800 7
-R alone player 800 7
-R alone both 800 7
-R alone counts 800 7
-R alone steam 800 7
-R alone hand 800 7
-R seen group 800 7
-R seen three 800 7
-R seen twice 800 7
-R seen old 800 7
-R seen player 800 7
-R seen both 800 7
-R seen counts 800 7
-R seen steam 800 7
-R seen hand 800 7
-P list steam 7 0 5000
-P list steam 7 5000 10000
-P list steam 7 10000 15000
-P list steam 7 15000 20000
-R apart+cut group 400 12
-R apart+cut three 400 12
-R apart+cut twice 400 12
-R apart+cut old 400 12
-R apart+cut player 400 12
-R apart+cut both 400 12
-R apart+cut counts 400 12
-R apart+cut steam 400 12
-R apart+cut hand 400 12
-R copied group 800 7
-R copied three 800 7
-R copied twice 800 7
-R copied old 800 7
-R copied player 800 7
-R copied both 800 7
-R copied counts 800 7
-R copied steam 800 7
-R copied hand 800 7
-R laid group 800 7
-R laid three 800 7
-R laid twice 800 7
-R laid old 800 7
-R laid player 800 7
-R laid both 800 7
-R laid counts 800 7
-R laid steam 800 7
-R laid hand 800 7
-R next group 800 7
-R next three 800 7
-R next twice 800 7
-R next old 800 7
-R next player 800 7
-R next both 800 7
-R next counts 800 7
-R next steam 800 7
-R next hand 800 7
-R twins group 800 7
-R twins three 800 7
-R twins twice 800 7
-R twins old 800 7
-R twins player 800 7
-R twins both 800 7
-R twins counts 800 7
-R twins steam 800 7
-R twins hand 800 7
-R aside group 800 7
-R aside three 800 7
-R aside twice 800 7
-R aside old 800 7
-R aside player 800 7
-R aside both 800 7
-R aside counts 800 7
-R aside steam 800 7
-R aside hand 800 7
-R upload steam 800 7
-R upload steam2 800 7
-R upload oldsteam 800 7
-R upload group 800 7
-R outside steam 800 7
-R outside steam2 800 7
-R outside oldsteam 800 7
-R outside group 800 7
-R outside three 800 7
-R outside twice 800 7
-R outside old 800 7
-R outside player 800 7
-R outside both 800 7
-R outside counts 800 7
-R outside hand 800 7
-R itself steam 800 7
-R itself steam2 800 7
-R itself oldsteam 800 7
-R itself group 800 7
-R history group 800 7
-R history three 800 7
-R history twice 800 7
-R history old 800 7
-R history player 800 7
-R history both 800 7
-R history counts 800 7
-R history steam 800 7
-R history hand 800 7
-R beside group 800 7
-R beside three 800 7
-R beside twice 800 7
-R beside old 800 7
-R beside player 800 7
-R beside both 800 7
-R beside counts 800 7
-R beside steam 800 7
-R beside hand 800 7
-R byhand group 800 7
-R byhand three 800 7
-R byhand twice 800 7
-R byhand old 800 7
-R byhand player 800 7
-R byhand both 800 7
-R byhand counts 800 7
-R byhand steam 800 7
-R byhand hand 800 7
-R silent group 800 7
-R silent three 800 7
-R silent twice 800 7
-R silent old 800 7
-R silent player 800 7
-R silent both 800 7
-R silent counts 800 7
-R silent steam 800 7
-R silent hand 800 7
-R chosen group 800 7
-R chosen three 800 7
-R chosen twice 800 7
-R chosen old 800 7
-R chosen player 800 7
-R chosen both 800 7
-R chosen counts 800 7
-R chosen steam 800 7
-R chosen hand 800 7
-R copies group 800 7
-R copies three 800 7
-R copies twice 800 7
-R copies old 800 7
-R copies player 800 7
-R copies both 800 7
-R copies counts 800 7
-R copies steam 800 7
-R copies hand 800 7
-R named group 800 7
-R named three 800 7
-R named twice 800 7
-R named old 800 7
-R named player 800 7
-R named both 800 7
-R named counts 800 7
-R named steam 800 7
-R named hand 800 7
-R moves+cut steam 400 12
-R adds group 800 7
-R adds three 800 7
-R adds twice 800 7
-R adds old 800 7
-R adds player 800 7
-R adds both 800 7
-R adds counts 800 7
-R adds steam 800 7
-R adds hand 800 7
-R again group 800 7
-R again three 800 7
-R again twice 800 7
-R again old 800 7
-R again player 800 7
-R again both 800 7
-R again counts 800 7
-R again steam 800 7
-R again hand 800 7
-R anew group 800 7
-R anew three 800 7
-R anew twice 800 7
-R anew old 800 7
-R anew player 800 7
-R anew both 800 7
-R anew counts 800 7
-R anew steam 800 7
-R anew hand 800 7
-R asks group 800 7
-R asks three 800 7
-R asks twice 800 7
-R asks old 800 7
-R asks player 800 7
-R asks both 800 7
-R asks counts 800 7
-R asks steam 800 7
-R asks hand 800 7
-R asleep group 800 7
-R asleep three 800 7
-R asleep twice 800 7
-R asleep old 800 7
-R asleep player 800 7
-R asleep both 800 7
-R asleep counts 800 7
-R asleep steam 800 7
-R asleep hand 800 7
-R bare group 800 7
-R bare three 800 7
-R bare twice 800 7
-R bare old 800 7
-R bare player 800 7
-R bare both 800 7
-R bare counts 800 7
-R bare steam 800 7
-R bare hand 800 7
-R behind group 800 7
-R behind three 800 7
-R behind twice 800 7
-R behind old 800 7
-R behind player 800 7
-R behind both 800 7
-R behind counts 800 7
-R behind steam 800 7
-R behind hand 800 7
-R blurred group 800 7
-R blurred three 800 7
-R blurred twice 800 7
-R blurred old 800 7
-R blurred player 800 7
-R blurred both 800 7
-R blurred counts 800 7
-R blurred steam 800 7
-R blurred hand 800 7
-R daily group 800 7
-R daily three 800 7
-R daily twice 800 7
-R daily old 800 7
-R daily player 800 7
-R daily both 800 7
-R daily counts 800 7
-R daily steam 800 7
-R daily hand 800 7
-R every group 800 7
-R every three 800 7
-R every twice 800 7
-R every old 800 7
-R every player 800 7
-R every both 800 7
-R every counts 800 7
-R every steam 800 7
-R every hand 800 7
-R first group 800 7
-R first three 800 7
-R first twice 800 7
-R first old 800 7
-R first player 800 7
-R first both 800 7
-R first counts 800 7
-R first steam 800 7
-R first hand 800 7
-R guess group 800 7
-R guess three 800 7
-R guess twice 800 7
-R guess old 800 7
-R guess player 800 7
-R guess both 800 7
-R guess counts 800 7
-R guess steam 800 7
-R guess hand 800 7
-R hold group 800 7
-R hold three 800 7
-R hold twice 800 7
-R hold old 800 7
-R hold player 800 7
-R hold both 800 7
-R hold counts 800 7
-R hold steam 800 7
-R hold hand 800 7
-R later group 800 7
-R later three 800 7
-R later twice 800 7
-R later old 800 7
-R later player 800 7
-R later both 800 7
-R later counts 800 7
-R later steam 800 7
-R later hand 800 7
-R loose group 800 7
-R loose three 800 7
-R loose twice 800 7
-R loose old 800 7
-R loose player 800 7
-R loose both 800 7
-R loose counts 800 7
-R loose steam 800 7
-R loose hand 800 7
-R moves group 800 7
-R moves three 800 7
-R moves twice 800 7
-R moves old 800 7
-R moves player 800 7
-R moves both 800 7
-R moves counts 800 7
-R moves steam 800 7
-R moves hand 800 7
-R nap group 800 7
-R nap three 800 7
-R nap twice 800 7
-R nap old 800 7
-R nap player 800 7
-R nap both 800 7
-R nap counts 800 7
-R nap steam 800 7
-R nap hand 800 7
-R nolook group 800 7
-R nolook three 800 7
-R nolook twice 800 7
-R nolook old 800 7
-R nolook player 800 7
-R nolook both 800 7
-R nolook counts 800 7
-R nolook steam 800 7
-R nolook hand 800 7
-R number group 800 7
-R number three 800 7
-R number twice 800 7
-R number old 800 7
-R number player 800 7
-R number both 800 7
-R number counts 800 7
-R number steam 800 7
-R number hand 800 7
-R oldall group 800 7
-R oldall three 800 7
-R oldall twice 800 7
-R oldall old 800 7
-R oldall player 800 7
-R oldall both 800 7
-R oldall counts 800 7
-R oldall steam 800 7
-R oldall hand 800 7
-R origin group 800 7
-R origin three 800 7
-R origin twice 800 7
-R origin old 800 7
-R origin player 800 7
-R origin both 800 7
-R origin counts 800 7
-R origin steam 800 7
-R origin hand 800 7
-R quiet group 800 7
-R quiet three 800 7
-R quiet twice 800 7
-R quiet old 800 7
-R quiet player 800 7
-R quiet both 800 7
-R quiet counts 800 7
-R quiet steam 800 7
-R quiet hand 800 7
-R rash group 800 7
-R rash three 800 7
-R rash twice 800 7
-R rash old 800 7
-R rash player 800 7
-R rash both 800 7
-R rash counts 800 7
-R rash steam 800 7
-R rash hand 800 7
-R unaware group 800 7
-R unaware three 800 7
-R unaware twice 800 7
-R unaware old 800 7
-R unaware player 800 7
-R unaware both 800 7
-R unaware counts 800 7
-R unaware steam 800 7
-R unaware hand 800 7
-R unnoted group 800 7
-R unnoted three 800 7
-R unnoted twice 800 7
-R unnoted old 800 7
-R unnoted player 800 7
-R unnoted both 800 7
-R unnoted counts 800 7
-R unnoted steam 800 7
-R unnoted hand 800 7
-R unread group 800 7
-R unread three 800 7
-R unread twice 800 7
-R unread old 800 7
-R unread player 800 7
-R unread both 800 7
-R unread counts 800 7
-R unread steam 800 7
-R unread hand 800 7
-R listed group 800 7
-R listed three 800 7
-R listed twice 800 7
-R listed old 800 7
-R listed player 800 7
-R listed both 800 7
-R listed counts 800 7
-R listed steam 800 7
-R listed hand 800 7
-R goesup group 800 7
-R goesup three 800 7
-R goesup twice 800 7
-R goesup old 800 7
-R goesup player 800 7
-R goesup both 800 7
-R goesup counts 800 7
-R goesup steam 800 7
-R goesup hand 800 7
-R whole group 800 7
-R whole three 800 7
-R whole twice 800 7
-R whole old 800 7
-R whole player 800 7
-R whole both 800 7
-R whole counts 800 7
-R whole steam 800 7
-R whole hand 800 7
-R stays hand 800 7
-R stays old 800 7
-R stays three 800 7
-R stays fresh 800 7
-R apart newold 20000 7
-S once hand 2000 81
-S once oldhand 2000 81
-S once newold 2000 81
-S often hand 2000 81
-S often oldhand 2000 81
-S often newold 2000 81
-S parent hand 2000 81
-S parent oldhand 2000 81
-S parent newold 2000 81
-S newest oldhand 4000 81
-S newest newold 4000 81
-S newest freshold 4000 81
-H newest oldhand 4000 81
-H newest newold 4000 81
-T newest old 2000 81
-T newest both 2000 81
+P apart newold 7 0 5000
+P apart newold 7 5000 10000
+P apart newold 7 10000 15000
+P apart newold 7 15000 20000
 L apart hand 4000 81
 L apart hand 4000 83
 L apart oldhand 4000 81
@@ -910,12 +232,97 @@ L apart newold 4000 81
 L apart newold 4000 83
 L apart steam 4000 81
 L apart steam 4000 83
-L newest hand 4000 81
-L newest oldhand 4000 81
-L newest fresh 4000 81
-L parent hand 4000 81
-L parent oldhand 4000 81
-L parent fresh 4000 81
-R onlyours hand 4000 81
-R onlyours oldhand 4000 81
-R onlyours fresh 4000 81
+F apart steamold 8000 81
+F apart steamold 8000 101
+H apart steamold 4000 81
+H apart steamold 4000 101
+L apart steamold 4000 81
+E apart steamold 4 2 0 0
+E apart steamold 5 0 0 0
+P apart steamold 7 0 5000
+P apart steamold 7 5000 10000
+F apart steamlate 8000 81 CONFLICT=1
+F apart steamlate 8000 101 CONFLICT=1
+H apart steamlate 4000 81 CONFLICT=1
+H apart steamlate 4000 101 CONFLICT=1
+L apart steamlate 4000 81 CONFLICT=1
+E apart steamlate 4 2 0 0 CONFLICT=1
+E apart steamlate 5 0 0 0 CONFLICT=1
+P apart steamlate 7 0 5000 CONFLICT=1
+P apart steamlate 7 5000 10000 CONFLICT=1
+V apart 3 0
+V apart 3 1
+V apart 3 2
+V apart 3 3
+V apart 3 4
+V apart 3 5
+V apart 3 6
+V narrow 3 0
+V narrow 3 1
+V narrow 3 2
+V narrow 3 3
+V narrow 3 4
+V narrow 3 5
+V narrow 3 6
+D narrow 3
+U narrow 3
+G steam 420 300
+G steam2 420 301
+G steamlate 420 302 CONFLICT=1
+G newold 420 303
+G freshsteam 420 304
+G steamold 420 305
+G oldhand 420 306
+G hand 420 307
+G freshold 420 308
+G oldsteam 420 309
+G fresh 420 310
+G group 420 311
+G steam 420 312 MIXED=1
+G steam2 420 313 MIXED=1
+G steamlate 420 314 CONFLICT=1 MIXED=1
+G newold 420 315 MIXED=1
+G freshsteam 420 316 MIXED=1
+G steamold 420 317 MIXED=1
+G oldhand 420 318 MIXED=1
+G hand 420 319 MIXED=1
+G freshold 420 320 MIXED=1
+G oldsteam 420 321 MIXED=1
+G fresh 420 322 MIXED=1
+G group 420 323 MIXED=1
+G steam 420 324
+G steam2 420 325
+G steamlate 420 326 CONFLICT=1
+G newold 420 327
+G freshsteam 420 328
+G steamold 420 329
+G oldhand 420 330
+G hand 420 331
+G freshold 420 332
+G oldsteam 420 333
+G fresh 420 334
+G group 420 335
+G steam 420 336 MIXED=1
+G steam2 420 337 MIXED=1
+G steamlate 420 338 CONFLICT=1 MIXED=1
+G newold 420 339 MIXED=1
+G freshsteam 420 340 MIXED=1
+G steamold 420 341 MIXED=1
+G oldhand 420 342 MIXED=1
+G hand 420 343 MIXED=1
+G freshold 420 344 MIXED=1
+G oldsteam 420 345 MIXED=1
+G fresh 420 346 MIXED=1
+G group 420 347 MIXED=1
+G steam 420 348
+G steam2 420 349
+G steamlate 420 350 CONFLICT=1
+G newold 420 351
+G freshsteam 420 352
+G steamold 420 353
+G oldhand 420 354
+G hand 420 355
+G freshold 420 356
+G oldsteam 420 357
+G fresh 420 358
+G group 420 359
