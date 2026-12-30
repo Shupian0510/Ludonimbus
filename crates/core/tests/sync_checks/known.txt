@@ -411,6 +411,16 @@ Ann: Pc sky
 * Ann adds the game again
   Ann looks
 
+#385 从云端的列表里添加它，页面也说已同步
+breaks: Page
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann exits; at put pack: fails
+* Ann adds the game from the cloud
+  Ann looks
+
 #386 上传的最后一步断了网，这一份后来被清理掉，联网以后和接着它玩的那份并列，让用户选
 breaks: Question
 * Old versions are let go soon.
@@ -620,3 +630,24 @@ Bob: Pc sky
 * Bob exits; at after put version #?: offline
 * Bob picks the folder with b2
   Bob launches, keeps its own
+
+#402 还在等着上传、又恰好没有记下来的时候换，也连着问两遍
+breaks: Choice
+Ann: Pc sky
+  Ann plays a1
+* Ann exits; at read state.json #?: held
+* Ann picks the folder with c2
+  Ann launches, takes the cloud's
+
+#402 换过存档文件夹的设备断网时先留了一份，另一台传的和它一样：联网以后也当成两份来问
+breaks: Question
+Ann: Pc sky
+Bob: Pc sky
+  Bob plays b1
+* Ann picks the folder with b1
+  Ann goes offline
+  Ann launches
+  Ann exits
+  Ann comes online
+  Bob exits
+  Ann launches

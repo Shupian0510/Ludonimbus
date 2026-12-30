@@ -134,12 +134,18 @@ impl Teller {
                     let side = self.side();
                     self.does(who, Act::Launch(side));
                 }
+                if kind == Kind::Steam && self.chance.in_100(12) {
+                    self.sleeps(who);
+                }
                 if self.chance.in_100(85) {
                     let play = self.play(who);
                     self.story.steps.push(play);
                 }
                 if self.chance.in_100(8) {
                     self.does(who, Act::Checkpoint);
+                }
+                if kind == Kind::Steam && self.chance.in_100(4) {
+                    self.sleeps(who);
                 }
                 if self.chance.in_100(88) {
                     self.does(who, Act::Exit);
@@ -185,6 +191,7 @@ impl Teller {
             // Where no days go by, something else happens.
             92 if self.days.is_none() => self.begins_anew(who),
             93 if self.days.is_none() => self.goes_back(who),
+            94 if self.days.is_none() && self.steams().len() > 1 && self.chance.in_100(50) => self.comes_asleep(),
             94 if self.days.is_none() => self.spreads(who),
             92..=95 => self.story.steps.extend(self.days.map(Step::Days)),
             96 => {
@@ -235,15 +242,29 @@ impl Teller {
         self.does(other, Act::Exit);
     }
 
-    /// Steam brings what was played on one device to another one before it is in
-    /// the cloud. Whether it is played on there or not, somebody goes back to the
-    /// save from before that. Then it comes from where it was played as well, and
-    /// maybe what that device had before it.
+    /// What was played on one device gets to another one before it is in the
+    /// cloud: Steam brings it, or somebody copies it by hand, while others may
+    /// have played on as well. Whether it is played on there or not, somebody
+    /// goes back to the save from before that. Then it comes from where it was
+    /// played as well, and maybe what that device had before it.
     fn spreads(&mut self, who: usize) {
-        let kept = |(n, w): (usize, &Who)| (w.kind == Kind::Steam && !w.synced).then_some(n);
-        let steams: Vec<usize> = self.story.devices.iter().enumerate().filter_map(kept).collect();
-        let ([from, to, ..], Some(save)) = (&steams[..], self.made.last().cloned()) else { return self.goes_back(who) };
-        let (from, to) = if self.chance.in_100(50) { (*from, *to) } else { (*to, *from) };
+        let steams = self.steams();
+        let all = self.story.devices.len();
+        let saves = |n: usize| self.story.devices[n].kind.saves();
+        let other = (1..all).map(|n| (who + n) % all).find(|&n| saves(n) == saves(who));
+        let (pair, by_hand) = match steams[..] {
+            [one, two, ..] if self.chance.in_100(60) => (Some((one, two)), false),
+            _ => (other.map(|other| (who, other)), true),
+        };
+        let (Some((from, to)), Some(save)) = (pair, self.made.last().cloned()) else { return self.goes_back(who) };
+        let (from, to) = if self.chance.in_100(50) { (from, to) } else { (to, from) };
+        let others: Vec<usize> = (0..all).filter(|&n| n != from && n != to && saves(n) == saves(from)).collect();
+        if by_hand && self.chance.in_100(35) {
+            return self.swaps_away(from, to);
+        }
+        if by_hand && !others.is_empty() && self.chance.in_100(35) {
+            return self.swaps_by_hand(from, to, &others);
+        }
         let both_wait = self.chance.in_100(30);
         if both_wait {
             self.story.steps.push(Step::plain(from, Act::Pause(true)));
@@ -253,20 +274,204 @@ impl Teller {
         if !both_wait {
             self.story.steps.push(Step::plain(from, Act::Pause(true)));
         }
-        let play = self.play(from);
-        self.story.steps.extend([Step::plain(from, Act::Launch(None)), play, Step::plain(from, Act::Exit)]);
-        self.does(to, Act::Launch(None));
-        if self.chance.in_100(60) {
-            let play = self.play(to);
-            self.story.steps.push(play);
+        let played = self.new_save(from);
+        self.story.steps.extend([Act::Launch(None), Act::Play(played.clone()), Act::Exit].map(|act| Step::plain(from, act)));
+        let [by, then, plays] = [(); 3].map(|()| (from + 1 + self.chance.below(all - 1)) % all);
+        if by_hand {
+            if self.chance.in_100(50) {
+                self.plays_on(plays);
+            }
+            self.story.steps.push(Step::plain(to, Act::Bring(played)));
+            match self.chance.below(100) {
+                0..=24 => self.does(to, Act::Launch(Some(Side::Cloud))),
+                25..=34 => self.does(to, Act::Exit),
+                35..=44 => self.does(to, Act::Keep),
+                45..=54 => {
+                    self.story.steps.push(Step::plain(to, Act::Bring(save.clone())));
+                    self.does(to, Act::Exit);
+                }
+                55..=74 => self.plays_on(to),
+                _ => {}
+            }
+        } else {
+            self.does(to, Act::Launch(None));
+            if self.chance.in_100(60) {
+                let play = self.play(to);
+                self.story.steps.push(play);
+            }
+            self.does(to, Act::Exit);
         }
-        self.does(to, Act::Exit);
-        let all = self.story.devices.len();
-        let [by, then] = [(); 2].map(|()| (from + 1 + self.chance.below(all - 1)) % all);
         self.does(by, Act::Restore(save));
         self.story.steps.push(Step::plain(from, Act::Pause(false)));
         self.does(from, Act::Background);
         self.does(then, Act::Launch(Some(Side::Own)));
+    }
+
+    /// What was played on one device is played on on another one, and gets to a
+    /// third by hand before it is in the cloud. The user there puts back the save
+    /// from before that, which this device may not have had yet. It can have come
+    /// to the cloud from somebody it was brought to first, who saw nobody play it.
+    fn swaps_by_hand(&mut self, from: usize, to: usize, others: &[usize]) {
+        let player = others[self.chance.below(others.len())];
+        let first = others.iter().copied().find(|&n| n != player && self.chance.in_100(70));
+        if self.chance.in_100(60) {
+            self.does(to, Act::Launch(None));
+            self.does(to, Act::Exit);
+        }
+        if first.is_some() {
+            self.story.steps.push(Step::plain(from, Act::Pause(true)));
+        }
+        self.plays_on(from);
+        let Some(save) = self.made.last().cloned() else { return };
+        if let Some(first) = first {
+            if self.chance.in_100(50) {
+                self.story.steps.push(Step::plain(first, Act::Bring(save.clone())));
+            }
+            self.does(first, Act::Launch(None));
+            self.does(first, Act::Exit);
+        }
+        self.does(player, Act::Launch(Some(Side::Cloud)));
+        self.story.steps.push(Step::plain(player, Act::Offline));
+        let played = self.new_save(player);
+        self.story.steps.push(Step::plain(player, Act::Play(played.clone())));
+        self.does(player, Act::Exit);
+        if first.is_some() {
+            self.story.steps.push(Step::plain(from, Act::Pause(false)));
+            self.does(from, Act::Background);
+        }
+        if self.chance.in_100(70) {
+            self.story.steps.push(Step::plain(to, Act::Offline));
+        }
+        // Or while the game is open there.
+        if self.chance.in_100(30) {
+            self.does(to, Act::Launch(Some(Side::Own)));
+        }
+        self.story.steps.push(Step::plain(to, Act::Bring(played)));
+        if self.chance.in_100(30) {
+            self.does(to, Act::Exit);
+        }
+        self.story.steps.push(Step::plain(to, Act::Bring(save)));
+        match self.chance.below(100) {
+            0..=39 => self.does(to, Act::Keep),
+            40..=69 => self.does(to, Act::Exit),
+            70..=79 => self.plays_on(to),
+            _ => {}
+        }
+        for n in [to, player] {
+            self.story.steps.push(Step::plain(n, Act::Online));
+            self.does(n, Act::Background);
+        }
+        self.does(player, Act::Launch(Some(Side::Own)));
+    }
+
+    /// What was played on one device, and is in the cloud, gets by hand to another
+    /// one that can't look there. That may have played on as well. The user there
+    /// puts back what they had, or plays on, and leaves the game each time: what
+    /// waits then says nothing of the version in the cloud.
+    fn swaps_away(&mut self, from: usize, to: usize) {
+        self.plays_on(to);
+        self.plays_on(from);
+        let Some(played) = self.made.last().cloned() else { return };
+        self.story.steps.push(Step::plain(to, Act::Offline));
+        let mut before = self.made[self.made.len() - 2].clone();
+        if self.chance.in_100(35) {
+            self.plays_on(to);
+            before.clone_from(&self.made[self.made.len() - 1]);
+        }
+        for save in [played, before] {
+            let watched = self.chance.in_100(50);
+            if watched {
+                self.does(to, Act::Launch(Some(Side::Own)));
+            }
+            self.story.steps.push(Step::plain(to, Act::Bring(save)));
+            if !watched && self.chance.in_100(50) {
+                self.does(to, Act::Launch(Some(Side::Own)));
+            }
+            self.does(to, Act::Exit);
+            if self.chance.in_100(20) {
+                self.plays_on(to);
+                break;
+            }
+        }
+        self.story.steps.push(Step::plain(to, Act::Online));
+        self.does(to, Act::Background);
+        self.does(from, Act::Launch(None));
+    }
+
+    /// The devices that leave the saves to Steam from the start.
+    fn steams(&self) -> Vec<usize> {
+        let kept = |(n, w): (usize, &Who)| (w.kind == Kind::Steam && !w.synced).then_some(n);
+        self.story.devices.iter().enumerate().filter_map(kept).collect()
+    }
+
+    /// The device sleeps with the game open. Others may have played until it wakes
+    /// up, or gone back to an older save, and it may hear of that.
+    fn sleeps(&mut self, who: usize) {
+        let all = self.story.devices.len();
+        let [plays, goes_back] = [(); 2].map(|()| self.chance.below(all));
+        if plays != who && self.chance.in_100(50) {
+            self.plays_on(plays);
+        }
+        if goes_back != who && !self.made.is_empty() && self.chance.in_100(30) {
+            let save = self.made[self.chance.below(self.made.len())].clone();
+            self.does(goes_back, Act::Restore(save));
+        }
+        if self.chance.in_100(40) {
+            self.does(who, Act::Background);
+        }
+        self.does(who, Act::Sleep);
+    }
+
+    /// Two leave the saves to Steam. While the game is open on the one, it is
+    /// played on on the other, and somebody goes back to the save from before
+    /// that. The first one may hear of it. Then it sleeps, Steam brings it what
+    /// they gave up, and it is played on. The cloud can have been away until then,
+    /// from the one before that as well.
+    fn comes_asleep(&mut self) {
+        let steams = self.steams();
+        let sleeper = steams[self.chance.below(steams.len())];
+        let others: Vec<usize> = steams.into_iter().filter(|n| *n != sleeper).collect();
+        let (other, all) = (others[self.chance.below(others.len())], self.story.devices.len());
+        let by = (sleeper + 1 + self.chance.below(all - 1)) % all;
+        let late = self.chance.in_100(40);
+        if late {
+            self.story.steps.push(Step::plain(sleeper, Act::Pause(true)));
+        }
+        if self.chance.in_100(75) {
+            self.plays_on(sleeper);
+        }
+        self.does(other, Act::Launch(None));
+        self.does(sleeper, Act::Launch(None));
+        let Some(save) = self.made.last().cloned() else { return };
+        for _ in 0..=self.chance.below(2) {
+            let play = self.play(other);
+            self.story.steps.push(play);
+            self.does(other, Act::Exit);
+        }
+        if late {
+            self.story.steps.push(Step::plain(sleeper, Act::Pause(false)));
+            self.does(sleeper, Act::Background);
+        }
+        let act = self.chance.one(&[(60, Act::Restore(save)), (20, Act::Launch(Some(Side::Own))), (20, Act::Launch(Some(Side::Cloud)))]);
+        self.does(by, act);
+        if self.chance.in_100(70) {
+            self.does(sleeper, Act::Background);
+        }
+        self.does(sleeper, Act::Sleep);
+        if self.chance.in_100(90) {
+            let play = self.play(sleeper);
+            self.story.steps.push(play);
+        }
+        self.does(sleeper, Act::Exit);
+        self.does(by, Act::Launch(Some(Side::Own)));
+    }
+
+    /// The game is played, on what the cloud has.
+    fn plays_on(&mut self, who: usize) {
+        self.does(who, Act::Launch(Some(Side::Cloud)));
+        let play = self.play(who);
+        self.story.steps.push(play);
+        self.does(who, Act::Exit);
     }
 
     /// Whether the game of `who` can read this save.
@@ -360,7 +565,7 @@ const UPLOADING: [(&str, usize); 5] = [("read a.sav", 1), ("read b.sav", 1), ("p
 
 /// What a walk has to come by, each with whether a story does: earlier checks
 /// left these out, and missed what goes wrong there (#356).
-pub const COMES_BY: [(&str, fn(&Ran) -> bool); 14] = [
+pub const COMES_BY: [(&str, fn(&Ran) -> bool); 17] = [
     ("three devices or more that sync", |ran| syncing(ran, 0).len() > 2),
     ("a sync after old versions were let go", |ran| {
         let gone = |seen: &Vec<(Group, When)>| seen.iter().any(|(_, when)| matches!(when, When::Named(name, _) if name == "remove version"));
@@ -386,19 +591,52 @@ pub const COMES_BY: [(&str, fn(&Ran) -> bool); 14] = [
         let all = syncing(ran, 0);
         all.len() > 2 && all[..2].iter().all(steams)
     }),
-    ("Steam brings what another device played, and it is played on", |ran| {
-        let brought = ran.log.iter().enumerate().filter(|(_, line)| line.contains("Steam brings "));
-        brought.filter_map(|(at, line)| Some((at, line.split_once(' ')?.0))).any(|(at, who)| {
-            let next = ran.log[at + 1..].iter().find_map(|line| line.strip_prefix(who));
-            next.is_some_and(|line| line.starts_with(" plays "))
-        })
-    }),
+    ("Steam brings what another device played, and it is played on", |ran| plays_what_steam_brings(ran, " launches")),
+    ("the same while the device sleeps", |ran| plays_what_steam_brings(ran, " sleeps")),
     ("played on, and watched, while somebody went back to the saves from before that", |ran| ran.met.contains(&Met::Watched)),
     ("the same when nobody watched", |ran| ran.met.contains(&Met::Unwatched)),
     ("the same when the saves were gone, and the game was begun anew", |ran| ran.met.contains(&Met::Anew)),
     ("the same when nobody can tell that it isn't what they gave up", |ran| ran.met.contains(&Met::Unheard)),
     ("the same when it is what they gave up", |ran| ran.met.contains(&Met::GivenUp)),
+    ("other saves put there by hand, and then the ones from before that again", |ran| {
+        let brings = ran.story.steps.iter().filter_map(|step| match step {
+            Step::Do { who, act: Act::Bring(save), .. } => Some((*who, save)),
+            _ => None,
+        });
+        let brought: Vec<(usize, &String)> = brings.collect();
+        brought.windows(2).any(|two| two[0].0 == two[1].0 && two[0].1 != two[1].1)
+    }),
+    ("the same where the cloud can't be reached, and the game is left with each of them", |ran| {
+        let next = |at: usize, act: &Act| match (at, act) {
+            (6, _) => 6,
+            (_, Act::Online) => 0,
+            (0, Act::Offline) => 1,
+            (1 | 2, Act::Bring(_)) => 2,
+            (2, Act::Exit) => 3,
+            (3 | 4, Act::Bring(_)) => 4,
+            (4, Act::Exit) => 5,
+            (5, _) => 6,
+            _ => at,
+        };
+        let acts = |n: usize| {
+            ran.story.steps.iter().filter_map(move |step| match step {
+                Step::Do { who, act, .. } if *who == n => Some(act),
+                _ => None,
+            })
+        };
+        (0..ran.story.devices.len()).any(|n| acts(n).fold(0, next) == 6)
+    }),
 ];
+
+/// Whether Steam brings saves as a device does this, and they are played on
+/// there.
+fn plays_what_steam_brings(ran: &Ran, act: &str) -> bool {
+    let brought = ran.log.iter().enumerate().filter(|(_, line)| line.contains("Steam brings "));
+    brought.filter_map(|(at, line)| Some((at, line.split_once(' ')?.0))).any(|(at, who)| {
+        let next = ran.log[at + 1..].iter().find_map(|line| line.strip_prefix(who));
+        ran.log[at][who.len()..].starts_with(act) && next.is_some_and(|line| line.starts_with(" plays "))
+    })
+}
 
 /// Who syncs from this step on, in the order they first do.
 fn syncing(ran: &Ran, from: usize) -> Vec<usize> {

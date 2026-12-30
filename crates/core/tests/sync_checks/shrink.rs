@@ -133,6 +133,8 @@ fn plainer(story: &Story) -> Vec<Story> {
             Act::Sync(side) => &[Act::Exit, Act::Launch(None), Act::Launch(*side), Act::Sync(None)],
             Act::Answer(side) => &[Act::Launch(Some(*side))],
             Act::SyncAll | Act::Background | Act::Keep | Act::Checkpoint => &[Act::Exit, Act::Launch(None), Act::Sync(None), Act::SyncAll],
+            // Steam brings saves then, too.
+            Act::Sleep => &[Act::Launch(None)],
             // It begins with the list of versions.
             Act::Restore(_) | Act::Learn => &[Act::Look],
             Act::Import => &[Act::Look, Act::Launch(None), Act::Launch(Some(Side::Cloud)), Act::AddAgain],
@@ -198,7 +200,7 @@ fn renumber(story: &mut Story, files: impl Fn(&str) -> usize) {
         }
     }
     for (_, act) in acts(story) {
-        if let Act::Restore(save) = act {
+        if let Act::Restore(save) | Act::Bring(save) = act {
             if let Some((_, new)) = names.iter().find(|(old, _)| old == save) {
                 *save = new.clone();
             }

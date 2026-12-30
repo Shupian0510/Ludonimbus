@@ -297,8 +297,8 @@ pub struct Device {
     /// What this device's Steam and Steam's cloud agreed on last.
     steam_base: Arc<Mutex<Option<String>>>,
     offline: Arc<AtomicBool>,
-    /// Since when the game runs that the launch wrapper started and watches.
-    since: Arc<Mutex<Option<DateTime<Utc>>>>,
+    /// The game that the launch wrapper started and watches, as long as it runs.
+    sitting: Arc<Mutex<Option<Sitting>>>,
     /// The program ended during the sync after playing: the background sees
     /// that and does it.
     cut_short: Arc<AtomicBool>,
@@ -390,7 +390,7 @@ impl Device {
             steam: steam.clone(),
             steam_base: Arc::default(),
             offline: Arc::default(),
-            since: Arc::default(),
+            sitting: Arc::default(),
             cut_short: Arc::default(),
             half_added: Arc::default(),
             page: Arc::default(),
@@ -478,6 +478,21 @@ impl Device {
         self.place.lock().unwrap().folder.clone()
     }
 
+    /// The game that runs here was started so much earlier, and the launch wrapper
+    /// that watches it since then goes on doing so.
+    fn began_earlier(&self, time: Duration) {
+        let mut sitting = self.sitting.lock().unwrap();
+        let Some(sitting) = sitting.as_mut() else { return };
+        sitting.since -= time;
+        let key = &self.who.key;
+        self.here(|| {
+            let watched = state::game(key).watched.filter(|watched| watched.after.is_none());
+            let Some(before) = watched.and_then(|watched| watched.before) else { return };
+            sync::note_start_as(&self.now().entry.clone().unwrap(), sitting.since, &before);
+            sync::note_looked(std::iter::once((key.as_str(), *sitting)));
+        });
+    }
+
     /// What is in its save folder. What a restore that was cut short left
     /// there under other names doesn't count: no game reads it.
     pub fn read(&self) -> Here {
@@ -548,7 +563,7 @@ impl Device {
         }
         // The launch wrapper is gone, and with it what only it saw.
         if *act == Act::Exit || said.ended {
-            self.since.lock().unwrap().take();
+            self.sitting.lock().unwrap().take();
             self.here(|| sync::note_looked(std::iter::empty()));
         }
         (said.seen, said.came) = (moments.seen(), moments.came());
@@ -600,13 +615,20 @@ impl Device {
                 said.played = Some((name.clone(), at));
                 said.stopped = Some(Stop::There(self.in_cloud()));
             }
+            Act::Bring(name) => {
+                if self.is_out() || self.read() == Here::One(name.clone()) {
+                    return idle();
+                }
+                save(&self.saves(), name);
+                said.borrow_mut().by_hand = Some(self.read());
+            }
             Act::Launch(side) => {
                 let (ctx, game) = open()?;
                 let starts = match () {
                     // Steam brings the saves of a game it keeps; no sync before
                     // it.
                     _ if game.backup_only() => {
-                        said.borrow_mut().steam = self.steam_at_launch();
+                        said.borrow_mut().steam = self.steam_syncs();
                         true
                     }
                     _ if !game.auto_sync => {
@@ -617,19 +639,25 @@ impl Device {
                 };
                 if starts {
                     let since = Utc::now();
-                    *self.since.lock().unwrap() = Some(since);
+                    *self.sitting.lock().unwrap() = Some(Sitting::new(since));
                     let read = said.borrow().outcome.as_ref().and_then(|out| out.saves_here(key));
-                    match read {
-                        Some(saves) => sync::note_start_as(&game, since, &saves),
+                    let at_start = match read {
+                        Some(saves) => {
+                            sync::note_start_as(&game, since, &saves);
+                            None
+                        }
                         None => sync::note_start(&game, since),
-                    }
+                    };
                     said.borrow_mut().starts = true;
+                    // While it runs already. That the cloud can't be reached is
+                    // no error then.
+                    let _ = sync::note_there(&ctx, &game, at_start, &Gate::new());
                 }
             }
             Act::Exit => {
                 let (ctx, game) = open()?;
-                let since = *self.since.lock().unwrap();
-                since.into_iter().for_each(|since| sync::note_end(&game, &Sitting::new(since)));
+                let sitting = *self.sitting.lock().unwrap();
+                sitting.iter().for_each(|sitting| sync::note_end(&game, sitting));
                 said.borrow_mut().unnoted = moments.came().is_some();
                 if game.backup_only() {
                     self.steam_at_exit();
@@ -638,6 +666,15 @@ impl Device {
                     return idle();
                 }
                 came(sync::sync(&ctx, &game, Resolution::Auto, Trigger::AutoExit)?);
+            }
+            Act::Sleep => {
+                let (_, game) = open()?;
+                let Some(sitting) = &mut *self.sitting.lock().unwrap() else { return idle() };
+                sitting.slept(std::time::Duration::from_secs(3600));
+                sync::note_looked(std::iter::once((key.as_str(), *sitting)));
+                if game.backup_only() {
+                    said.borrow_mut().steam = self.steam_syncs();
+                }
             }
             Act::Sync(side) => {
                 let (ctx, game) = open()?;
@@ -667,6 +704,8 @@ impl Device {
                 if !sync::pending_metas(key).is_empty() && sync::flush_pending(cloud, key)? > 0 {
                     cloud.put_device(&cloud::device_info(&ctx.cfg))?;
                 }
+                // Where another device moved on.
+                let _ = sync::note_there(&ctx, &ctx.game(key)?, None, &Gate::new());
             }
             Act::Learn => {
                 let (ctx, _) = open()?;
@@ -902,10 +941,10 @@ impl Device {
         Ok(true)
     }
 
-    /// Steam syncs before the game starts. What another device played comes;
-    /// what was played here since goes up. When there is both, Steam asks, and
-    /// here the user stays with their own.
-    fn steam_at_launch(&self) -> Option<Steam> {
+    /// Steam syncs before the game starts, and when the device slept in the middle
+    /// of it. What another device played comes; what was played here since goes up.
+    /// When there is both, Steam asks, and here the user stays with their own.
+    fn steam_syncs(&self) -> Option<Steam> {
         if self.is_offline() {
             return None;
         }
@@ -1056,7 +1095,8 @@ impl World {
     }
 
     /// So much time goes by: every time in the cloud, in what the devices
-    /// remember and of their files is that much longer ago.
+    /// remember and of their files is that much longer ago. So is the start of a
+    /// game that runs.
     pub fn pass(&self, time: Duration) {
         for path in self.cloud.paths().into_iter().filter(|p| p.ends_with(".json")) {
             if let Some(older) = earlier(&self.cloud.peek(&path).unwrap(), time) {
@@ -1075,6 +1115,7 @@ impl World {
                 let written = file.metadata().unwrap().modified().unwrap();
                 file.set_modified(written - time.to_std().unwrap()).unwrap();
             }
+            device.began_earlier(time);
         }
     }
 

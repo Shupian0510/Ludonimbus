@@ -220,7 +220,7 @@ impl Run {
                 Trouble::Refused => Happens::Refused,
                 Trouble::Ends => Happens::Ends,
                 Trouble::Meanwhile(other, act) => {
-                    let by_hand = matches!(act, Act::Play(_) | Act::Pick(_) | Act::Delete | Act::CardOut | Act::CardIn | Act::StopWaiting);
+                    let by_hand = matches!(act, Act::Play(_) | Act::Pick(_) | Act::Bring(_) | Act::Delete | Act::CardOut | Act::CardIn | Act::StopWaiting);
                     let sets = matches!(act, Act::ByItself(_) | Act::Pause(_) | Act::KeepApart(_));
                     let waits = other == who && !by_hand && !sets && *act != Act::Look;
                     let (other, act, says) = (self.world.devices[*other].clone(), act.clone(), first.clone());
@@ -235,7 +235,11 @@ impl Run {
         });
         let out = |world: &World| world.devices.iter().filter(|d| d.is_out()).count();
         let cards = out(&self.world);
-        let said = device.act(act, plan);
+        let said = match act {
+            // Nobody has played that yet.
+            Act::Bring(save) if !self.model.is_there_for(*who, save) => Said { idle: true, ..Default::default() },
+            _ => device.act(act, plan),
+        };
         steams.extend(self.steams());
         self.steams.push(steams);
         let first = first.lock().unwrap().take();

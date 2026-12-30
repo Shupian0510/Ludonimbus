@@ -931,7 +931,25 @@ Bob: Pc sky
   Ann works in the background
   Bob launches
 
-别的设备恢复了旧的一份，这台断网时接着它玩了两次，都是从启动器开始、看着玩完的：直接接着，不用选
+别的设备又恢复了同一份，这台断网时接着它玩了两次，都是从启动器开始、看着玩完的：直接接着，不用选
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob restores a1
+  Ann goes offline
+  Ann launches
+  Ann plays a3
+  Ann exits
+  Ann launches
+  Ann plays a4
+  Ann exits
+  Ann comes online
+  Ann works in the background
+  Bob launches
+
+别的设备玩过一场又恢复了旧的一份，这台断网时接着旧的那份玩了两次：那一场说不准是不是这台的，可以让用户选一次
 Ann: Pc sky
 Bob: Pc sky
   Ann plays a1
@@ -1183,4 +1201,1029 @@ Bob: Eden sky
   Bob turns Switch on; at remove lines/<game>.base.json: the program ends
   Bob launches, takes the cloud's
   Bob plays b5
+  Bob exits
+
+用手拷过去的进度，那边选了云端的，第三台又恢复了更早的一份：原来那台联网以后也会让用户选
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Cat launches
+  Ann goes offline
+  Ann launches
+  Ann plays a2
+  Ann exits
+  Cat plays c3
+  Cat exits
+  Bob brings a2 by hand
+  Bob launches, takes the cloud's
+  Cat restores a1
+  Ann comes online
+  Ann launches
+
+拷过去以后又用手换回更早的一份，没有程序看到过，那以前别的设备玩过：原来那台联网以后也会让用户选
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Cat launches
+  Ann goes offline
+  Ann launches
+  Ann plays a2
+  Ann exits
+  Cat plays c3
+  Cat exits
+  Bob launches
+  Bob brings a2 by hand
+  Bob brings a1 by hand
+  Bob exits
+  Ann comes online
+  Ann launches
+
+游戏开着的时候用手拷进一份线上早就有的，另一台上刚刚没选它：联网以后让用户选，不盖过刚选的那一份
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann goes offline
+  Ann launches
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann comes online
+  Ann exits
+  Bob exits
+  Bob goes offline
+  Bob launches
+  Bob brings a2 by hand
+  Bob exits
+  Ann launches, takes the cloud's
+  Bob comes online
+  Bob exits
+  Ann launches
+
+游戏开着的时候用手拷进一份放在历史旁边的，接着它玩出来的那份晚些才传：让用户选，不盖过刚放回去的
+Ann: Steam sky, synced
+Bob: Steam sky
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Cat launches
+  Cat exits
+  Cat pauses auto-sync
+  Bob goes offline
+  Bob plays b2
+  Ann brings b2 by hand
+  Ann restores a1
+  Cat brings b2 by hand
+  Cat launches
+  Cat plays c3
+  Cat exits
+  Ann launches
+  Ann brings c3 by hand
+  Ann brings b2 by hand
+  Ann exits
+  Cat resumes auto-sync
+  Cat works in the background
+  Ann launches
+
+拷过去以后又用手换回更早的一份，问的时候选了用这台的，那台停在原来那台早就见过的一份上：联网以后也会让用户选
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a0
+  Ann exits
+  Bob launches
+  Cat launches
+  Ann goes offline
+  Ann launches
+  Ann plays a1
+  Ann exits
+  Cat plays c2
+  Cat exits
+  Bob launches
+  Ann comes online
+  Ann launches
+  Ann goes offline
+  Ann launches
+  Ann plays a3
+  Ann exits
+  Bob brings a3 by hand
+  Bob brings a1 by hand
+  Bob launches, keeps its own
+  Ann comes online
+  Ann launches
+
+原来那台把存档留给 Steam，也一样：两份并列，由别的设备来选
+Ann: Steam sky
+Bob: Steam sky, synced
+Cat: Steam sky, synced
+  Ann plays a0
+  Ann exits
+  Bob launches
+  Cat launches
+  Ann goes offline
+  Ann launches
+  Ann plays a1
+  Ann exits
+  Cat plays c2
+  Cat exits
+  Bob launches
+  Ann comes online
+  Ann launches
+  Ann exits
+  Ann goes offline
+  Ann launches
+  Ann plays a3
+  Ann exits
+  Bob brings a3 by hand
+  Bob brings a1 by hand
+  Bob launches, keeps its own
+  Ann comes online
+  Ann exits
+
+拷过去以后又用手换回来，没有程序看到过，内容不同的一份也没有传过：谁也看不出来，直接接着不算错
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob pauses auto-sync
+  Bob plays b2
+  Bob exits
+  Ann brings b2 by hand
+  Ann exits
+  Bob resumes auto-sync
+  Ann pauses auto-sync
+  Ann launches
+  Ann plays a3
+  Ann exits
+  Bob brings a3 by hand
+  Bob brings b2 by hand
+  Bob restores b2
+  Ann resumes auto-sync
+  Ann exits
+
+拷过去以后又用手换回更早的一份，原来那台连这一份都还没有传过：最早传它的那台没有看着它变来，要问
+Ann: Steam sky
+Bob: Steam sky, synced
+  Ann plays a1
+  Ann launches
+  Ann plays a2
+  Bob plays b3
+  Bob exits
+  Bob brings a2 by hand
+  Bob brings a1 by hand
+  Bob exits
+  Ann exits
+
+没有开着游戏，断网时用手拷进别人的新进度，又用手换回更早的一份；接着那份玩的晚些才传：让用户选，不盖过刚放回去的
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+Cat: Steam sky
+Dan: Steam sky
+  Cat plays c1
+  Cat exits
+  Ann launches
+  Bob exits
+  Cat pauses auto-sync
+  Cat launches
+  Cat plays c2
+  Cat exits
+  Dan launches
+  Dan exits
+  Ann launches, takes the cloud's
+  Ann plays a3
+  Cat resumes auto-sync
+  Cat works in the background
+  Bob goes offline
+  Bob brings a3 by hand
+  Bob brings c2 by hand
+  Bob exits
+
+游戏一直开着的时候这样换来换去，也一样
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+Cat: Steam sky
+Dan: Steam sky
+  Cat plays c1
+  Cat exits
+  Ann launches
+  Bob launches
+  Cat pauses auto-sync
+  Cat launches
+  Cat plays c2
+  Cat exits
+  Dan launches
+  Dan exits
+  Ann launches, takes the cloud's
+  Ann plays a3
+  Cat resumes auto-sync
+  Cat works in the background
+  Bob goes offline
+  Bob brings a3 by hand
+  Bob brings c2 by hand
+  Bob exits
+
+从来没有同步过的设备这样换过，它那份和原来那份并列着，说不出从哪来：接着原来那份玩的，要让用户选
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob plays b1
+  Bob exits
+  Cat launches
+  Cat plays c2
+  Bob goes offline
+  Bob brings c2 by hand
+  Bob brings a1 by hand
+  Bob exits
+
+说不出从哪来的那份，后来又有人恢复了它：只看最新的一份看不出来，也要让用户选
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+Dan: Pc sky
+  Ann plays a2
+  Ann exits
+  Bob plays b1
+  Bob exits
+  Cat launches
+  Cat plays c3
+  Bob goes offline
+  Bob brings c3 by hand
+  Bob brings a2 by hand
+  Bob exits
+  Bob comes online
+  Bob exits
+  Dan restores a2
+
+接着 Steam 带来的那份玩，云端并列着两份一样的，分不清是哪一份：传成并列的，由别的设备来选
+Ann: Steam sky, synced
+Bob: Steam sky
+Cat: Steam sky
+Dan: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+  Ann brings b2 by hand
+  Cat launches
+  Cat plays c4
+  Dan goes offline
+  Dan brings c4 by hand
+  Dan brings b2 by hand
+  Dan exits
+  Dan comes online
+  Dan exits
+  Cat exits
+
+断网时用手拷进别的设备刚传的新进度，又用手换回旧的一份，两份都还没有传：联网以后让用户选，不盖过别的设备那份
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann goes offline
+  Ann launches
+  Ann brings b2 by hand
+  Ann exits
+  Ann launches
+  Ann brings a1 by hand
+  Ann exits
+  Ann comes online
+  Ann exits
+  Bob launches
+
+本机在这之前还有自己没传过的进度，也一样
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann goes offline
+  Ann launches
+  Ann plays a3
+  Ann exits
+  Ann launches
+  Ann brings b2 by hand
+  Ann exits
+  Ann launches
+  Ann brings a3 by hand
+  Ann exits
+  Ann comes online
+  Ann exits
+  Bob launches
+
+把存档留给 Steam 的设备，联网以后才关游戏，也一样
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+  Ann goes offline
+  Ann brings b2 by hand
+  Ann launches
+  Ann exits
+  Ann launches
+  Ann brings a1 by hand
+  Ann comes online
+  Ann exits
+
+用手拷进别的设备的进度，又换回自己断网玩的，也一样
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Bob brings a1 by hand
+  Bob launches
+  Bob exits
+  Bob launches
+  Bob brings b2 by hand
+  Bob comes online
+  Bob exits
+
+断网时用手拷进别的设备刚传的新进度，接着它玩：联网以后直接接着，不用选
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann goes offline
+  Ann launches
+  Ann brings b2 by hand
+  Ann exits
+  Ann launches
+  Ann plays a3
+  Ann exits
+  Ann comes online
+  Ann exits
+  Bob launches
+
+断网玩出的新进度还没有传，别的设备用手拷去传了、又换成别的也传了：联网以后让用户选，不直接换掉
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann goes offline
+  Bob plays b1
+  Ann plays a2
+  Ann exits
+  Cat brings a2 by hand
+  Cat exits
+  Cat brings b1 by hand
+  Cat exits
+  Ann comes online
+  Ann launches
+
+正问着用户要不要的那份，别的设备用手拷去、又换回更早的一份：再打开时让用户选，不直接换掉
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+  Cat goes offline
+  Cat brings b2 by hand
+  Cat exits
+  Cat brings a1 by hand
+  Cat exits
+  Cat comes online
+  Cat exits
+  Bob launches
+
+断网玩出的新进度还没有传，别的设备用手拷去、又恢复成更早的一份：联网以后让用户选，不直接换掉
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob exits
+  Bob goes offline
+  Bob launches
+  Bob plays b3
+  Bob exits
+  Ann brings b3 by hand
+  Ann restores a1
+  Bob comes online
+  Bob launches
+
+玩的时候没有程序看着，也一样
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b3
+  Bob exits
+  Ann brings b3 by hand
+  Ann restores a1
+  Bob comes online
+  Bob launches
+
+那台从来没有同步过，也一样
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann exits
+  Bob goes offline
+  Bob plays b3
+  Bob exits
+  Ann brings b3 by hand
+  Ann restores a1
+  Bob comes online
+  Bob launches
+
+还没有传过的新进度，别的设备用手拷去接着玩、先传了：说不出那就是本机这份，让用户选
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Ann launches
+  Ann brings b2 by hand
+  Ann plays a4
+  Ann exits
+  Bob launches
+
+一台停在另一台传的那份上，第三台后来才传自己那份一样的：接着玩下去的直接拿来，不用选
+Ann: Steam sky
+Bob: Steam sky
+Cat: Steam sky, synced
+  Ann exits
+  Ann pauses auto-sync
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Cat launches
+  Cat exits
+  Ann resumes auto-sync
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Cat launches
+
+开着游戏时用手拷进别的设备玩出来的新进度，那台先传了：看得出不是在本机玩的，要让用户选
+Ann: Pc sky
+Bob: Pc sky
+Dan: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Dan launches
+  Dan plays d2
+  Dan exits
+  Ann looks
+  Ann goes offline
+  Dan goes offline
+  Dan launches
+  Dan plays d3
+  Dan exits
+  Ann launches
+  Ann brings d3 by hand
+  Ann exits
+  Bob launches
+  Bob restores a1
+  Dan comes online
+  Dan exits
+  Ann comes online
+  Ann exits
+
+那台玩的时候没有程序看着，也一样：它那份里有开始时没有的
+Ann: Pc sky
+Bob: Pc sky
+Dan: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Dan launches
+  Dan plays d2
+  Dan exits
+  Ann looks
+  Ann goes offline
+  Dan goes offline
+  Dan plays d3
+  Dan exits
+  Ann launches
+  Ann brings d3 by hand
+  Ann exits
+  Bob launches
+  Bob restores a1
+  Dan comes online
+  Dan exits
+  Ann comes online
+  Ann exits
+
+那台把存档留给 Steam，有程序看着，也一样
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+Dan: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Dan launches
+  Dan plays d2
+  Dan exits
+  Ann looks
+  Ann goes offline
+  Dan goes offline
+  Dan launches
+  Dan plays d3
+  Dan exits
+  Ann launches
+  Ann brings d3 by hand
+  Ann exits
+  Bob launches
+  Bob restores a1
+  Dan comes online
+  Dan exits
+  Ann comes online
+  Ann exits
+
+拷进来以后关掉、下一场接着它玩，也一样
+Ann: Pc sky
+Bob: Pc sky
+Dan: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Dan launches
+  Dan plays d2
+  Dan exits
+  Ann looks
+  Ann goes offline
+  Dan goes offline
+  Dan launches
+  Dan plays d3
+  Dan exits
+  Ann launches
+  Ann brings d3 by hand
+  Ann exits
+  Ann launches
+  Ann plays a5
+  Ann exits
+  Bob launches
+  Bob restores a1
+  Dan comes online
+  Dan exits
+  Ann comes online
+  Ann exits
+
+用户没要的一份，别的设备接着它玩出来的，又用手拷进正开着的游戏：看得出不是在本机玩的，要让用户选
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+Dan: Pc sky
+  Ann plays a1
+  Ann exits
+  Dan launches
+  Dan plays d2
+  Dan exits
+  Dan goes offline
+  Bob launches
+  Cat launches
+  Cat restores a1; at put version: offline
+  Bob restores a1
+  Ann launches
+  Ann exits
+  Ann goes offline
+  Dan plays d3
+  Dan exits
+  Ann launches
+  Ann brings d3 by hand
+  Ann exits
+  Cat comes online
+  Cat works in the background
+  Dan comes online
+  Dan works in the background
+  Ann comes online
+  Ann exits
+
+拷进来的这台先联网，那台还没有传：谁也看不出是拷来的，直接接着不算错
+Ann: Pc sky
+Bob: Pc sky
+Dan: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Dan launches
+  Dan plays d2
+  Dan exits
+  Ann looks
+  Ann goes offline
+  Dan goes offline
+  Dan launches
+  Dan plays d3
+  Dan exits
+  Ann launches
+  Ann brings d3 by hand
+  Ann exits
+  Bob launches
+  Bob restores a1
+  Ann comes online
+  Ann exits
+  Dan comes online
+  Dan exits
+
+开着游戏时用手换回旧的一份、同一场里又接着它玩：谁也看不出来，直接接着不算错
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann goes offline
+  Ann brings b2 by hand
+  Ann exits
+  Ann launches
+  Ann brings a1 by hand
+  Ann plays a4
+  Ann exits
+  Ann comes online
+  Ann exits
+
+说不出从哪来的那份，后来有人在问的时候选了它：接着原来那份玩的可以多问一次
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+Dan: Pc sky
+  Ann plays a1
+  Ann exits
+  Dan plays d1
+  Dan exits
+  Cat launches
+  Cat plays c2
+  Bob goes offline
+  Bob brings c2 by hand
+  Bob brings a1 by hand
+  Bob exits
+  Bob comes online
+  Bob exits
+  Dan launches, takes the cloud's
+  Dan exits
+  Cat exits
+
+Steam 带过来的那份，传它的那台没有看着它变来，它见过的这里又没听说过：可以多问一次
+Ann: Steam sky
+Bob: Steam sky
+Cat: Steam sky, synced
+  Bob pauses auto-sync
+  Bob plays b1
+  Bob exits
+  Bob plays b2
+  Bob exits
+  Ann launches
+  Ann plays a3
+  Bob resumes auto-sync
+  Bob exits
+  Cat launches
+  Ann exits
+  Cat launches
+
+在 Steam 自己的窗口里选了另一份，Ludonimbus 看不到：直接接着不算错
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann syncs
+  Bob plays b2
+  Bob exits
+  Bob pauses auto-sync
+  Bob launches
+  Bob plays b3
+  Bob exits
+  Ann launches
+  Ann restores b2
+  Bob resumes auto-sync
+  Bob exits
+
+Steam 先把断网时玩的带到另一台，那台先传了，原来那台后来才传：接着玩的第三台不用再选
+Ann: Steam sky
+Bob: Steam sky
+Cat: Steam sky, synced
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Cat launches
+  Cat exits
+  Ann pauses auto-sync
+  Ann launches
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob exits
+  Cat launches, takes the cloud's
+  Cat goes offline
+  Cat plays c3
+  Cat exits
+  Ann resumes auto-sync
+  Ann exits
+  Cat comes online
+  Cat exits
+
+原来那台断网玩了两场才传，头一场第三台没有见过：可以多问一次
+Ann: Steam sky
+Bob: Steam sky
+Cat: Steam sky, synced
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Cat launches
+  Cat exits
+  Ann pauses auto-sync
+  Ann launches
+  Ann plays a2
+  Ann exits
+  Ann launches
+  Ann plays a3
+  Ann exits
+  Bob launches
+  Bob exits
+  Cat launches, takes the cloud's
+  Cat goes offline
+  Cat plays c4
+  Cat exits
+  Ann resumes auto-sync
+  Ann exits
+  Cat comes online
+  Cat exits
+
+用户刚恢复了旧的一份，Steam 趁掌机睡着放进了不要的那份，掌机接着它玩完：会让用户选，不会不问就换回来
+Ann: Steam sky, synced
+Bob: Steam sky
+Cat: Steam sky
+  Cat plays c1
+  Cat exits
+  Ann launches
+  Bob launches
+  Cat launches
+  Cat plays c2
+  Cat exits
+  Ann restores c1
+  Bob works in the background
+  Bob sleeps
+  Bob plays b3
+  Bob exits
+  Ann launches
+
+掌机上的存档是 Steam 刚带来的，启动前又读不到云端：睡着时换成了不要的那份，也会让用户选
+Ann: Steam sky, synced
+Bob: Steam sky
+Cat: Steam sky
+  Cat plays c1
+  Cat exits
+  Ann launches
+  Bob pauses auto-sync
+  Bob launches
+  Cat launches
+  Cat plays c2
+  Cat exits
+  Ann restores c1
+  Bob sleeps
+  Bob plays b3
+  Bob exits
+  Bob resumes auto-sync
+  Bob works in the background
+  Ann launches
+
+留下来的是断网时玩的，传得比别人接着它玩的还晚：睡着时换成了接着它玩的那份，也会让用户选
+Ann: Steam sky, synced
+Bob: Steam sky
+Cat: Steam sky
+  Cat plays c1
+  Cat exits
+  Bob launches
+  Bob exits
+  Bob pauses auto-sync
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Cat launches
+  Bob launches
+  Cat plays c3
+  Cat exits
+  Bob resumes auto-sync
+  Bob works in the background
+  Ann launches
+  Ann restores b2
+  Bob works in the background
+  Bob sleeps
+  Bob plays b4
+  Bob exits
+  Ann launches
+
+断网时恢复旧的一份的人只见过第 2 份，Steam 趁掌机睡着放进了接着它玩的第 3 份：也会让用户选
+Ann: Steam sky, synced
+Bob: Steam sky
+Cat: Steam sky
+  Cat plays c1
+  Cat exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann launches
+  Ann exits
+  Ann restores c1; at put pack: offline
+  Bob launches
+  Bob plays b3
+  Bob exits
+  Cat syncs
+  Cat goes offline
+  Cat launches
+  Cat comes online
+  Cat sleeps
+  Cat plays c4
+  Ann syncs
+  Cat exits
+  Ann launches
+
+每一场都睡过，用户选留的正是这台自己上一场玩的：以后接着玩，不用每次都选
+Ann: Steam sky, synced
+Bob: Steam sky
+Cat: Steam sky
+  Cat plays c1
+  Cat exits
+  Ann launches
+  Bob launches
+  Bob exits
+  Cat launches
+  Cat plays c2
+  Bob pauses auto-sync
+  Bob launches
+  Bob plays b3
+  Bob exits
+  Bob resumes auto-sync
+  Bob works in the background
+  Cat exits
+  Cat restores c2
+  Cat launches
+  Cat exits
+  Ann launches
+  Bob launches
+  Bob sleeps
+  Bob plays b4
+  Bob exits
+  Ann launches
+  Cat launches
+  Cat sleeps
+  Cat plays c5
+  Cat exits
+  Ann launches
+
+刚装上的设备第一场就边玩边传，中途又睡过：别的设备直接接着，不用选
+Ann: Steam sky, synced
+Bob: Steam sky
+Cat: Steam sky
+  Cat plays c1
+  Cat exits
+  Ann launches
+  Bob launches
+  Bob plays b2
+  Bob uploads while playing
+  Bob sleeps
+  Bob plays b3
+  Bob exits
+  Ann launches
+  Cat launches
+  Cat uploads while playing
+  Cat sleeps
+  Cat plays c4
+  Cat exits
+  Ann launches
+
+玩到一半睡着，Steam 换上的是线上一直并列着的另一份，晚些才传：不能算在那台上玩出来的，别的设备接着那一份玩的会让用户选
+Ann: Steam sky, synced
+Bob: Steam sky
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob plays b1
+  Bob exits
+  Cat launches
+  Cat exits
+  Ann exits
+  Ann plays a2
+  Bob launches
+  Cat brings a2 by hand
+  Cat brings a1 by hand
+  Cat launches
+  Bob sleeps
+  Bob pauses auto-sync
+  Bob exits
+
+// Long on purpose: what the user said once made the next question come up.
+两台把存档留给 Steam，轮着玩，有几场没认出来：第三台选过以后，不会从此每一场都被问
+Ann: Steam sky
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann launches
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Cat launches
+  Bob goes offline
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann launches
+  Ann plays a3
+  Ann exits
+  Bob comes online
+  Bob launches
+  Bob restores a3
+  Bob exits
+  Cat plays c4
+  Cat exits
+  Bob launches
+  Bob restores c4
+  Bob exits
+  Ann launches
+  Ann plays a5
+  Ann exits
+  Bob launches
+  Bob restores a5
+  Bob exits
+  Cat launches
+  Cat plays c6
+  Cat exits
+  Bob launches
+  Bob restores c6
+  Bob exits
+  Ann launches
+  Ann plays a7
+  Ann exits
+  Bob launches
+  Bob restores a7
+  Bob exits
+  Cat launches
+  Cat plays c8
+  Cat exits
+  Bob launches
+  Bob restores c8
+  Bob exits
+  Ann launches
+  Ann plays a9
+  Ann exits
+  Bob launches
+  Bob restores a9
+  Bob exits
+  Cat launches
+  Cat plays c10
+  Cat exits
+  Bob launches
+  Bob restores c10
+  Bob exits
+  Ann launches
+  Ann plays a11
+  Ann exits
+  Bob launches
+  Bob restores a11
+  Bob exits
+  Cat launches
+  Cat plays c12
+  Cat exits
+  Bob launches
+  Bob restores c12
+  Bob exits
+  Ann launches
+  Ann plays a13
+  Ann exits
+  Bob launches
+  Bob restores a13
+  Bob exits
+  Cat launches
+  Cat plays c14
+  Cat exits
+  Bob launches
+  Bob restores c14
   Bob exits

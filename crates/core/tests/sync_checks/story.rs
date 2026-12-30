@@ -100,8 +100,15 @@ pub enum Act {
     Keep,
     /// The saves are uploaded while the game is played.
     Checkpoint,
+    /// The device sleeps for an hour with the game open. Where Steam's own cloud
+    /// keeps the saves, that brings what was played elsewhere until then, and the
+    /// game goes on from it.
+    Sleep,
     /// A version is restored: the one with this save.
     Restore(String),
+    /// The user puts these saves in the place of what is here, by hand: from
+    /// another device, or a copy of before. Ludonimbus isn't told.
+    Bring(String),
     /// The save folder is deleted.
     Delete,
     /// The card or drive the saves are on is taken out, and put back.
@@ -250,7 +257,7 @@ impl FromStr for Kind {
 }
 
 /// The acts that are always said in the same words.
-const WORDS: [(&str, Act); 35] = [
+const WORDS: [(&str, Act); 36] = [
     ("launches", Act::Launch(None)),
     ("launches, takes the cloud's", Act::Launch(Some(Side::Cloud))),
     ("launches, keeps its own", Act::Launch(Some(Side::Own))),
@@ -266,6 +273,7 @@ const WORDS: [(&str, Act); 35] = [
     ("answers the page, keeps its own", Act::Answer(Side::Own)),
     ("keeps its saves", Act::Keep),
     ("uploads while playing", Act::Checkpoint),
+    ("sleeps", Act::Sleep),
     ("deletes its saves", Act::Delete),
     ("takes the card out", Act::CardOut),
     ("puts the card back", Act::CardIn),
@@ -294,6 +302,7 @@ impl Display for Act {
             Act::Play(save) => write!(f, "plays {save}"),
             Act::Pick(save) => write!(f, "picks the folder with {save}"),
             Act::Restore(save) => write!(f, "restores {save}"),
+            Act::Bring(save) => write!(f, "brings {save} by hand"),
             Act::Turn(kind, on) => write!(f, "turns {kind} {}", if *on { "on" } else { "off" }),
             act => f.write_str(WORDS.iter().find(|(_, a)| a == act).map_or("does something", |(words, _)| words)),
         }
@@ -311,6 +320,7 @@ impl FromStr for Act {
             ["plays", save] => Ok(Act::Play(save.to_string())),
             ["picks", "the", "folder", "with", save] => Ok(Act::Pick(save.to_string())),
             ["restores", save] => Ok(Act::Restore(save.to_string())),
+            ["brings", save, "by", "hand"] => Ok(Act::Bring(save.to_string())),
             ["turns", kind, on @ ("on" | "off")] => Ok(Act::Turn(kind.parse()?, on == "on")),
             _ => bail!("nobody does this: {s:?}"),
         }
