@@ -134,6 +134,9 @@ struct On {
     last: Option<Node>,
     /// The version it is at, by its id.
     at: Option<String>,
+    /// A version it noted to be at, which it neither made nor took, and which
+    /// wasn't a newest one: only the saves are the same ([`Model::is_alike`]).
+    alike: Option<String>,
     /// The one it was at last, also when it forgot that since: the game was
     /// added again.
     was_at: Option<String>,
@@ -1113,8 +1116,13 @@ impl Model {
                 }
                 self.on[n].last = Some(node);
             }
+            let at = world.devices[n].now().state.last_synced_id.clone();
+            if self.is_alike(n, at.as_ref(), &was[n], &now) {
+                self.on[n].alike = at;
+            } else {
+                (self.on[n].at, self.on[n].alike) = (at, None);
+            }
             self.on[n].here = now;
-            self.on[n].at = world.devices[n].now().state.last_synced_id.clone();
             self.on[n].was_at = self.on[n].at.clone().or(self.on[n].was_at.take());
         }
         for (n, who) in self.devices.iter().enumerate().filter(|(n, _)| paused(*n)) {
@@ -1153,6 +1161,17 @@ impl Model {
         }
         self.look_at_outcome(world, done)?;
         self.look_at_page(world, done)
+    }
+
+    /// Whether device `n`, which was as in `was` and has `now`, noted to be at this
+    /// version for nothing but its saves: it had the same already, and somebody else
+    /// made that version and something newer since. They may as well have got there
+    /// from here, so this doesn't say what the saves here are. What it was at before
+    /// still counts.
+    fn is_alike(&self, n: usize, at: Option<&String>, was: &On, now: &Here) -> bool {
+        let Some(id) = at.filter(|_| at != was.at.as_ref()) else { return false };
+        let is_news = || self.on[n].line == was.line && was.here == *now && self.by.get(id) != Some(&n) && !self.newest.contains(id);
+        was.alike.as_ref() == Some(id) || is_news()
     }
 
     /// Whether what was done is a reason for devices not to go on from each

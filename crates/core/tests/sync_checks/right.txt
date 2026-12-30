@@ -1215,6 +1215,54 @@ Bob: Steam sky
   Ann goes to sync
   Ann launches
 
+那时最新的有好几份，手上的和更早的一份一模一样：不能记成停在那一份，第一次同步照样要问
+Ann: Steam sky
+Bob: Steam sky
+Cat: Steam sky, synced
+  Ann plays a1
+  Ann exits
+  Cat exits
+  Bob launches
+  Bob exits
+  Cat goes offline
+  Cat plays c2
+  Cat exits
+  Ann plays a3
+  Ann exits; at read a.sav: the program ends
+  Bob launches
+  Bob exits
+  Bob restores a1
+  Cat comes online
+  Cat exits
+  Ann exits
+  Cat launches, keeps its own
+  Cat plays c5
+  Cat exits
+  Ann goes to sync
+  Ann launches
+
+断网时排着队的那份，联网以后云端已经有一模一样的一份、又被退掉了：也不能记成停在那一份
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Ann goes offline
+  Ann plays a2
+  Ann exits
+  Bob brings a2 by hand
+  Bob exits
+  Bob restores a1
+  Bob launches
+  Bob plays b4
+  Bob exits
+  Ann comes online
+  Ann works in the background
+  Ann exits
+  Ann goes to sync
+  Ann launches
+
 改成「同步」以前，手上那份正是当时最新的：记成停在那一份，别的设备接着玩出来的直接取，不用问
 Ann: Steam sky
 Bob: Steam sky

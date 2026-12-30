@@ -509,16 +509,23 @@ pub fn in_these(local: &Local, line: &LineView) -> Known {
 /// the newest version, and nobody is asked on this device (Steam Cloud keeps
 /// them): they become one more newest version beside it, built on what they
 /// did go on from and on nothing else. The other devices see two and ask.
-/// Saves the line has already are no new version, whichever has them: this
-/// device is at that one. `Nothing` without saves here, and when they are
-/// what was synced last.
+/// `Nothing` without saves here, and when they are what was synced last.
+///
+/// Saves the line has already are no new version. This device is at that one
+/// when it is a newest one. With an older one nothing is noted: once Ludonimbus
+/// syncs these saves, newer ones may take the place of what this device is at
+/// unasked, and that these are the same doesn't say that they are from there
+/// ([`Local::maybe_steams`]).
 pub fn beside(local: &Local, line: &LineView) -> Action {
     let Some(mine) = local.content_hash.as_deref() else { return Action::Nothing };
     if local.base.as_ref().is_some_and(|b| b.content_hash == mine) {
         return Action::Nothing;
     }
-    if let Some(s) = version_of(mine, line) {
-        return Action::Adopt { id: s.id.clone() };
+    if let Some(newest) = line.head_entries().find(|h| h.content_hash == mine) {
+        return Action::Adopt { id: newest.id.clone() };
+    }
+    if same_saves(mine, line).next().is_some() {
+        return Action::Nothing;
     }
     let base = local.base.as_ref();
     let (bases, knows) = built_on(local, base, line, None);
@@ -1181,6 +1188,20 @@ mod tests {
         assert_eq!(of(maybe("b2")), (ask(&["b3", "c1"], true), vec![WhoChanged::Unknown; 2]));
         assert_eq!(of(maybe("c1")), (ask(&["b3", "c1"], false), vec![WhoChanged::Cloud]));
         assert_eq!(of(forgot("b2")), (ask(&["b3", "c1"], false), vec![WhoChanged::Cloud; 2]));
+    }
+
+    /// Where Steam Cloud keeps the saves nobody is asked. This device is at the
+    /// version it is seen to have only while that is a newest one: once Ludonimbus
+    /// syncs them, what it is at counts as synced here.
+    #[test]
+    fn an_older_version_isnt_noted_for_having_the_same_saves() {
+        let l = line(&["a1", "b2 on a1", "b3 on b2", "c1 on a1"]);
+        for of in [|l: &LineView, here: &str| at(l, "a1", here), |_: &LineView, here: &str| forgot(here)] {
+            let beside = |here: &str| beside(&of(&l, here), &l);
+            assert_eq!([beside("b2"), beside("c1")], [Action::Nothing, Action::Adopt { id: "c1".into() }]);
+            assert!(matches!(beside("x"), Action::Push { .. }));
+        }
+        assert_eq!(beside(&at(&l, "a1", "a1"), &l), Action::Nothing);
     }
 
     /// What the user of `device` is told, about each version that can be shown:

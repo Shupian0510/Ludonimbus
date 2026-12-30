@@ -3144,9 +3144,10 @@ fn what_steam_spread_and_was_given_up_isnt_brought_back() {
         let of_tower = tower.sync();
         assert_eq!(queued(), Vec::<String>::new());
         if then == Laptop::AsItCame && matches!(way, Tower::InStep | Tower::TheFirstWaits) {
-            // The cloud has these saves already, as the one given up. What is
-            // played on them isn't.
-            assert!(matches!((of_tower, hand.sync_as(Trigger::PreLaunch)), (Outcome::UpToDate, Outcome::UpToDate)));
+            // The cloud has these saves already, as the one given up, and newer
+            // ones, which are left there. What is played on them isn't.
+            let left = matches!(&of_tower, Outcome::Skipped { why: Skip::SteamCloud, cloud } if cloud.device_name == "Handheld");
+            assert!(left && matches!(hand.sync_as(Trigger::PreLaunch), Outcome::UpToDate), "{of_tower:?}");
             tower.activate();
             uploaded(tower.play("level 3"));
         }

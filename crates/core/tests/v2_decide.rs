@@ -360,12 +360,12 @@ fn saves_beside_the_head_leave_the_choice_to_the_other_device() {
     assert_eq!(b.decide(), conflict(&[&b.base_id(), &a.base_id()], false));
     assert_eq!(b.saves(), "b2");
 
-    // Without a base: an older version of the line is one it has, and is what
-    // this device is at; anything else is new to it. Without saves there is
-    // nothing.
+    // Without a base: an older version of the line is one it has already, which
+    // doesn't say that this device is at it. Anything else is new to it. Without
+    // saves there is nothing.
     let older = Device::with(&cloud, "d-c", "v1", None);
-    let first = cloud.view().snapshots[0].id.clone();
-    assert_eq!(beside(&older.local(), &cloud.view()), adopt(&first));
+    assert_eq!(cloud.view().snapshots[0].content_hash, "v1");
+    assert_eq!(beside(&older.local(), &cloud.view()), Action::Nothing);
     let new = Device::with(&cloud, "d-c", "c1", None);
     assert_eq!(plain(beside(&new.local(), &cloud.view())), Action::Push { bases: vec![], parent: None, knows: Known::default() });
     assert_eq!(beside(&Device::new(&cloud, "d-c").local(), &cloud.view()), Action::Nothing);
