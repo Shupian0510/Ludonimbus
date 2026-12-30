@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: how-long, all-right, both, package or fair
+        description: how-long, all-right, both, package, fair or walks
         default: both
 permissions:
   contents: read
@@ -127,3 +127,22 @@ jobs:
         with:
           name: ledgertrial-windows-x64
           path: pkg/bin/ledgertrial-windows-x64.exe
+  # The small model of the sync design (foundation), walked with its last rules: only Python, nothing of the program.
+  walks:
+    if: inputs.what == 'walks'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v4
+      - name: PyPy
+        run: |
+          sudo apt-get update -q | tail -1
+          sudo apt-get install -y -q pypy3 | tail -1
+          pypy3 --version; nproc
+      - name: Walk
+        run: python3 walks/go.py walks/list.txt ${{ matrix.part }} 10 4
