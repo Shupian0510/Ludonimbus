@@ -50,6 +50,7 @@ A game with a conflict is marked "Save conflict" in the game library, and the "N
 - **Ludonimbus didn't see a session.** The game wasn't started from Steam and Ludonimbus wasn't in the tray, so it doesn't know which saves that session went on from. If one of your devices then went back to earlier saves, or you chose between two there, you may be asked, whichever device that session was on.
 - **One device went back to earlier saves, or you chose between two there, while another was playing on from those same saves.** If other progress came to the cloud meanwhile, you are asked once: that may be what this device has just played, replaced on the other one, and Ludonimbus can't tell.
 - **The same Steam game is set to "Back up" on one device and "Sync" on another.** The one that backs up never takes another device's progress, so you are asked whenever both have been played, see [Games Steam installed](../steam/steam-cloud.md#backup).
+- **You have just changed a Steam game from "Back up" to "Sync".** Steam kept its saves until then, so there may be progress that Ludonimbus didn't see and never uploaded. It can't tell which saves such progress went on from, so the first sync asks you once, and your choice settles it.
 - **One device still has 1.1.1 or older.** See "The saves differ" above.
 - **You turn on sync between two versions** and each has progress of its own, see [Several versions of one game](./game-versions.md#sync-row).
 
