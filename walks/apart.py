@@ -674,8 +674,8 @@ def told_of(w, marks, own, gone, alone=False):
 def wished(own): return F(t for t in own if t[:5] != "took-")
 def undoes(w, marks, own, gone, theirs):
     """Somebody chose those saves in place of others, and these have the others in them without anybody having been told."""
-    if HARDPICK: marks = marks | F(x for x in own if x[:5] == "kept-")
-    back = {t for t, x, lost in w.kept if t in theirs and (lost & marks) - (w.excused if TAKES and CONFLICT else NONE)}
+    kept = F(x for x in own if x[:5] == "kept-") if HARDPICK else NONE      # these saves come from there: somebody had gone back to them, and whoever chose others since has decided against that. Not where all that he chose is in these, too: then they go on from his
+    back = {t for t, x, lost in w.kept if t in theirs and (lost & (marks if x <= marks else marks | kept)) - (w.excused if TAKES and CONFLICT else NONE)}
     return bool(back - told_of(w, marks, own, gone))
 
 def bad(what): raise Bad(what)
@@ -695,7 +695,7 @@ def told_there(w, d, on, all_):
 def nobody_told(w, d, lines):
     """For the judge: this device slept, Steam put other saves in, and what had been here before that was given up over there by a user of whose decision no version in these lines tells."""
     if not SLEPTBACK or not d["slept"]: return NONE
-    return d["hid"] - (NONE if SLEPTBACK == "always" else NONE.union(*[v[4] for v in w.v.values() if v[0].lstrip("~") in lines])) | F(y for x, y in d["hid3"] if not any(x in v[1] for v in w.v.values() if v[0] in lines))      # or the saves were gone over there and a new game was begun, and that one isn't in these lines yet: beside the history, given up again and the decision still to come, says nothing either
+    return d["hid"] - (NONE if SLEPTBACK == "always" else NONE.union(*[v[4] for v in w.v.values() if v[0].lstrip("~") in lines])) | F(y for x, y in d["hid3"] if not any(x in v[1] | v[4] for v in w.v.values() if v[0] in lines))      # or the saves were gone over there and a new game was begun, also one given up again since, and neither that one nor the decision is in these lines yet: beside the history it says nothing
 def put(w, n, line, over, asked=False, waits=False, parent=None, origin=None):
     """The saves here as a new version. over: the lines whose newest versions it goes on from or beside."""
     d = w.d[n]; mid_ = bool(d["mid"]); says = names(d["knows"]); d["back"] = d["unsent"] = False; seen = d["chain"] and not d["slept"] and "?" not in d["knows"] and n not in w.old and any(x[0] not in "#!?" for x in d["knows"]) and not d["again"]
@@ -811,11 +811,14 @@ def take(w, n, hs, all_, lines, told=None):
     if d["unsent"] and not d["marks"] <= c: raise Bad(f"{n}: saves that were never uploaded from here replaced without asking: {sorted(d['marks'] - c)}")
     d["unsent"] = False
     if d["marks"] <= c: settle(w, went_off(d["own"]) - own)
-    elif real(w, n) and any(x[1] == d["marks"] and x[2] in w.hid for x in w.v.values()): gone = gone | d["own"] - own; w.excused = w.excused | gone      # a 1.1.1 goes by the numbers alone: it can't read that the newest doesn't name the one it is at (9.1, the third group)
+    elif real(w, n) and any(x[1] == d["marks"] and hidden(w, x[2], x[3]) for x in w.v.values()): gone = gone | d["own"] - own; w.excused = w.excused | gone      # a 1.1.1 goes by the numbers alone: it can't read that the newest doesn't name the one it is at, nor the one that has gone on from it (9.1, no. 21)
     elif not wished(d["own"]) <= told_of(w, c, own, gone) and not waits: raise Bad(f"{n}: saves replaced without asking: {sorted(d['marks'] - c)}")
     if d["marks"] != c and RULES != "keepspast": d["past"] = NONE          # our own program has put other saves in hand: these don't go on from its last session
     d["mid"] = None; d["own"] = own; d["gone"] = (d["gone"] | gone) - d["own"]; d["marks"] = d["came"] = c; d["lev"] = k; d["knows"] = names(d["knows"]) | k; level(w, d, lines)
 
+def hidden(w, k, own):
+    """For the judge: these are covered by the numbers of a later one that doesn't name them (in between two losses, or gone on from there), or are all in one that is: the later one of a game that nobody watched names nothing of the earlier."""
+    return any(k <= h for h in w.hid) or any(v[2] in w.hid and wished(own) <= v[3] for v in w.v.values())
 def went_off(tags): return F(t for t in tags if t[:4] == "kept" and t[4] != "-")
 def settle(w, tags):
     """What somebody kept by going off is in the saves they go on with now: nobody needs to be told of it any more."""
@@ -910,7 +913,7 @@ def choose(w, n, shown, pick, lines, back=False, clear=False):
     if pick != "mine": d["last"] = NONE; d["mid"] = None; d["marks"] = d["came"] = all_[pick % len(shown)][1]; d["lev"] = d["knows"]; level(w, d, lines); i = shown[pick % len(shown)]; d["same"] = w.x[i][2] | {f"#{i}"} if RULES != "number" and (not back or RULES == "older") else NONE
     elif d["marks"] == d["base"] and d["me"] and RULES == "older": d["same"] = d["me"]
     if pick != "mine" and RULES == "anew": d["before"] = NONE.union(*[v[2] for v in w.v.values() if v[1] == d["marks"]])
-    d["back"] = d["unsent"] = False; w.gave = w.gave | {(d["marks"], d["gone"])}; t = f"{'kept' if pick == 'mine' or back else 'took'}-{n}{max(w.v) + 1}.{len(w.went)}"; d["own"] = d["own"] | {t}; w.kept = w.kept | {(t, d["marks"], (all_marks | wished(seen_)) - d["marks"])}
+    d["back"] = d["unsent"] = False; w.gave = w.gave | {(d["marks"], d["gone"])}; t = f"{'kept' if pick == 'mine' or back else 'took'}-{n}{max(w.v) + 1}.{len(w.went)}"; d["own"] = d["own"] | {t}; w.kept = w.kept | {(t, d["marks"], (all_marks | wished(seen_)) - d["marks"] - F(x for x, c_, _ in w.kept if c_ == d["marks"]))}      # who has gone back to the same saves as somebody before hasn't decided against that
     return stays
 
 def one(w, hs): return len({w.v[h][1] for h in hs}) == 1            # several with the same contents count as one
@@ -1206,7 +1209,7 @@ def finish_(w0, picks, left):
         u = lines_of(w, n); hs = w.heads(u)
         if not one(w, hs): return [f"{n} sees {len(hs)} newest versions in the end, unasked"]
         if w.v[hs[0]][1] != d["marks"]: return [f"{n} doesn't have the newest in the end"]
-        if any(l in u and not c <= d["marks"] and not wished(own) <= told_of(w, d["marks"], d["own"], d["gone"]) and not any(k <= x for x in w.hid) for l, c, k, own, _ in w.v.values()): return ["progress of the group that nobody is told of"]
+        if any(l in u and not c <= d["marks"] and not wished(own) <= told_of(w, d["marks"], d["own"], d["gone"]) and not hidden(w, k, own) for l, c, k, own, _ in w.v.values()): return ["progress of the group that nobody is told of"]
         if any(l in u and undoes(w, d["marks"], d["own"], d["gone"], own) for l, _, _, own, _ in w.v.values()): return ["what somebody had gone back to is gone, and nobody is told"]
         if any(all((n, m) not in ever(w.done, w.hands) for m in MADE.get(x) or [x[0].upper()]) for x in d["marks"]): return [f"{n} has saves that can't have come to it"]
     for o in w.old:
@@ -1280,7 +1283,7 @@ def moves_(w):
                         if o_ != n and o_ in w.steam and comes(w, n, o_):
                             for woke in (w.d[o_]["marks"], None):
                                 e = t.copy(); o = w.d[o_]; e.d[n].update(slept=True, woke=woke, hidden=NONE if woke else d["start"], marks=o["marks"] | m, own=o["own"] | m, gone=o["gone"] | in_steam(e, w, d, o))
-                                e.d[n].update(hid=(d["own"] - o["own"]) & o["gone"] | (d["hid"] if d["slept"] else NONE) if SLEPTBACK else NONE, hid2=NONE, hid3=F((x, y) for x in o["marks"] - d["marks"] if "^<" in x for y in told_of(w, d["marks"], d["own"], d["gone"]) - o["own"]) | (d["hid3"] if d["slept"] else NONE))      # what somebody has given up over there: see nobody_told. Seen on waking: the same only when the cloud doesn't have these by the time this goes up
+                                e.d[n].update(hid=(d["own"] - o["own"]) & o["gone"] | (d["hid"] if d["slept"] else NONE) if SLEPTBACK else NONE, hid2=NONE, hid3=F((x, y) for x in (o["marks"] | o["gone"]) - d["marks"] if "^<" in x for y in told_of(w, d["marks"], d["own"], d["gone"]) - o["own"]) | (d["hid3"] if d["slept"] else NONE))      # what somebody has given up over there: see nobody_told. Seen on waking: the same only when the cloud doesn't have these by the time this goes up
                                 if SLEPTBACK and not woke:
                                     if CONFLICT and not d["marks"] < o["marks"] and any(v[1] == o["marks"] for i, v in w.v.items() if f"#{i}" in d["there"]): e.d[n]["hid2"] = o["marks"] - d["marks"]      # both had been changed, and Steam's own question was answered for those that had been there before this one's last session: rule "past" goes by Steam putting in nothing older
                                 if RULES == "list" and not woke: e.d[n].update(knows=m, base=NONE, me=NONE, start=NONE, chain=False, before=NONE, slept=False, hidden=NONE)      # Steam's own list says that it has put something in

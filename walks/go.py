@@ -22,6 +22,7 @@ def one(j):
     if k == "B": c = ["apart-random.py", "apart", a[0], "800", "7"]; f = f"base800/apart-random-apart-{a[0]}-7"
     if k == "P": c = ["part.py", *a]; f = "apart-random-" + "-".join(a[:4])
     if k == "G": c = ["near.py", *a[:3]]; f = f"near/{a[0]}-{a[2]}"
+    if k == "K": c = ["known-rules.py", *a[:2]]; f = f"known/{a[0]}-{a[1][:-3]}"
     if k == "V": c = ["slept111.py", *a[:2]]; f = f"slept111-{a[0]}-{a[2]}"; env.update(ONLY=a[2])
     if k == "M": c = ["more.py", a[1]]; f = f"more-{a[0]}-{a[2]}"; env.update(NEARSTEAM=a[0], ONLY=a[2])
     env.update(x.split("=", 1) for x in sets); f += "".join("-" + x.split("=")[0].lower() for x in sets if k != "G")
