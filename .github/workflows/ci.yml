@@ -36,7 +36,7 @@ jobs:
           Get-MpComputerStatus | Format-List AMRunningMode, AMServiceEnabled, RealTimeProtectionEnabled, OnAccessProtectionEnabled, BehaviorMonitorEnabled, IsTamperProtected
           Get-MpPreference | Format-List DisableRealtimeMonitoring, ExclusionPath
       - name: Scanner off
-        run: ./time.ps1 off short
+        run: ./time.ps1 off
       - name: Turn it on
         run: |
           Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false
@@ -46,7 +46,7 @@ jobs:
           Get-MpPreference | Format-List DisableRealtimeMonitoring, ExclusionPath
           Start-Sleep 20
       - name: Scanner on
-        run: ./time.ps1 on short
+        run: ./time.ps1 on
   fair:
     if: inputs.what == 'fair'
     runs-on: windows-2025

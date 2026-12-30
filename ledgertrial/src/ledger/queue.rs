@@ -52,6 +52,15 @@
 //! somebody else remove a file, and two do. The tests below play the orders in
 //! which that happened, and many more by chance.
 //!
+//! Whoever has just had its turn would mostly have the next one as well: it is
+//! back before any of those that wait looks again. While it writes one record
+//! after the other on a slow disk, they would wait until they give up. So all
+//! that wait have a lock on `sync.lock.wait` together. Whoever is back that
+//! soon looks whether anybody has one, and lets them go first; where there are
+//! no locks to tell, it does so every time. This is only about who is quicker:
+//! whose turn it is, the row alone says. (One that can't have this lock where
+//! the others can isn't seen, and may wait for long.)
+//!
 //! Another version must stand in the same row: the names of the files stay as
 //! they are, and so does what is in them ([`Holder`]).
 
@@ -76,18 +85,30 @@ const LEFT: u8 = b'x';
 pub(super) struct Patience {
     /// For a turn. After that the others are busy, and nothing is broken.
     pub turn: Duration,
-    /// Until one looks again. With the 40 ms of [`crate::lockfile`], eight
-    /// programs that write all the time wait ten times as long.
+    /// Until one looks again. With the 40 ms of [`crate::lockfile`], programs
+    /// that write all the time wait five to eight times as long.
     pub look: Duration,
     /// Until a file that doesn't say whose it is counts as left behind.
     pub unsaid: Duration,
     /// Not looked at for so long: counted from the start again. The device may
     /// have been asleep, and the program that is writing the file with it.
     pub gap: Duration,
+    /// Until a turn isn't one that this program has just had any more. By then
+    /// those that wait have looked anyway.
+    pub just: Duration,
+    /// For those that wait, when it has just had its turn: each of them looks two
+    /// or three times meanwhile.
+    pub others: Duration,
 }
 
-pub(super) const PATIENCE: Patience =
-    Patience { turn: Duration::from_secs(10), look: Duration::from_millis(1), unsaid: Duration::from_secs(2), gap: Duration::from_millis(500) };
+pub(super) const PATIENCE: Patience = Patience {
+    turn: Duration::from_secs(10),
+    look: Duration::from_millis(1),
+    unsaid: Duration::from_secs(2),
+    gap: Duration::from_millis(500),
+    just: Duration::from_millis(20),
+    others: Duration::from_millis(3),
+};
 
 /// Why this program doesn't get a turn.
 #[derive(Debug)]
@@ -113,62 +134,21 @@ pub(super) struct Turn {
     /// system. That will do for reading: whoever writes without that lock is
     /// kept away by SQLite's own, and shows in the checksums if not.
     own: Option<Own>,
-    guard: Option<File>,
+    _guard: Option<Locked>,
     /// The system says that it has no locks here of the kind SQLite uses.
     pub no_locks: bool,
     /// Until when it would have waited.
     pub until: Instant,
 }
 
-/// Tried on 29 December, evening: whoever writes all the time gets in again
-/// before the others have looked. `FAIR`: "" as it was, `polite` waits a moment
-/// when somebody else is waiting, `always` waits a moment whenever it had a turn
-/// just now, `kernel` (Windows) lets the system hand the lock on.
-fn fair() -> &'static str {
-    static FAIR: OnceLock<String> = OnceLock::new();
-    FAIR.get_or_init(|| std::env::var("FAIR").unwrap_or_default())
-}
-
-/// Everybody who waits for the lock of the system has this file locked,
-/// together with the others who do.
-const WAITING: &str = "sync.lock.wait";
-
-/// When this program let go of its last turn.
-static LEFT_AT: Mutex<Option<Instant>> = Mutex::new(None);
-
-fn waiting(dir: &Path) -> Option<File> {
-    system::stays(OpenOptions::new().write(true).create(true).truncate(false)).open(dir.join(WAITING)).ok()
-}
-
-/// Lets those in who have waited while this program had its turn.
-fn after_you(dir: &Path, look: Duration) {
-    let just_now = LEFT_AT.lock().unwrap().is_some_and(|at| at.elapsed() < look * 20);
-    let pause = just_now
-        && match fair() {
-            "always" => true,
-            "polite" => waiting(dir).is_some_and(|file| match file.try_lock() {
-                Ok(()) => {
-                    let _ = file.unlock();
-                    false
-                }
-                Err(TryLockError::WouldBlock) => true,
-                Err(TryLockError::Error(_)) => false,
-            }),
-            _ => false,
-        };
-    if pause {
-        std::thread::sleep(look * 3);
-    }
-}
-
 impl Turn {
     pub fn take(dir: &Path, patience: Patience) -> Result<Turn, No> {
         let first = dir.join(FIRST);
-        after_you(dir, patience.look);
         // What is wrong with the folder shows when its own file is made.
         let _ = std::fs::create_dir_all(dir);
-        let mut wait = Wait { patience, until: Instant::now() + patience.turn, met: false, unsaid: HashMap::new() };
-        let (guard, no_locks) = lock_guard(&first.with_file_name(format!("{FIRST}.guard")), &mut wait)?;
+        let mut wait = Wait::new(dir, patience);
+        wait.lets_others_go_first();
+        let (guard, no_locks) = lock_guard(&dir.join(format!("{FIRST}.guard")), &mut wait)?;
         let me = Me::known().map_err(|e| No::Trouble(first.clone(), e))?;
         let row = Row { first, me, guarded: guard.is_some() };
 
@@ -216,7 +196,7 @@ impl Turn {
                     continue;
                 }
             }
-            return Ok(Turn { row, front, behind, own, guard, no_locks, until: wait.until });
+            return Ok(Turn { row, front, behind, own, _guard: guard, no_locks, until: wait.until });
         }
     }
 
@@ -238,11 +218,23 @@ impl Drop for Turn {
             }
             own.remove();
         }
+        ours().last = Some(Instant::now());
+    }
+}
+
+/// Opens a file that is only there to be locked. Nobody ever removes it.
+fn open_to_lock(at: &Path) -> io::Result<File> {
+    // To be read as well: on some network drives a lock can't be shared else.
+    system::stays(OpenOptions::new().read(true).write(true).create(true).truncate(false)).open(at)
+}
+
+/// The lock of the system on such a file, until it is dropped.
+struct Locked(File);
+
+impl Drop for Locked {
+    fn drop(&mut self) {
         // Before the handle closes: Windows may let go of a lock some time after that.
-        if let Some(guard) = &self.guard {
-            let _ = guard.unlock();
-        }
-        *LEFT_AT.lock().unwrap() = Some(Instant::now());
+        let _ = self.0.unlock();
     }
 }
 
@@ -252,24 +244,13 @@ impl Drop for Turn {
 ///
 /// That is tried on this file and never on the database: letting go of it there
 /// would let go of SQLite's own (howtocorrupt.html, 2.2).
-fn lock_guard(at: &Path, wait: &mut Wait) -> Result<(Option<File>, bool), No> {
-    #[cfg(windows)]
-    if fair() == "kernel" {
-        return system::in_turn(at, wait.until);
-    }
-    let mut waits: Option<File> = None;
-    let opened = moment::before(What::Write, at).and_then(|()| system::stays(OpenOptions::new().write(true).create(true).truncate(false)).open(at));
-    let Ok(guard) = opened else { return Ok((None, false)) };
+fn lock_guard(at: &Path, wait: &mut Wait) -> Result<(Option<Locked>, bool), No> {
+    let Ok(guard) = moment::before(What::Write, at).and_then(|()| open_to_lock(at)) else { return Ok((None, false)) };
     let no_locks = moment::before(What::Lock, at).and_then(|()| system::try_sqlites_lock(&guard)).is_err_and(|e| unsupported(&e));
     loop {
         match moment::before(What::Lock, at).map_err(TryLockError::Error).and_then(|()| guard.try_lock()) {
-            Ok(()) => return Ok((Some(guard), no_locks)),
-            Err(TryLockError::WouldBlock) => {
-                if waits.is_none() && fair() == "polite" {
-                    waits = waiting(at.parent().unwrap()).filter(|file| file.try_lock_shared().is_ok());
-                }
-                wait.again(No::Busy)?;
-            }
+            Ok(()) => return Ok((Some(Locked(guard)), no_locks)),
+            Err(TryLockError::WouldBlock) => wait.again(No::Busy)?,
             Err(TryLockError::Error(_)) => return Ok((None, no_locks)),
         }
     }
@@ -501,10 +482,12 @@ struct Ours {
     /// Files that don't say whose they are, and that were watched for long
     /// enough: they aren't once more.
     left: BTreeMap<PathBuf, Seen>,
+    /// When the last turn was over.
+    last: Option<Instant>,
 }
 
 fn ours() -> MutexGuard<'static, Ours> {
-    static OURS: Mutex<Ours> = Mutex::new(Ours { turns: BTreeSet::new(), left: BTreeMap::new() });
+    static OURS: Mutex<Ours> = Mutex::new(Ours { turns: BTreeSet::new(), left: BTreeMap::new(), last: None });
     OURS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -593,9 +576,34 @@ struct Wait {
     /// The files that don't say whose they are: since when each has been the
     /// same, and when it was looked at last.
     unsaid: HashMap<PathBuf, (Seen, Instant, Instant)>,
+    /// All that wait have a lock on this file, together.
+    waiting: PathBuf,
+    lock: Option<Locked>,
 }
 
 impl Wait {
+    fn new(dir: &Path, patience: Patience) -> Wait {
+        let waiting = dir.join(format!("{FIRST}.wait"));
+        Wait { patience, until: Instant::now() + patience.turn, met: false, unsaid: HashMap::new(), waiting, lock: None }
+    }
+
+    /// When this program has just had its turn, and somebody waits or nobody
+    /// can tell.
+    fn lets_others_go_first(&self) {
+        let last = ours().last;
+        if last.is_some_and(|over| over.elapsed() < self.patience.just) && self.lock_waiting(File::try_lock).is_none() {
+            // Not until nobody waits any more: one that is frozen waits for good.
+            std::thread::sleep(self.patience.others);
+        }
+    }
+
+    /// The lock that all have who wait, to share it. Or alone: nobody can have it
+    /// like that while anybody waits.
+    fn lock_waiting(&self, how: fn(&File) -> Result<(), TryLockError>) -> Option<Locked> {
+        let file = moment::before(What::Lock, &self.waiting).and_then(|()| open_to_lock(&self.waiting)).ok()?;
+        how(&file).is_ok().then(|| Locked(file))
+    }
+
     /// Waits a moment before the next look. Or it has waited long enough, and
     /// this is why it has no turn.
     fn again(&mut self, no: No) -> Result<(), No> {
@@ -609,6 +617,8 @@ impl Wait {
             // That somebody's file was just going away. Only when there was nothing else all the time something is wrong with the folder.
             return Err(if trouble && self.met { No::Busy } else { no });
         }
+        // It can't be had while somebody looks whether anybody has it. Then the next time.
+        self.lock = self.lock.take().or_else(|| self.lock_waiting(File::try_lock_shared));
         std::thread::sleep(self.patience.look);
         Ok(())
     }
@@ -761,41 +771,6 @@ mod system {
 
     pub const NO_SUCH_LOCKS: [i32; 2] = [ERROR_INVALID_FUNCTION as i32, ERROR_NOT_SUPPORTED as i32];
 
-    /// The lock of the system, handed on by the system itself: it keeps those
-    /// who wait in the order in which they came.
-    pub fn in_turn(at: &Path, until: std::time::Instant) -> Result<(Option<File>, bool), super::No> {
-        use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, ERROR_LOCK_VIOLATION};
-        use windows_sys::Win32::Storage::FileSystem::{LockFileEx, FILE_FLAG_OVERLAPPED, LOCKFILE_EXCLUSIVE_LOCK};
-        use windows_sys::Win32::System::Threading::CreateEventW;
-        use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
-        let opened = stays(OpenOptions::new().write(true).create(true).truncate(false)).custom_flags(FILE_FLAG_OVERLAPPED).open(at);
-        let Ok(guard) = opened else { return Ok((None, false)) };
-        // SAFETY: the file and the event are open, `how` lives until the system is done with it.
-        unsafe {
-            let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
-            let mut how: OVERLAPPED = std::mem::zeroed();
-            how.hEvent = event;
-            let handle = guard.as_raw_handle();
-            let mut had = LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK, 0, u32::MAX, u32::MAX, &mut how) != 0;
-            let mut why = if had { 0 } else { GetLastError() };
-            if !had && (why == ERROR_IO_PENDING || why == ERROR_LOCK_VIOLATION) {
-                let left = until.saturating_duration_since(std::time::Instant::now()).as_millis() as u32;
-                if WaitForSingleObject(event, left) != WAIT_OBJECT_0 {
-                    CancelIoEx(handle, &how);
-                }
-                let mut n = 0;
-                had = GetOverlappedResult(handle, &how, &mut n, 1) != 0;
-                why = if had { 0 } else { ERROR_LOCK_VIOLATION };
-            }
-            CloseHandle(event);
-            match (had, why) {
-                (true, _) => Ok((Some(guard), false)),
-                (false, ERROR_LOCK_VIOLATION) => Err(super::No::Busy),
-                (false, code) => Ok((None, NO_SUCH_LOCKS.contains(&(code as i32)))),
-            }
-        }
-    }
-
     /// Whether there are locks here of the kind that SQLite uses. It is the one
     /// that `File::try_lock` has, too.
     pub fn try_sqlites_lock(file: &File) -> io::Result<()> {
@@ -887,7 +862,7 @@ mod tests {
     use std::sync::{Arc, Condvar};
 
     /// Whoever sees a file that doesn't say whose it is counts it as left behind at once: as if its program were that slow.
-    const AT_ONCE: Patience = Patience { unsaid: Duration::ZERO, look: Duration::ZERO, turn: Duration::from_secs(600), ..PATIENCE };
+    const AT_ONCE: Patience = Patience { unsaid: Duration::ZERO, look: Duration::ZERO, others: Duration::ZERO, turn: Duration::from_secs(600), ..PATIENCE };
     /// As in the program, but quicker.
     const QUICK: Patience = Patience { unsaid: Duration::from_millis(20), ..PATIENCE };
 
@@ -1033,6 +1008,10 @@ mod tests {
                 // It has been ended: what is left to do on the way out isn't done.
                 if n == u32::MAX {
                     return Err(io::Error::other("ended"));
+                }
+                // That is only about who is quicker.
+                if path.extension().is_some_and(|e| e == "wait") {
+                    return Ok(());
                 }
                 let step = on.step(me, what, path);
                 n += 1;
@@ -1346,14 +1325,39 @@ mod tests {
         let mut game = another_program("whose_it_is", "");
         own.remove();
         // The next one needn't wait until it has been read, nor until the game is over.
-        Own::put_down(&row, 0).ok().unwrap().remove();
-        assert!(!row.at(0).exists());
+        if frees_names_at_once(&reads) {
+            Own::put_down(&row, 0).ok().unwrap().remove();
+            assert!(!row.at(0).exists());
+        } else {
+            assert!(Own::put_down(&row, 0).is_err_and(|e| passes(&e) || e.kind() == ErrorKind::AlreadyExists));
+        }
         assert!(game.try_wait().unwrap().is_none());
-        game.kill().unwrap();
-        game.wait().unwrap();
         let mut text = Vec::new();
         reads.read_to_end(&mut text).unwrap();
         assert_eq!(text, said);
+        drop(reads);
+        soon(|| Own::put_down(&row, 0).is_ok_and(|own| (own.remove(), !row.at(0).exists()).1));
+        game.kill().unwrap();
+        game.wait().unwrap();
+    }
+
+    /// Whether the name of a removed file is free at once, though others still
+    /// have it open. On FAT32 and exFAT it isn't.
+    #[cfg(windows)]
+    fn frees_names_at_once(file: &File) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        use std::ptr::null_mut;
+        use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+        let mut can = 0;
+        // SAFETY: the file is open, and only what its drive can do is asked for.
+        let asked = unsafe { GetVolumeInformationByHandleW(file.as_raw_handle(), null_mut(), 0, null_mut(), null_mut(), &mut can, null_mut(), 0) };
+        assert_ne!(asked, 0);
+        // FILE_SUPPORTS_POSIX_UNLINK_RENAME
+        can & 0x400 != 0
+    }
+    #[cfg(unix)]
+    fn frees_names_at_once(_: &File) -> bool {
+        true
     }
 
     #[test]
@@ -1378,12 +1382,201 @@ mod tests {
         let guard = tmp.path().join("sync.lock.guard");
         let lock = || {
             let patience = Patience { turn: Duration::ZERO, ..PATIENCE };
-            lock_guard(&guard, &mut Wait { patience, until: Instant::now(), met: false, unsaid: HashMap::new() })
+            lock_guard(&guard, &mut Wait::new(tmp.path(), patience))
         };
         assert!(matches!(lock(), Err(No::Busy)));
         assert_eq!(std::fs::remove_file(&guard).is_err(), system::STAYS_WHILE_OPEN);
         drop(turn);
         assert!(matches!(lock(), Ok((Some(_), false))));
+    }
+
+    /// Somebody else in this folder that waits for a turn, or looks whether
+    /// anybody does.
+    fn somebody(dir: &Path, how: fn(&File) -> Result<(), TryLockError>) -> Option<Locked> {
+        Wait::new(dir, PATIENCE).lock_waiting(how)
+    }
+    fn somebody_waits(dir: &Path) -> bool {
+        somebody(dir, File::try_lock).is_none()
+    }
+
+    #[test]
+    fn shows_that_it_waits_until_it_has_its_turn() {
+        let tmp = tempfile::tempdir().unwrap();
+        let turn = Turn::take(tmp.path(), PATIENCE).unwrap();
+        assert!(!somebody_waits(tmp.path()));
+        // Somebody looks just when it wants to show it.
+        let looks = somebody(tmp.path(), File::try_lock).unwrap();
+        std::thread::scope(|threads| {
+            let other = threads.spawn(|| {
+                let turn = Turn::take(tmp.path(), PATIENCE).unwrap();
+                (somebody_waits(tmp.path()), drop(turn)).0
+            });
+            std::thread::sleep(Duration::from_millis(20));
+            drop(looks);
+            soon(|| somebody_waits(tmp.path()));
+            // Others that wait can show it too.
+            assert!(somebody(tmp.path(), File::try_lock_shared).is_some());
+            drop(turn);
+            assert!(!other.join().unwrap());
+        });
+    }
+
+    #[test]
+    fn does_not_show_that_it_waits_when_it_has_given_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let shown = tmp.path().join("sync.lock.wait");
+        let turn = without_lock(|| Turn::take(tmp.path(), PATIENCE)).unwrap();
+        let no = Turn::take(tmp.path(), Patience { turn: Duration::from_secs(1), ..PATIENCE }).err().unwrap();
+        assert!(matches!(no, No::Busy) && shown.exists() && !somebody_waits(tmp.path()));
+        // Or because the disk doesn't answer any more.
+        let first = tmp.path().join(FIRST);
+        let fails = move |what, path: &Path| {
+            if what == What::Read && path == first && somebody_waits(path.parent().unwrap()) {
+                Err(io::Error::other("just so"))
+            } else {
+                Ok(())
+            }
+        };
+        let no = moment::watch(fails, || Turn::take(tmp.path(), PATIENCE)).err().unwrap();
+        assert!(matches!(no, No::Trouble(..)) && !somebody_waits(tmp.path()));
+        drop(turn);
+    }
+
+    #[test]
+    fn others_get_in_whatever_becomes_of_one_that_waits() {
+        if let Some(dir) = std::env::var_os("LEDGER_ANOTHER") {
+            return drop(Turn::take(Path::new(&dir), PATIENCE));
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let shown = tmp.path().join("sync.lock.wait");
+        let take = || Turn::take(tmp.path(), PATIENCE).unwrap();
+        // It is ended.
+        let turn = take();
+        let mut other = another_program("others_get_in_whatever_becomes_of_one_that_waits", tmp.path());
+        soon(|| somebody_waits(tmp.path()));
+        other.kill().unwrap();
+        other.wait().unwrap();
+        soon(|| !somebody_waits(tmp.path()));
+        drop(turn);
+        drop(take());
+        // Its file is removed, where anybody can do that; and then nobody can open it.
+        for opens in [true, false] {
+            if !opens {
+                soon(|| {
+                    let _ = std::fs::remove_file(&shown);
+                    std::fs::create_dir(&shown).is_ok()
+                });
+            }
+            let turn = take();
+            std::thread::scope(|threads| {
+                let other = threads.spawn(take);
+                if opens {
+                    soon(|| somebody_waits(tmp.path()));
+                    assert_eq!(std::fs::remove_file(&shown).is_err(), system::STAYS_WHILE_OPEN);
+                } else {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                assert!(!other.is_finished());
+                drop(turn);
+                drop(other.join().unwrap());
+            });
+            drop(take());
+        }
+    }
+
+    #[test]
+    fn has_nothing_while_it_lets_others_go_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let patience = Patience { others: Duration::from_secs(3), just: Duration::from_secs(60), ..PATIENCE };
+        drop(Turn::take(tmp.path(), PATIENCE).unwrap());
+        // Somebody waits all the time, but lets others remove the file, on Windows too.
+        let shown = tmp.path().join("sync.lock.wait");
+        let waits = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&shown).unwrap();
+        waits.lock_shared().unwrap();
+        std::thread::scope(|threads| {
+            let (looks, looked) = std::sync::mpsc::channel();
+            let other = threads.spawn(|| {
+                let each = move |_, path: &Path| {
+                    if path.ends_with("sync.lock.wait") {
+                        looks.send(()).unwrap();
+                    }
+                    Ok(())
+                };
+                let start = Instant::now();
+                drop(moment::watch(each, || Turn::take(tmp.path(), patience)).unwrap());
+                start.elapsed()
+            });
+            looked.recv().unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            // Whoever comes needn't wait.
+            drop(Turn::take(tmp.path(), Patience { turn: Duration::ZERO, just: Duration::ZERO, ..PATIENCE }).unwrap());
+            // It has no file open there: only the one above is. (Windows wouldn't remove one that it had open.)
+            #[cfg(target_os = "linux")]
+            soon(|| {
+                let open = std::fs::read_dir("/proc/self/fd").unwrap().filter_map(|file| std::fs::read_link(file.ok()?.path()).ok());
+                open.filter(|file| file.starts_with(tmp.path())).count() == 1
+            });
+            for file in [&shown, &tmp.path().join("sync.lock.guard")] {
+                soon(|| std::fs::remove_file(file).is_ok());
+            }
+            assert!(!other.is_finished());
+            assert!(other.join().unwrap() >= patience.others);
+        });
+    }
+
+    #[test]
+    fn lets_those_go_first_that_wait() {
+        // In a program of its own: all its threads know when one of them had its turn.
+        let Some(dir) = std::env::var_os("LEDGER_ANOTHER").map(PathBuf::from) else {
+            let tmp = tempfile::tempdir().unwrap();
+            assert!(another_program("lets_those_go_first_that_wait", tmp.path()).wait().unwrap().success());
+            return;
+        };
+        // Far longer than anything else takes here.
+        let patience = Patience { others: Duration::from_secs(1), just: Duration::from_secs(60), ..PATIENCE };
+        let stays_away = |patience: Patience| {
+            let start = Instant::now();
+            drop(Turn::take(&dir, patience).unwrap());
+            start.elapsed() >= patience.others
+        };
+        let waits = somebody(&dir, File::try_lock_shared).unwrap();
+        assert!(!stays_away(patience), "its first turn");
+        assert!(stays_away(patience));
+        assert!(!stays_away(Patience { just: Duration::ZERO, ..patience }), "the last one was long ago");
+        drop(waits);
+        assert!(!stays_away(patience), "nobody waits");
+        let none = |what, _: &Path| if what == What::Lock { Err(io::Error::from_raw_os_error(system::NO_SUCH_LOCKS[0])) } else { Ok(()) };
+        assert!(moment::watch(none, || stays_away(patience)), "nobody can tell");
+    }
+
+    #[test]
+    fn others_get_in_between_two_turns_of_the_same_one() {
+        // It comes back at once, over and over, as when it writes one record after the other on a slow disk.
+        let tmp = tempfile::tempdir().unwrap();
+        let (turns, asks) = (AtomicU64::new(0), 20);
+        let waited: u64 = std::thread::scope(|threads| {
+            let (stop, stopped) = std::sync::mpsc::channel::<()>();
+            let (tmp, turns) = (&tmp, &turns);
+            threads.spawn(move || {
+                while stopped.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty) {
+                    let turn = Turn::take(tmp.path(), PATIENCE).unwrap();
+                    std::thread::sleep(Duration::from_millis(5));
+                    turns.fetch_add(1, Ordering::Relaxed);
+                    drop(turn);
+                }
+            });
+            let waits = |_| {
+                std::thread::sleep(Duration::from_millis(7));
+                let before = turns.load(Ordering::Relaxed);
+                drop(Turn::take(tmp.path(), PATIENCE).unwrap());
+                turns.load(Ordering::Relaxed) - before
+            };
+            let waited = (0..asks).map(waits).sum();
+            drop(stop);
+            waited
+        });
+        println!("{waited} turns of the same one while another waited {asks} times");
+        assert!(waited < 4 * asks, "{waited}");
     }
 
     #[test]
@@ -1653,8 +1846,8 @@ mod tests {
     fn one_that_says_nothing_is_watched_for_two_seconds() {
         let patience = Patience { unsaid: Duration::from_millis(60), gap: Duration::from_millis(30), ..PATIENCE };
         let file = |text: &[u8], changed| Seen { text: text.to_vec(), changed: Some(date(changed)) };
-        let new = || Wait { patience, until: Instant::now(), met: false, unsaid: HashMap::new() };
         let tmp = tempfile::tempdir().unwrap();
+        let new = || Wait::new(tmp.path(), patience);
         let at = |place: &str| tmp.path().join(place);
         let watched = |wait: &mut Wait, seen: &Seen| {
             let start = Instant::now();
@@ -1776,7 +1969,8 @@ mod tests {
                     assert_eq!(there(), after);
                 }
                 goes_on(&row, QUICK).unwrap();
-                assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1, "only the one for the lock of the system");
+                let mut there = std::fs::read_dir(tmp.path()).unwrap().map(|file| file.unwrap().file_name());
+                assert!(there.all(|name| name == "sync.lock.guard" || name == "sync.lock.wait"), "only those for the locks of the system");
             }
         }
     }
@@ -1841,7 +2035,8 @@ mod tests {
 
     #[test]
     fn waits_while_a_file_is_going_away() {
-        let wait = |turn: Duration| Wait { patience: PATIENCE, until: Instant::now() + turn, met: false, unsaid: HashMap::new() };
+        let tmp = tempfile::tempdir().unwrap();
+        let wait = || Wait::new(tmp.path(), PATIENCE);
         let says = |code: &i32| No::Trouble(FIRST.into(), io::Error::from_raw_os_error(*code));
         // "Denied", "in use", "locked", "being deleted", "mapped"; and what no waiting changes.
         #[cfg(windows)]
@@ -1849,7 +2044,7 @@ mod tests {
         #[cfg(unix)]
         let (passes, stays): (&[i32], &[i32]) = (&[], &[libc::EACCES, libc::EPERM, libc::EBUSY, libc::EMFILE, libc::ENOSPC, libc::EIO]);
         for code in passes {
-            let mut wait = wait(PATIENCE.turn);
+            let mut wait = wait();
             assert!(wait.again(says(code)).is_ok());
             // Nothing else all the time: it is the folder. Else somebody was there.
             wait.until = Instant::now();
@@ -1857,7 +2052,7 @@ mod tests {
             assert!(matches!(wait.again(No::Busy), Err(No::Busy)) && matches!(wait.again(says(code)), Err(No::Busy)), "{code}");
         }
         for code in stays {
-            assert!(matches!(wait(PATIENCE.turn).again(says(code)), Err(No::Trouble(..))), "{code}");
+            assert!(matches!(wait().again(says(code)), Err(No::Trouble(..))), "{code}");
         }
     }
 
