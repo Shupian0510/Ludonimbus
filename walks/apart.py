@@ -205,7 +205,7 @@ SCARBEFORE = os.environ.get("SCARBEFORE", "")   # a session without evidence bec
 STEAM111 = os.environ.get("STEAM111", "1")   # a 1.1.1 on a device whose saves Steam keeps never asks and never takes anything (backup_only in run.rs, walked with the real one): "" as if it did
 KEEP111 = os.environ.get("KEEP111", "1")   # what a 1.1.1 has here and nobody else lies beside the history as soon as it asks, not only when its user takes the other one
 HARDPICK = os.environ.get("HARDPICK", "1")   # a harder judge: whoever picks other saves than those that somebody had gone back to has decided against that, too, and what is played on from these older ones must not go over his choice unasked
-ASIDESAME = os.environ.get("ASIDESAME", "1")   # what a 1.1.1 has laid beside the history with the same contents as the start when its user took something else: these had been there, and something else has been put in their place. "" counts only those with other contents; "all" also what it lays there while it only asks: 15 questions a month instead of 9 with two of Steam's, one of them on 1.1.1
+ASIDESAME = os.environ.get("ASIDESAME", "all")   # what a 1.1.1 has laid beside the history with the same contents as the start: these had been there, and its user has put something else in their place, or is about to. "" counts only those with other contents; "1" not what it lays there while it only asks
 if RULES == "asidesame": ASIDESAME = ""
 if RULES == "parallel": PARALLEL = ""
 if RULES == "onename": COUNTS = "first"
@@ -768,7 +768,7 @@ def its_way(w, n, i, parent):
     not by the first one of its device, nor by the first after its record was lost, for these name what was newest at the time; and where the one it names has been cleared away, by the one its device had uploaded before that, as long as the numbers show nothing new of anybody else's in between."""
     d = w.d[n]; line, marks, k, own, gone = w.v[i]; mine = d["mine"] - {f"#{i}"}; p = d["at"][0] if parent is None else parent
     if p not in w.v and parent is None:
-        left = [j for j in sorted(int(x[1:]) for x in mine) if j in w.v and w.c[j][0] == line]; p = left[-1] if left and p != -2 and F(x for x in w.c[i][1] if x[0] != n) <= w.c[left[-1]][1] else -1
+        left = [j for j in sorted(int(x[1:]) for x in mine) if j in w.v and j in w.c and w.c[j][0] == line]; p = left[-1] if left and p != -2 and F(x for x in w.c[i][1] if x[0] != n) <= w.c[left[-1]][1] else -1
     had = w.v[p][2] if p in w.v else NONE; had = had if parent is not None or had & mine else NONE
     w.v[i] = (line, marks, had | {f"#{i}"} | F(x for x in k if x[0] == "!" and x[-1] == "~" and parent is not None), own, gone); d["knows"] = w.v[i][2]; w.wide = w.wide | {i}
     if n in w.steam: w.past111 = w.past111 | {v[2] for j, v in w.v.items() if j != i and v[0] == line and w.c[j][1] <= w.c[i][1] and not v[2] <= w.v[i][2]}      # for the judge: all that its numbers cover, also what was covered already by one of those

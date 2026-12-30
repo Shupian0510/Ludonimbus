@@ -1,83 +1,192 @@
 F apart takenwas 8000 311 ANEW=1 DEATHS=3 ONEBY=1
-G takenwas 420 811 ANEW=1 DEATHS=3
-G takenwas 420 821 ANEW=1 DEATHS=3 ONEBY=1
 F apart takenwas 8000 81
 F apart takenwas 8000 301 ANEW=1
-H apart takenwas 4000 301 ANEW=1
-H apart takenwas 4000 81
 F apart takenwas 8000 101
 F wordless takenwas 8000 81
 F asidesame takenwas 8000 81
+L apart takenold 4000 81
+F apart takenold 8000 311 ANEW=1 DEATHS=3 ONEBY=1
+F apart steamold 8000 311 ANEW=1 DEATHS=3 ONEBY=1
+F source takenold 8000 81
+F unnumbered takenold 8000 81
+F told111 takenold 8000 81
+F wordless takenold 8000 81
+P apart steamold 7 5000 10000
+L apart steamold 4000 301 ANEW=1
+F apart steamold 8000 302 ANEW=1
+G oldsteam 420 821 ANEW=1 DEATHS=3 ONEBY=1
+H apart takenwas 4000 81
+F apart oldsteam 8000 221
+F apart steamold 8000 303 ANEW=1
+F apart oldsteam 8000 81
+F apart oldsteam 8000 141
+H apart takenwas 4000 301 ANEW=1
+F apart takenold 8000 101
+P apart steamold 7 0 5000
+E apart takenold 4 0 0 0
+F apart oldsteam 8000 311 ANEW=1 DEATHS=3 ONEBY=1
+P apart oldsteam 7 10000 15000
+F apart takenold 8000 141 CONFLICT=1
+E apart steamold 5 0 0 0
+E apart steamold 4 2 0 0
+F apart takenold 8000 302 ANEW=1
+G steamold 420 1513 ANEW=1 DEATHS=3 ONEBY=1
+G steamold 420 821 ANEW=1 DEATHS=3 ONEBY=1
+G takenold 420 821 ANEW=1 DEATHS=3 ONEBY=1
+G takenwas 420 811 ANEW=1 DEATHS=3
+G takenold 420 811 ANEW=1 DEATHS=3
+G steamold 420 811 ANEW=1 DEATHS=3
+L apart takenold 4000 301 ANEW=1
+G oldsteam 420 811 ANEW=1 DEATHS=3
+F apart steamold 8000 301 ANEW=1
+F apart oldsteam 8000 302 ANEW=1
+F apart takenold 8000 121
+F apart steamold 8000 81
+F unnumbered steamold 8000 81
+F source steamold 8000 81
+F apart steamold 8000 304 ANEW=1
+F back111 takenold 8000 81
+G takenold 420 733 CONFLICT=1 MIXED=1
+G takenold 420 1522 ANEW=1 DEATHS=3 MIXED=1
+G takenold 420 1521 ANEW=1 DEATHS=3 CONFLICT=1
+G takenold 420 1520 ANEW=1 DEATHS=3
+G steamold 420 1515 ANEW=1 DEATHS=3 ONEBY=1 CONFLICT=1
+G steamold 420 1514 ANEW=1 DEATHS=3 MIXED=1 CONFLICT=1
+G steamold 420 1511 ANEW=1 DEATHS=3 CONFLICT=1
+G steamold 420 1512 ANEW=1 DEATHS=3 MIXED=1
+G steamold 420 1510 ANEW=1 DEATHS=3
+G oldsteam 420 1502 ANEW=1 DEATHS=3 MIXED=1
+G oldsteam 420 1504 ANEW=1 DEATHS=3 MIXED=1 CONFLICT=1
+G oldsteam 420 1505 ANEW=1 DEATHS=3 ONEBY=1 CONFLICT=1
+G oldsteam 420 1503 ANEW=1 DEATHS=3 ONEBY=1
+G oldsteam 420 1501 ANEW=1 DEATHS=3 CONFLICT=1
+G takenwas 420 821 ANEW=1 DEATHS=3 ONEBY=1
+G oldsteam 420 1500 ANEW=1 DEATHS=3
+G oldsteam 420 621 MIXED=1
+G takenold 420 804 MIXED=1 ANEW=1
+G oldsteam 420 657
+G takenold 420 713 CONFLICT=1
+G takenold 420 803 CONFLICT=1 ANEW=1
+G takenold 420 723 MIXED=1
+G takenwas 420 1535 ANEW=1 DEATHS=3 ONEBY=1 CONFLICT=1
+P apart oldsteam 7 5000 10000
+G takenwas 420 1534 ANEW=1 DEATHS=3 MIXED=1 CONFLICT=1
+G takenwas 420 1530 ANEW=1 DEATHS=3
+G takenwas 420 1532 ANEW=1 DEATHS=3 MIXED=1
+G takenwas 420 1533 ANEW=1 DEATHS=3 ONEBY=1
+G takenwas 420 1531 ANEW=1 DEATHS=3 CONFLICT=1
+G takenold 420 1525 ANEW=1 DEATHS=3 ONEBY=1 CONFLICT=1
+G takenold 420 1523 ANEW=1 DEATHS=3 ONEBY=1
+G takenold 420 1524 ANEW=1 DEATHS=3 MIXED=1 CONFLICT=1
+H apart steamold 4000 81
+G oldsteam 420 801 ANEW=1
+G steamold 420 802 ANEW=1
+G takenold 420 802 ANEW=1
+G oldsteam 420 609
+G oldsteam 420 633
+G oldsteam 420 645 MIXED=1
+G steamold 420 605
+G takenold 420 703
+G steamold 420 617 MIXED=1
+G takenold 420 743
+G steamold 420 629
+G steamold 420 653
+G steamold 420 641 MIXED=1
+G takenold 420 801 ANEW=1
+G oldsteam 420 802 ANEW=1
+P apart oldsteam 7 15000 20000
+F apart oldsteam 8000 303 ANEW=1
+F apart oldsteam 8000 161
+H apart takenold 4000 81
+F apart takenold 8000 303 ANEW=1
+H apart takenold 4000 301 ANEW=1
+F apart oldsteam 8000 121
+H apart steamold 4000 301 ANEW=1
+H apart steamold 4000 101
+F apart oldsteam 8000 304 ANEW=1
+H apart takenold 4000 101
+F apart takenold 8000 301 ANEW=1
+F apart oldsteam 8000 301 ANEW=1
+P apart oldsteam 7 0 5000
+G steamold 420 801 ANEW=1
+G steamold 420 804 MIXED=1 ANEW=1
+H apart oldsteam 4000 121
+V asidesame 3 1
+V asidesame 3 4
+V apart 3 4
+V apart 3 3
+F apart oldsteam 8000 101
+H apart oldsteam 4000 301 ANEW=1
+F apart steamold 8000 101
+L apart steamold 4000 81
+F apart takenold 8000 305 CONFLICT=1 ANEW=1
+F told111 steamold 8000 81
+H apart oldsteam 4000 81
+H apart oldsteam 4000 101
+F back111 steamold 8000 81
+F apart takenold 8000 304 ANEW=1
+F apart takenold 8000 81
+V apart 3 5 NEARSTEAM=none
+V apart 3 3 STEAMREC=newest
+V apart 3 5 STEAMREC=newest
+V told111 3 4 SLEEPS=0
+V apart 3 5 SLEEPS=0
+V narrow 3 5
 V apart 3 6 ASIDESAME=all
-V told111 3 6
+F apart oldsteam 8000 201
+V told111 3 4
+V asidesame 3 2
+V asidesame 3 5
+V asidesame 3 6
+V asidesame 3 3
+F apart oldsteam 8000 181
+V narrow 3 4
+V apart 3 1 SCARCOPIES=said
+V apart 3 1 NEARSTEAM=none
+V apart 3 0
+V apart 3 1 STEAMREC=newest
+V told111 3 2 SLEEPS=0
 V narrow 3 6
-V told111 3 6 SLEEPS=0
-V apart 3 6
-V apart 3 6 SLEEPS=0
+V told111 3 6
+V apart 3 4 SLEEPS=0
+V apart 3 4 NEARSTEAM=none
+V apart 3 4 STEAMREC=newest
+V told111 3 3
+V told111 3 3 SLEEPS=0
+V apart 3 3 SLEEPS=0
+V apart 3 3 NEARSTEAM=none
+V narrow 3 3
+F apart+cut steamold 3000 111
+F apart+cut oldsteam 3000 111
+# nothing
 V apart 3 6 NEARSTEAM=none
+V apart 3 0 NEARSTEAM=none
+V apart 3 0 STEAMREC=newest
+V told111 3 0 SLEEPS=0
 V apart 3 6 STEAMREC=newest
-G takenwas 420 1401 ANEW=1 DEATHS=3
-G takenwas 420 1402 ANEW=1 DEATHS=3 CONFLICT=1
-G takenwas 420 1403 ANEW=1 DEATHS=3 MIXED=1
-G takenwas 420 1404 ANEW=1 DEATHS=3 ONEBY=1
-G takenwas 420 1405 ANEW=1 DEATHS=3 MIXED=1 CONFLICT=1
-G takenwas 420 1406 ANEW=1 DEATHS=3 ONEBY=1 CONFLICT=1
-G takenwas 420 1407 ANEW=1 DEATHS=3 ONEBY=1 MIXED=1
-G takenwas 420 1408 ANEW=1 DEATHS=3 ONEBY=1 MIXED=1 CONFLICT=1
-G takenwas 420 1409 ANEW=1 DEATHS=3
-G takenwas 420 1410 ANEW=1 DEATHS=3 CONFLICT=1
-G takenwas 420 1411 ANEW=1 DEATHS=3 MIXED=1
-G takenwas 420 1412 ANEW=1 DEATHS=3 ONEBY=1
-G takenwas 420 1413 ANEW=1 DEATHS=3 MIXED=1 CONFLICT=1
-G takenwas 420 1414 ANEW=1 DEATHS=3 ONEBY=1 CONFLICT=1
-G takenwas 420 1415 ANEW=1 DEATHS=3 ONEBY=1 MIXED=1
-G takenwas 420 1416 ANEW=1 DEATHS=3 ONEBY=1 MIXED=1 CONFLICT=1
-G takenwas 420 1417 ANEW=1 DEATHS=3
-G takenwas 420 1418 ANEW=1 DEATHS=3 CONFLICT=1
-G takenwas 420 1419 ANEW=1 DEATHS=3 MIXED=1
-G takenwas 420 1420 ANEW=1 DEATHS=3 ONEBY=1
-G takenwas 420 1421 ANEW=1 DEATHS=3 MIXED=1 CONFLICT=1
-G takenwas 420 1422 ANEW=1 DEATHS=3 ONEBY=1 CONFLICT=1
-G takenwas 420 1423 ANEW=1 DEATHS=3 ONEBY=1 MIXED=1
-G takenwas 420 1424 ANEW=1 DEATHS=3 ONEBY=1 MIXED=1 CONFLICT=1
-G takenwas 420 1425 ANEW=1 DEATHS=3
-G takenwas 420 1426 ANEW=1 DEATHS=3 CONFLICT=1
-G takenwas 420 1427 ANEW=1 DEATHS=3 MIXED=1
-G takenwas 420 1428 ANEW=1 DEATHS=3 ONEBY=1
-G takenwas 420 1429 ANEW=1 DEATHS=3 MIXED=1 CONFLICT=1
-G takenwas 420 1430 ANEW=1 DEATHS=3 ONEBY=1 CONFLICT=1
-G takenwas 420 1431 ANEW=1 DEATHS=3 ONEBY=1 MIXED=1
-G takenwas 420 1432 ANEW=1 DEATHS=3 ONEBY=1 MIXED=1 CONFLICT=1
-G takenwas 300 1433 ANEW=1 DEATHS=3 ASIDESAME=
-G takenwas 300 1434 ANEW=1 DEATHS=3 NEARSTEAM=none
-G takenwas 300 1435 ANEW=1 DEATHS=3 PARALLEL=
-G takenwas 300 1436 ANEW=1 DEATHS=3 ASIDE111=
-G takenwas 300 1437 ANEW=1 DEATHS=3 SLEPT111= CHOSEN111=
-G takenwas 300 1438 ANEW=1 DEATHS=3 COUNTS=all
-G takenwas 300 1439 ANEW=1 DEATHS=3 LUDONAME=
-G takenwas 300 1440 ANEW=1 DEATHS=3 COPIES=
-F apart takenwas 8000 401 ANEW=1 DEATHS=3 CONFLICT=1
-F apart takenwas 8000 402 ANEW=1 DEATHS=3 CONFLICT=1
-H apart takenwas 6000 403 ANEW=1 DEATHS=3 CONFLICT=1
-F apart takenwas 8000 401 ANEW=1 DEATHS=3 ONEBY=1
-F apart takenwas 8000 402 ANEW=1 DEATHS=3 ONEBY=1
-H apart takenwas 6000 403 ANEW=1 DEATHS=3 ONEBY=1
-F apart takenwas 8000 401 ANEW=1 DEATHS=3 ONEBY=1 CONFLICT=1
-F apart takenwas 8000 402 ANEW=1 DEATHS=3 ONEBY=1 CONFLICT=1
-H apart takenwas 6000 403 ANEW=1 DEATHS=3 ONEBY=1 CONFLICT=1
-F apart takenwas 8000 401 ANEW=1 DEATHS=3
-F apart takenwas 8000 402 ANEW=1 DEATHS=3
-H apart takenwas 6000 403 ANEW=1 DEATHS=3
-F narrow takenwas 5000 91 ANEW=1
-F told111 takenwas 5000 91 ANEW=1
-F parallel takenwas 5000 91 ANEW=1
-F decided takenwas 5000 91 ANEW=1
-F onename takenwas 5000 91 ANEW=1
-F vanished takenwas 5000 91 ANEW=1
-F unnumbered takenwas 5000 91 ANEW=1
-F givenup takenwas 5000 91 ANEW=1
-F back111 takenwas 5000 91 ANEW=1
-F source takenwas 5000 91 ANEW=1
-F bylists takenwas 5000 91 ANEW=1
-F slept111 takenwas 5000 91 ANEW=1
-F heldback takenwas 5000 91 ANEW=1
+V apart 3 2 NEARSTEAM=none
+V apart 3 0 SLEEPS=0
+V narrow 3 0
+V apart 3 2
+V told111 3 5
+V told111 3 5 SLEEPS=0
+V apart 3 1 SLEEPS=0
+V apart 3 5
+V told111 3 1 SLEEPS=0
+V told111 3 2
+# nothing
+# nothing
+# nothing
+# nothing
+# nothing
+# nothing
+V told111 3 1
+V told111 3 0
+V apart 3 6 SLEEPS=0
+V narrow 3 1
+V apart 3 2 SLEEPS=0
+V apart 3 2 STEAMREC=newest
+V apart 3 6
+V told111 3 6 SLEEPS=0
+V narrow 3 2
+V apart 3 1
