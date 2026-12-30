@@ -158,7 +158,8 @@ pub struct GameState {
     pub watched: Option<Watched>,
     /// Steam Cloud kept the saves until Ludonimbus took them over, they
     /// weren't what was synced last then, and nothing was synced since: what
-    /// was synced last says nothing about them.
+    /// was synced last says nothing about them, only what was seen
+    /// ([`GameState::watched`]).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub was_steams: bool,
     /// The highest count this device used for itself on the game's save

@@ -277,23 +277,18 @@ pub(super) fn wait_for_note(game: &GameEntry) {
     }
 }
 
-/// Ludonimbus takes the saves of `game` over from Steam Cloud. They go on
-/// from what was synced last only when Steam didn't change them since.
+/// Ludonimbus takes the saves of `game` over from Steam Cloud. Unless they are
+/// what was synced last, they count as Steam's until they are synced ([`steams`]):
+/// who keeps them from now on says nothing about what they went on from.
 pub(crate) fn taken_over(game: &GameEntry) -> Result<()> {
     if !game.backup_only() {
         return Ok(());
     }
     wait_for_note(game);
     let st = state::game(&game.key);
-    let settled = match carry::local_here(None, game, None, false) {
-        Ok(local) if !local.is_empty() => match went_on_from(game, &st, &local) {
-            From::LastSync => true,
-            From::Seen(hash) => st.last_synced_hash.as_ref() == Some(&hash),
-            From::Unknown => false,
-        },
-        _ => false,
-    };
-    state::update_game(&game.key, |g| g.was_steams = !settled && g.last_synced_id.is_some())
+    let as_synced = |local: LocalState| !local.is_empty() && matches!(went_on_from(game, &st, &local), From::LastSync);
+    let settled = carry::local_here(None, game, None, false).is_ok_and(as_synced);
+    state::update_game(&game.key, |g| g.was_steams = !settled)
 }
 
 // ---------------------------------------------------------- what it is for
@@ -735,6 +730,40 @@ mod tests {
             assert_eq!(of("b2", None, st), (false, decide::Action::Pull { id: "b3".into() }));
         }
         assert!(matches!(of("x", Some(session("b3", "x")), never()), (false, decide::Action::Push { .. })), "seen to go on from it");
+    }
+
+    /// What was seen of a session while Steam Cloud kept the saves counts as it did
+    /// then when Ludonimbus has taken them over, until they are synced: also that the
+    /// device slept, and Steam may have put in others.
+    #[test]
+    fn a_session_was_steams_when_the_saves_are_taken_over_after_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = paths::TestEnv::new();
+        let (game, save) = kept_by_steam(&mut env, tmp.path());
+        let ours = GameEntry { store: None, ..game.clone() };
+        save("1");
+        let synced = here(&game).hash;
+        let there = There { over_news: Some(false), ..There::default() };
+        let at_these = GameState { there, last_synced_hash: Some(synced.clone()), ..at("a1") };
+        let taken_over = |st: &GameState, left: &str, asleep: Duration| {
+            save("1");
+            state::update_game("g", |g| *g = st.clone()).unwrap();
+            let mut sitting = Sitting::new(Utc::now());
+            note_start(&game, sitting.since);
+            save(left);
+            sitting.slept(asleep);
+            note_end(&game, &sitting);
+            super::taken_over(&game).unwrap();
+            let st = state::game("g");
+            (st.was_steams, seen_from(&ours, &st, &here(&ours)).map(|seen| (seen.before == synced, seen.slept)))
+        };
+        let hour = Duration::from_secs(3600);
+        for st in [&at_these, &GameState::default()] {
+            assert_eq!(taken_over(st, "2", Duration::ZERO), (true, Some((true, false))), "{:?}", st.last_synced_id);
+            assert_eq!(taken_over(st, "2", hour), (true, Some((true, true))), "{:?}", st.last_synced_id);
+        }
+        // Nothing is new here, whoever kept them.
+        assert_eq!(taken_over(&at_these, "1", hour), (false, Some((true, false))));
     }
 
     /// Whoever wants to know whether the saves here were watched since the last
