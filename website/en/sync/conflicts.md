@@ -27,7 +27,7 @@ The window before launch and the game page both say it:
 | It says | Meaning |
 |---|---|
 | **Both changed** (the window before launch says "Save conflict") | This device and another one both played, and the saves differ |
-| **Different saves in the cloud** | Other devices played apart from each other, and nobody chose between their saves yet. This device has no new progress, but it needs that choice before it can go on |
+| **Different saves in the cloud** | Other devices uploaded saves that differ, nobody can tell which of them went on from which, and nobody chose between them yet. This device has no new progress, but it needs that choice before it can go on |
 | **The saves differ** | Nobody can tell whether one went on from the other |
 
 Below "The saves differ" there may be a line naming the device to update: that device still has an older Ludonimbus, whose saves don't say which ones they went on from, so whether this device's progress is in them can't be told. Once it is updated, you aren't asked for that reason again.
@@ -46,8 +46,9 @@ A game with a conflict is marked "Save conflict" in the game library, and the "N
 - **Another device uploaded while you were playing.** For example, the same game was open on two devices at once. When you quit, Ludonimbus tells you that the other device also uploaded new saves: both are in the cloud, and you're asked which to use at the next launch (or you can sort it out in Ludonimbus).
 - **You chose "Play with this PC's saves" at launch.** The cloud had newer saves and you started before they were downloaded, see [How long it waits](./how-it-works.md#waiting).
 - **A new device that already has saves.** At its first sync, the saves on it differ from the newest in the cloud.
-- **Other devices played apart from each other, and nobody chose between their saves yet.** The next device that uses the game asks, even when it has no new progress of its own or no saves yet.
+- **The cloud has several saves that differ, and nobody chose between them yet.** Most often two other devices were played apart from each other; one may also have gone on from the other, and nothing shows it. The next device that uses the game asks, even when it has no new progress of its own or no saves yet.
 - **Ludonimbus didn't see a session.** The game wasn't started from Steam and Ludonimbus wasn't in the tray, so it doesn't know which saves that session went on from. If one of your devices then went back to earlier saves, or you chose between two there, you may be asked, whichever device that session was on.
+- **One device went back to earlier saves, or you chose between two there, while another was playing on from those same saves.** If other progress came to the cloud meanwhile, you are asked once: that may be what this device has just played, replaced on the other one, and Ludonimbus can't tell.
 - **The same Steam game is set to "Back up" on one device and "Sync" on another.** The one that backs up never takes another device's progress, so you are asked whenever both have been played, see [Games Steam installed](../steam/steam-cloud.md#backup).
 - **One device still has 1.1.1 or older.** See "The saves differ" above.
 - **You turn on sync between two versions** and each has progress of its own, see [Several versions of one game](./game-versions.md#sync-row).
@@ -56,7 +57,7 @@ When both sides hold exactly the same saves, it isn't a conflict.
 
 ## Avoiding conflicts
 
-- Update Ludonimbus on all your devices together.
+- Update Ludonimbus on all your devices. Progress you turned down on one that isn't updated yet may come back later; if it does, restore the one you want under [Saves](./versions.md).
 - For the same Steam game, choose the same on every device: "Sync" on all of them, or "Back up" on all of them.
 - Before switching devices, let the game exit normally and finish uploading. "Synced" in the game library, or the status on the game's Steam page, tells you it's done.
 - On a device you shut down or put to sleep right after playing, turn on Settings → "General & sync" → "Always wait until it's done".

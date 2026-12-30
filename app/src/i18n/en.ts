@@ -1749,8 +1749,8 @@ export const game: typeof Zh.game = {
   conflictHint: "This device and another one both played, and the saves differ. Pick one to go on with; the other stays under Saves and can be restored at any time.",
   apart: {
     title: "Different saves in the cloud",
-    why: "They were played separately, and this device has no new progress.",
-    noneWhy: "They were played separately, and this device has no saves.",
+    why: "Nobody can tell which of them went on from which, and this device has no new progress.",
+    noneWhy: "Nobody can tell which of them went on from which, and this device has no saves.",
     noneNote: "The cloud's saves are written to this PC",
   },
   unsure: {

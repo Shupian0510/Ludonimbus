@@ -44,7 +44,7 @@ Every save records which ones it went on from. Ludonimbus tells newer from older
 | Changed | Nothing newer | Upload |
 | Changed | Newer saves | **Conflict**: both are kept and you choose. See [Conflicts](./conflicts.md) |
 | No saves | Has saves | Pull (for example after reinstalling) |
-| No saves | Several from devices that played apart | You choose which to use, see [Conflicts](./conflicts.md#why) |
+| No saves | Several, and nothing says which went on from which | You choose which to use, see [Conflicts](./conflicts.md#why) |
 | New device, first sync | Has saves | Same content counts as synced, otherwise it's a conflict |
 | Cloud unreachable | — | Start anyway and queue the saves for later. See [Playing offline](./offline.md) |
 

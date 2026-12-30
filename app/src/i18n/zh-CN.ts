@@ -1792,14 +1792,14 @@ export const game = {
   /** Only the cloud's newest saves differ (`StatusReport.whoChanged`): nothing new here, or no saves at all (`none…`). */
   apart: {
     title: "云端有几份不同的进度",
-    why: "它们是分开玩出来的，这台设备没有新的进度。",
-    noneWhy: "它们是分开玩出来的，这台设备没有存档。",
+    why: "看不出哪一份接着哪一份玩的，这台设备没有新的进度。",
+    noneWhy: "看不出哪一份接着哪一份玩的，这台设备没有存档。",
     noneNote: "云端这份会写到本机",
   },
   /** Whether both changed can't be told. `older`: because another device's Ludonimbus is too old to say what its saves went on from (`StatusReport.olderApp`). */
   unsure: {
     title: "两边的存档不一样",
-    why: "看不出这两份是不是接着同一份玩的。",
+    why: "看不出一份是不是接着另一份玩的。",
     older: (device: string) => `「${device}」传存档时用的是旧版本的 Ludonimbus，更新它以后就不会再因为这个问`,
     olderHint: "旧版本传的存档没有写明是接着哪一份玩的，看不出里面有没有这台设备的进度，所以要你选。",
   },

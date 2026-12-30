@@ -259,7 +259,7 @@ const TEXT = {
     // Only the cloud's differ, and none are here.
     apart: "云端有几份不同的进度，这台设备没有新的进度。选一份使用：",
     apartNone: "云端有几份不同的进度，这台设备没有存档。取回这一份使用：",
-    cantTell: "本机和云端的存档不一样，看不出这两份是不是接着同一份玩的。选一份使用：",
+    cantTell: "本机和云端的存档不一样，看不出一份是不是接着另一份玩的。选一份使用：",
     unsure: (device: string) =>
       `本机和云端的存档不一样，选一份使用。「${device}」传存档时用的是旧版本的 Ludonimbus，看不出云端这份是不是接着这台设备的进度玩的。更新「${device}」上的 Ludonimbus，以后就不会再因为这个问。`,
     useCloud: "使用云端存档",

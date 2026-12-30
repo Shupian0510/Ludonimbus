@@ -2407,7 +2407,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
             "云端有几份不同的进度，这是其中一份，选了以后会接着问其他的。",
             "The cloud has several saves that differ. This is one of them; once you pick it, you are asked about the others.",
           ),
-          unsure: L("看不出这两份是不是接着同一份玩的。", "Nobody can tell whether one of these went on from the other."),
+          unsure: L("看不出一份是不是接着另一份玩的。", "Nobody can tell whether one of these went on from the other."),
           older: L(
             "「GPD-Win-Mini」传存档时用的是旧版本的 Ludonimbus，看不出云端这份是不是接着这台设备的进度玩的。更新「GPD-Win-Mini」上的 Ludonimbus，以后就不会再因为这个问。",
             "GPD-Win-Mini uploaded saves with an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Once Ludonimbus is updated on GPD-Win-Mini, you won't be asked for that reason again.",
