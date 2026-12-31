@@ -10,6 +10,7 @@
 use super::carry::{carrying_from, known_base, lowercase, with_carried};
 use super::gate::{Gate, GaveUp, Phase, Watched};
 use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
+use super::own::{self, Settled};
 use super::publish::{flush, flush_ready, publish_aside, ready_to_write, May};
 use super::queue::{make_aside, queue_aside, sent_from_here, stage_local, with_queue, Played, Shot};
 use super::watched::{local_in, steams};
@@ -323,8 +324,9 @@ impl<'a> Session<'a> {
 
     /// Replace the saves here with version `id`. Once the waiting is given
     /// up ([`Gate`]) the saves stay as they are, however far the download
-    /// got.
-    pub(super) fn pull(&mut self, local: &LocalState, id: &str) -> Result<Outcome> {
+    /// got. `why`: what makes that right, where these are progress of this device's
+    /// own ([`own`]).
+    pub(super) fn pull(&mut self, local: &LocalState, id: &str, why: Settled) -> Result<Outcome> {
         let target = self.line.view.get(id).cloned().ok_or_else(|| anyhow!(crate::tr!("云端找不到这个版本", "This version wasn't found in the cloud")))?;
         if !target.unsupported().is_empty() {
             bail!(crate::tr!(
@@ -385,7 +387,8 @@ impl<'a> Session<'a> {
         let mut at = Base::of(&target, &self.line.view);
         at.knows.join(&replaced);
         state::update_game(self.key(), |g| {
-            note_synced(g, &at, &target.device_name, self.ctx.device().0, &left_out);
+            let came = g.came.settled(why);
+            note_synced(g, &at, &target.device_name, self.ctx.device().0, &left_out, came);
             // These don't go on from what was played here last.
             g.past = There::default();
         })?;
@@ -394,7 +397,7 @@ impl<'a> Session<'a> {
         if !left_out.is_empty() {
             log(format!("{}: {} file(s) of {id} are not among the saves here; a version made here takes them over as they are", self.key(), left_out.len()));
         }
-        log(format!("{}: pulled {id} from {}", self.key(), target.device_name));
+        log(format!("{}: pulled {id} from {}: {}", self.key(), target.device_name, why.why()));
         Ok(Outcome::Pulled { id: id.to_string(), device: target.device_name.clone(), created_at: target.created_at })
     }
 
@@ -453,16 +456,20 @@ impl<'a> Session<'a> {
     /// turns out to miss a pack is marked, and the decision is made again
     /// without it. That may be another version to pull (an older complete
     /// one this device doesn't have yet); anything else waits for the next
-    /// sync, and the saves here stay as they are.
-    pub(super) fn pull_or_hold(&mut self, local: &LocalState, id: &str, loc: &Local) -> Result<Outcome> {
+    /// sync, and the saves here stay as they are. So they do when they would have
+    /// to be asked about after all ([`own::may_go`]). `seen`: the line as they were
+    /// compared with it.
+    pub(super) fn pull_or_hold(&mut self, local: &LocalState, id: &str, loc: &Local, seen: &LineView) -> Result<Outcome> {
         let mut id = id.to_string();
+        let mut seen = Cow::Borrowed(seen);
         let mut tried: Vec<String> = Vec::new();
         loop {
-            match self.pull(local, &id) {
+            let Some(why) = own::may_go(loc, &id, &seen) else { return Ok(Outcome::UpToDate) };
+            match self.pull(local, &id, why) {
                 Err(e) if packs::missing_pack(&e).is_some() && tried.len() < 3 => {
                     log(format!("{}: {id} can't be fetched ({e:#}); the saves here stay", self.key()));
                     tried.push(id.clone());
-                    let seen = with_queue(&self.line.view, &self.line.place, self.key(), Some(&*self.game), self.ctx.device().0)?;
+                    seen = Cow::Owned(with_queue(&self.line.view, &self.line.place, self.key(), Some(&*self.game), self.ctx.device().0)?);
                     match holding(decide::decide(loc, &seen), loc, &seen) {
                         Action::Pull { id: next } if !tried.contains(&next) => id = next,
                         _ if local.is_empty() => return Ok(Outcome::NothingToSave),
@@ -481,14 +488,15 @@ impl<'a> Session<'a> {
     /// device was at, somebody went back to them, or chose them, and there may
     /// have been others in between that no program saw. Those count as given up
     /// ([`GameState::count_given_up`]).
-    pub(super) fn adopt(&self, local: &LocalState, head: &IndexEntry, seen: &LineView) -> Result<()> {
-        self.adopt_while(local, head, seen, &|_| true)
+    /// `loc`: the saves here as they were compared.
+    pub(super) fn adopt(&self, local: &LocalState, loc: &Local, head: &IndexEntry, seen: &LineView) -> Result<()> {
+        self.adopt_while(local, loc, head, seen, &|_| true)
     }
 
     /// [`Session::adopt`], unless what this device noted of the game isn't as it
     /// has to be any more by then (`still`).
-    pub(super) fn adopt_while(&self, local: &LocalState, head: &IndexEntry, seen: &LineView, still: &dyn Fn(&GameState) -> bool) -> Result<()> {
-        let (own, last) = (self.ctx.device().0, self.last_count());
+    pub(super) fn adopt_while(&self, local: &LocalState, loc: &Local, head: &IndexEntry, seen: &LineView, still: &dyn Fn(&GameState) -> bool) -> Result<()> {
+        let (device, last) = (self.ctx.device().0, self.last_count());
         let adopted = state::update_game(self.key(), |g| {
             if !still(g) {
                 return false;
@@ -498,7 +506,8 @@ impl<'a> Session<'a> {
             }
             // With what goes along they are that version: the files of it that
             // are not among them are the same ones.
-            note_synced(g, &Base::of(head, seen), &head.device_name, own, &local.left_out);
+            let came = own::once_taken_for(g, loc, &seen.usable(), self.game.backup_only());
+            note_synced(g, &Base::of(head, seen), &head.device_name, device, &local.left_out, came);
             true
         })?;
         if !adopted {

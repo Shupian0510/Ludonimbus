@@ -3,7 +3,7 @@
 //! ([`other_saves`]), taking one of those as the progress here
 //! ([`take_from`]), and following another line ([`use_line`]).
 
-use super::carry::{carrying_from, with_carried};
+use super::carry::{carrying_from, local_here, with_carried};
 use super::gate::Gate;
 use super::housekeeping::{best_effort_housekeeping, tell_base};
 use super::incomplete::{incomplete_error, note_missing};
@@ -12,19 +12,19 @@ use super::publish::{flush, ready_to_write};
 use super::queue::{queued, Played, Shot};
 use super::run::{fresh, sync};
 use super::session::Session;
-use super::{base_manifest, local_of, log, note_replaced, platform, remember_base, Ctx, Outcome, Resolution};
+use super::{base_manifest, forget_base, local_of, log, note_replaced, note_synced, own, platform, remember_base, Ctx, Outcome, Resolution};
 use crate::cloud::decide::{self, Action};
-use crate::cloud::known::Known;
+use crate::cloud::line::LineView;
 use crate::cloud::lineage::LeftAt;
 use crate::cloud::saves;
-use crate::cloud::v2::{self, Manifest, Origin};
+use crate::cloud::v2::{self, IndexEntry, Manifest, Origin};
 use crate::cloud::{self, library, packs, Cloud};
 use crate::config::{self, GameEntry};
 use crate::moment;
 use crate::paths;
 use crate::snapshot::{self, SnapshotMeta, SnapshotSummary, Trigger};
-use crate::state;
-use crate::vv::{self, Vv};
+use crate::state::{self, GameState};
+use crate::vv;
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
 use serde::Serialize;
@@ -45,7 +45,7 @@ pub(crate) fn start_over(key: &str) -> Result<()> {
 }
 
 /// Forgetting what this device synced of a game, but not that the saves here
-/// are progress of its own ([`state::Came`]), with what that needs of
+/// are progress of its own ([`own`]), with what that needs of them and of
 /// the queue read first ([`StartOver::read`]): what can't be read then stops
 /// it before anything changed. Removing a game changes Steam's launch
 /// options in between, which the user would otherwise find given back while
@@ -53,6 +53,9 @@ pub(crate) fn start_over(key: &str) -> Result<()> {
 pub(crate) struct StartOver {
     key: String,
     given: u64,
+    /// The saves here, where nobody noted what the last session left
+    /// ([`own::once_forgotten`]).
+    here: Option<Result<String>>,
 }
 
 impl StartOver {
@@ -66,33 +69,21 @@ impl StartOver {
     /// ([`queued`]); what waits stays as read here while the caller holds the
     /// game ([`lock_game`]).
     pub(crate) fn read(key: &str) -> Result<StartOver> {
-        let device = config::load()?.device.id;
-        let given = vv::max_count(queued(key)?.iter().map(|(m, _)| &m.vv), &device);
-        Ok(StartOver { key: key.to_string(), given })
+        let cfg = config::load()?;
+        let given = vv::max_count(queued(key)?.iter().map(|(m, _)| &m.vv), &cfg.device.id);
+        let is_untold = state::game(key).watched.is_some_and(|w| w.after.is_none());
+        let here = cfg.game(key).filter(|_| is_untold).map(|game| Ok(local_here(None, game, None, false)?.hash));
+        Ok(StartOver { key: key.to_string(), given, here })
     }
 
     /// From here on the game has synced nothing yet on this device.
     pub(crate) fn apply(self) -> Result<()> {
         state::update_game(&self.key, |g| {
             g.counter = g.counter.max(self.given);
-            // What was played since the last sync no version has.
-            let left = g.watched.take().and_then(|w| w.after).filter(|left| left != snapshot::EMPTY_HASH);
-            if g.last_synced_id.is_some() && left.is_some() && left != g.last_synced_hash {
-                g.came.played();
-            }
+            forget_base(g, own::once_forgotten(g, self.here.as_ref()));
             g.left_at = None;
-            g.last_synced_id = None;
-            g.last_synced_hash = None;
-            g.last_synced_vv = Vv::new();
-            g.last_synced_by = String::new();
-            g.last_synced_knows = Known::default();
-            g.there = Default::default();
-            g.past = Default::default();
             // None of its versions went up where it comes to.
             g.published = Some(0);
-            g.was_steams = false;
-            g.last_synced_device = None;
-            g.last_sync_at = None;
             g.line = None;
             g.conflict = None;
             g.last_error = None;
@@ -126,9 +117,17 @@ pub(crate) fn start_over_at(key: &str, change: impl FnOnce(&mut GameEntry)) -> R
 pub(crate) fn resume(cloud: &Cloud, key: &str, left: &LeftAt) -> Result<()> {
     let line = cloud.open(key)?;
     match line.view.get(&left.id).filter(|_| left.is_newest(&line.view)) {
-        Some(at) => super::mark_synced(key, decide::Base::of(at, &line.view.usable()), &at.device_name, cloud.device_id(), &[]),
+        Some(at) => state::update_game(key, |g| back_at(g, at, &line.view, cloud.device_id())),
         None => Ok(()),
     }
+}
+
+/// The game is at version `at` of `line` again. Nobody has chosen about the saves here
+/// for that: should another device upload before this one does, they may be what `at`
+/// is by now, and still came after others that no version has.
+pub(super) fn back_at(g: &mut GameState, at: &IndexEntry, line: &LineView, device: &str) {
+    let came = g.came.clone();
+    note_synced(g, &decide::Base::of(at, &line.usable()), &at.device_name, device, &[], came);
 }
 
 /// A save line a game on this device can follow.

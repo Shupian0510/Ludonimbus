@@ -18,6 +18,7 @@
 //!   everything that can happen there ([`scenes`]). ways.txt says which of
 //!   that goes wrong, by which known problem ([`ways`]).
 
+mod contents;
 mod known;
 mod moments;
 mod rules;
@@ -153,6 +154,9 @@ fn stories_drawn_by_chance() {
         walk::COMES_BY.iter().filter(|(_, comes_by)| comes_by(&ran)).for_each(|(what, _)| tally.count(what));
         let past = known::past(rows, ran);
         tally.known(&past);
+        if numbers.end - numbers.start == 1 {
+            println!("{}", report(&past.ran));
+        }
         if past.ran.wrong.is_some() {
             found.lock().unwrap().insert(n, past.ran);
         }

@@ -9,6 +9,7 @@ use super::carry::with_carried;
 use super::gate::Gate;
 use super::housekeeping::{best_effort_housekeeping, ring, tell_base};
 use super::lock::lock_game;
+use super::own::Settled;
 use super::publish::{flush, flush_while, ready_to_write, May};
 use super::queue::{stage_local, Played, Shot};
 use super::run::{backup_only, fresh};
@@ -132,7 +133,7 @@ pub fn restore(ctx: &Ctx, game: &GameEntry, id: &str) -> Result<Outcome> {
     flush(cloud, &mut s.line, Some(game), None)?;
     let local = s.local()?;
     let before = state::game(&game.key).last_synced_id;
-    let pulled = s.pull(&local, id)?;
+    let pulled = s.pull(&local, id, Settled::Chosen)?;
     // Make the restored content the head so the next sync keeps it.
     let outcome = s.make_current(id, Trigger::Restore, false)?.unwrap_or(pulled);
     tell_base(ctx, cloud, &game.key, before.as_deref(), &s.line.view, local.total_size);

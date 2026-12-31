@@ -43,12 +43,10 @@
 //! and every sync): what others put there later may stand for what is played
 //! here, given up on another device ([`crate::cloud::lineage`]).
 //!
-//! On a device that is at no version (it never synced, its user hasn't answered
-//! yet) what was seen says one thing more. Its saves go by what they equal, as
-//! long as nobody knows where they are from. Those that a session left, other
-//! than it found them, are progress of this device's own from then on
-//! ([`Came::own`]). So are saves that are others than when the last session
-//! began, whose end nobody saw.
+//! What was seen says one thing more. Saves that a session left, other than it
+//! found them, are progress of this device's own from then on, whatever they
+//! equal ([`super::own`]). So are saves that are others than when the last session
+//! began, whose end nobody saw. Those that nobody saw come go by what they equal.
 //!
 //! Without all of that nobody can tell. A version of a game that Steam Cloud
 //! keeps names none it went on from then and goes up beside the newest one;
@@ -56,6 +54,7 @@
 //! of that. The devices that Ludonimbus syncs ask.
 
 use super::gate::Gate;
+use super::own::{self, Came};
 use super::run::note_there;
 use super::{carry, local_of, log, Ctx};
 use crate::catchup;
@@ -65,7 +64,7 @@ use crate::cloud::v2::Manifest;
 use crate::config::{self, AppConfig, CloudConfig, GameEntry};
 use crate::played::Sitting;
 use crate::snapshot::{self, LocalState};
-use crate::state::{self, Came, GameState, Watched};
+use crate::state::{self, GameState, Watched};
 use crate::{paths, process};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -131,7 +130,7 @@ pub fn note_start(game: &GameEntry, since: DateTime<Utc>) -> Option<AtStart> {
         let local = carry::with_carried(None, game, None, false, saves.clone())?;
         if !local.is_empty() {
             state::update_game(&game.key, |g| {
-                g.came = came_of(g, last.as_ref(), &local.hash);
+                g.came = own::known(g, last.as_ref(), &local.hash);
                 note_before(g, since, &local.hash);
             })?;
         }
@@ -177,7 +176,7 @@ fn began(key: &str, since: DateTime<Utc>, before: Option<String>) -> Result<Opti
     state::update_game(key, |g| {
         last = g.watched.take();
         if let Some(here) = &before {
-            g.came = came_of(g, last.as_ref(), here);
+            g.came = own::known(g, last.as_ref(), here);
         }
         g.watched = Some(Watched { since, before, kept: None, after: None, slept: false });
     })?;
@@ -252,18 +251,16 @@ impl Ended {
 
     fn note(self) {
         let key = &self.game.key;
-        // Worth nothing without what it went on from, except at no version.
-        let of_it = |w: &Watched, at_none: bool| w.since == self.since && w.after.is_none() && (w.before.is_some() || at_none);
-        let is_noted = |g: &GameState| g.watched.as_ref().is_some_and(|w| of_it(w, g.last_synced_id.is_none()));
-        if !is_noted(&state::game(key)) {
+        let is_this = |g: &GameState| g.watched.as_ref().is_some_and(|w| w.since == self.since && w.after.is_none());
+        if !is_this(&state::game(key)) {
             return;
         }
         let noted = carry::local_here(None, &self.game, None, false).and_then(|local| {
             state::update_game(key, |g| {
-                if !is_noted(g) {
+                if !is_this(g) {
                     return;
                 }
-                g.came = came_of(g, g.watched.as_ref(), &local.hash);
+                g.came = own::left_by(g, &local.hash, self.slept);
                 if let Some(w) = &mut g.watched {
                     w.after = Some(local.hash.clone());
                     w.slept = self.slept;
@@ -279,27 +276,11 @@ impl Ended {
 /// This device put version `m` of the saves here beside the history. What was seen
 /// up to now of the session that made them is told with that.
 pub(super) fn note_beside(g: &mut GameState, m: &Manifest) {
-    g.came = came_of(g, g.watched.as_ref(), &m.content_hash);
+    g.came = own::known(g, g.watched.as_ref(), &m.content_hash);
     g.came.keep(&m.id);
-    let is_own = g.came.own.is_some();
-    if let Some(w) = g.watched.as_mut().filter(|_| is_own) {
+    if let Some(w) = g.watched.as_mut() {
         w.kept = Some(m.content_hash.clone());
     }
-}
-
-/// What is known of the saves `here` after the session `seen` ([`GameState::came`]).
-/// Those it didn't find so were played, whatever it found: other ones, none, or some
-/// that couldn't be read. Also while it goes on, and when nobody saw how it ended:
-/// the launch wrapper was killed, or the power went. Once it is noted what it left,
-/// that has been told, as it has of what is beside the history by now
-/// ([`note_beside`]).
-fn came_of(g: &GameState, seen: Option<&Watched>, here: &str) -> Came {
-    let mut came = g.came.clone();
-    let is_new = |w: &Watched| w.after.is_none() && w.kept.as_ref().or(w.before.as_ref()).is_none_or(|told| told != here);
-    if g.last_synced_id.is_none() && here != snapshot::EMPTY_HASH && seen.is_some_and(is_new) {
-        came.played();
-    }
-    came
 }
 
 impl Drop for Ended {
@@ -428,18 +409,23 @@ pub(super) fn local_in(device: &str, game: &GameEntry, local: &LocalState, st: &
         From::Unknown => loc.base = None,
     }
     loc.maybe_steams = was_at_one && loc.base.is_none() && !game.backup_only();
+    let mut came = own::known(st, st.watched.as_ref(), &local.hash);
     // Exactly a newest version, and not what was synced last: somebody put
-    // it here (a card that came back, files copied by hand). It didn't go on
-    // from the other one, and which one it is, is told by what is in it.
-    let put_here = |b: &Base| b.content_hash != local.hash && view.usable().head_entries().any(|h| h.content_hash == local.hash);
-    if loc.base.as_ref().is_some_and(put_here) {
+    // it here (a card that came back, files copied by hand), where nobody saw it
+    // being played. It didn't go on from the other one, and which one it is, is
+    // told by what is in it. That it is to stay, of several, nobody has said.
+    let usable = view.usable();
+    let put_here = |b: &Base| b.content_hash != local.hash && usable.head_entries().any(|h| h.content_hash == local.hash);
+    if !came.is_made_here() && loc.base.as_ref().is_some_and(put_here) {
         loc.base = None;
+        let is_one_of_several = usable.head_entries().any(|h| h.content_hash != local.hash);
+        came = if is_one_of_several && !game.backup_only() { Came::unseen() } else { Came::default() };
     }
     loc.watched = loc.base.as_ref().is_some_and(|b| seen.is_some_and(|seen| seen.before == b.content_hash));
-    let came = came_of(st, st.watched.as_ref(), &local.hash);
-    loc.own = came.own;
+    loc.own = came.own();
+    let is_these = |id: &&String| loc.base.as_ref().is_some_and(|b| b.id == **id) || view.get(id).is_some_and(|s| s.content_hash == local.hash);
     loc.kept = match loc.own {
-        Some(_) => came.kept.into_iter().filter(|id| view.get(id).is_some_and(|s| s.content_hash == local.hash)).collect(),
+        Some(_) => came.kept().iter().filter(is_these).cloned().collect(),
         None => view.kept_by(device, &local.hash),
     };
     loc
@@ -738,11 +724,11 @@ mod tests {
         assert_eq!(["a2", "b1", "c1"].map(|id| bases.iter().any(|vv| vv.contains(&line.at(id).vv))), [false, true, true]);
     }
 
-    /// This device is at no version. Of saves nobody saw coming all there is to go by
-    /// is what they equal. Those a session left, other than it found them, are progress
-    /// of its own, also while it goes on.
+    /// Of saves nobody saw coming all there is to go by is what they equal. Those a
+    /// session left, other than it found them, are progress of this device's own, also
+    /// while it goes on, whichever version it is at.
     #[test]
-    fn what_was_played_at_no_version_is_progress_of_its_own() {
+    fn what_was_seen_to_be_played_is_progress_of_its_own() {
         let tmp = tempfile::tempdir().unwrap();
         let mut env = paths::TestEnv::new();
         let (game, save) = kept_by_steam(&mut env, tmp.path());
@@ -770,7 +756,7 @@ mod tests {
         assert_eq!(session(at_none(), None, "2"), Some(Own::Played));
         assert_eq!(session(at_none(), Some("1"), "1"), None, "it was only looked at");
         assert_eq!((session(begun(), Some("1"), "1"), session(begun(), Some("1"), "2")), (Some(Own::Begun), Some(Own::Begun)));
-        assert_eq!((session(at("a1"), Some("1"), "2"), session(at("a1"), None, "2")), (None, None));
+        assert_eq!((session(at("a1"), Some("1"), "2"), session(at("a1"), None, "2")), (Some(Own::Played), Some(Own::Played)));
         // Nobody saw how it ended. The next one begins with what it left.
         let next = |left: &str, as_read: bool| {
             note_looked(std::iter::empty());
@@ -785,12 +771,12 @@ mod tests {
             assert_eq!(own(), between);
             between
         };
-        for (st, as_read, own) in [(at_none(), true, Some(Own::Played)), (at_none(), false, Some(Own::Played)), (at("a1"), true, None)] {
+        for (st, as_read) in [(at_none(), true), (at_none(), false), (at("a1"), true)] {
             assert_eq!(session(st, Some("1"), "1"), None);
             note_start(&game, Utc::now());
             assert_eq!(next("1", as_read), None);
             note_start(&game, Utc::now());
-            assert_eq!((next("2", as_read), next("1", as_read)), (own, own), "until somebody chose");
+            assert_eq!((next("2", as_read), next("1", as_read)), (Some(Own::Played), Some(Own::Played)), "until somebody chose");
         }
         // Somebody put others here once the game had ended: that is none of what it
         // left. Also when it left nothing, whatever it began with.
@@ -822,8 +808,7 @@ mod tests {
             local_of(&here, &st).base.map(|b| (b.id, b.content_hash))
         };
         let as_here = snapshot::content_hash(&here.entries);
-        let mut played = Came::default();
-        played.played();
+        let played = Came::default().made_into("a1");
         assert_eq!(base(&as_here, Came::default()), Some((String::new(), "b1".into())));
         assert_eq!((base(&as_here, played), base("others", Came::default())), (None, None));
     }
@@ -840,7 +825,7 @@ mod tests {
             let m = Manifest { id: id.into(), content_hash: here(&game).hash, ..Manifest::default() };
             state::update_game("g", |g| note_beside(g, &m)).unwrap();
         };
-        let kept = || state::game("g").came.kept.join(" ");
+        let kept = || state::game("g").came.kept().join(" ");
         let session = |left: &str, seen_to_its_end: bool| {
             let sitting = Sitting::new(Utc::now());
             note_start(&game, sitting.since);
@@ -873,12 +858,15 @@ mod tests {
         beside("a4");
         note_end(&game, &sitting);
         assert_eq!(kept(), "a4", "nothing was played since");
-        // At a version of the line there is nothing to keep apart.
+        // The same at a version of the line. Of saves that nobody saw come there is
+        // nothing to keep apart.
         state::update_game("g", |g| *g = at("a1")).unwrap();
-        session("5", false);
-        let before = state::game("g");
+        save("5");
         beside("a5");
-        assert_eq!((state::game("g").came, state::game("g").watched), (before.came, before.watched));
+        assert_eq!((state::game("g").came, state::game("g").watched), (Came::default(), None));
+        session("6", false);
+        beside("a6");
+        assert_eq!(kept(), "a6");
     }
 
     /// Versions of its own count only for the saves they are of: what is played on
@@ -888,7 +876,11 @@ mod tests {
         let line = lineage::tests::line(&["a1", "d1 beside", "d2 beside like d1", "d3 beside like a1"]);
         let kept =
             |here: &str, came: Came| local_in("d", &GameEntry::default(), &saves(here), &GameState { came, ..GameState::default() }, &line).kept.join(" ");
-        let of_d = |ids: &[&str]| Came { kept: ids.iter().map(|id| id.to_string()).collect(), ..Came::begun() };
+        let of_d = |ids: &[&str]| {
+            let mut came = Came::begun();
+            ids.iter().for_each(|id| came.keep(id));
+            came
+        };
         assert_eq!((kept("d1", of_d(&["d1", "d9"])), kept("x", of_d(&["d1"]))), ("d1".into(), String::new()));
         assert_eq!((kept("a1", of_d(&["d1"])), kept("a1", Came::default())), (String::new(), "d3".into()));
     }

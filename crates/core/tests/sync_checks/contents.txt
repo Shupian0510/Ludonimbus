@@ -1,0 +1,74 @@
+// Where a sync compares what is in saves, and why: docs/testing.md.
+
+cloud/decide.rs
+  decide_on 5: 云端几份最新是不是都一样；手上的和停着的那一份比，看有没有变。自己玩出来、还没有人选过的，先由 is_open 挡在前面。没有停着哪一份、也没有人看见时，按内容认成历史里的一份
+  same_saves 1: 找历史里内容一样的几份，给下面几个用
+  older_app 1: 没有变的才说「请更新那台」
+  came_to_be 3: 一份是哪一次玩出来的，只用来决定问的时候怎么说
+  changed_here 6: 问的时候说两边都改过，还是看不出来
+  beside 3: 归 Steam 的没有人问。和一份最新一样就不再传一份
+  version_of 1: 没有人看见怎么来的，按内容认是哪一份
+  seen_as 2: 一局开始时手上是哪一份。有两份都一样、说不清先后时不认
+  went_on_from 2: 停着的那一份，别台又选成了最新，编号换了、内容没有变
+  are_unheard_of 2: 手上的有没有可能别台也有，只在放弃它的时候记一笔
+  is_a_copy 1: 云端一份是不是恢复旧的或者留下来的
+  mine 1: 问的时候，哪一份最新代表手上这份，不列成对方
+  newest_with_these 2: 归 Steam 的页面上列哪一份
+  went_from 1: 停着的那一份。没有记着时，按内容认
+  one_head 1: 几份最新内容一样的，算一份来列
+  of_steams 1: 归 Steam 的页面上写什么状态
+cloud/lineage.rs
+  has_these 1: 没有记着停在哪一份、也没有人看见的，最新一份里有没有和手上一样的。放在旁边的自己那几份按编号另外看
+  kept_by 1: 这台自己放在历史旁边的几份里，哪几份就是手上这个
+  may_be_passed_over 2: 手上的有没有可能被人看过、放弃了。可能的就问
+  others_with 1: 同样内容的另外几份，给补传的那份看接着谁
+  had_before 1: 手上的是不是放回来的旧存档。是的就问
+  at_it 1: 停着的那一份，和内容一样的几份最新
+sync/carry.rs
+  is_here 1: 几份并列时，没有存档位置的文件先从和手上一样的那一份带
+  carry 1: 一个个文件比，没有变的不用再传
+  with_carried 1: 带过来的文件有没有齐
+sync/incomplete.rs
+  repair_marked 1: 云端缺了内容包，手上正好是那一份就补上去
+sync/mod.rs
+  offered 1: 归 Steam 的，页面上列哪一份
+  current_of 1: 页面上把哪一份标成「当前」
+  local_of 1: 换过存档文件夹、还没有核对过的那份有没有变
+  holding 1: 停着的那一份缺了内容包、手上没有变，等着补，不重复上传
+sync/own.rs
+  made_by 1: 一局结束时和开始时不一样，就是自己玩出来的
+  known 1: 手上的还是不是自己编了号的那一份
+  left_by 1: 一局是不是留下了别的内容
+  once_forgotten 1: 忘掉停在哪一份以前，手上的有没有变
+  is_nothing_else 1: 几份最新是不是都和手上一样，没有别的可选
+  once_in_step 1: 同上，同步完成的时候
+  once_taken_for 2: 同上，没有人看见、按内容认成一份的时候。归 Steam 的，手上的还是不是那一局存出来的
+sync/playing.rs
+  keep 1: 玩的时候留一份，和上次传的一样就不用留
+sync/queue.rs
+  as_local 1: 排队的那份是不是有人看着、接着停着的那一份玩的
+  find_what_it_saw 1: 排队的那份开始时看见的内容，后来传上来了，就写成接着那一份
+  know_the_line 2: 排队的那份接着的那一份，别台又选成了最新，编号换了
+  left_since 2: 排队以后手上的有没有变
+  is_an_older_one 1: 没有写接着谁的那份，其实是历史里旧的一份，放在旁边，不让每台都来问
+  other_side 1: 问的时候，「云端的」不能列成和手上一样的那一份
+  note_made 1: 传的那份和停着的一样，就不算这台新玩出来的
+  stage_local 1: 同样的内容已经在排队，不再排一份
+sync/run.rs
+  queue_here 2: 没有变就不排队，旁边已经留了一份也不再留
+  sync_locked 2: 几份最新里有一份和手上一样时，没有人看见怎么来的才认成那一份，照旧问
+  note_in_step 1: 手上的和刚同步的一样，才记「云端有的都看过了」
+  note_there 1: 归 Steam 的，开始时手上的和停着的一样，才记同样这一笔
+  changed_since 2: 用户点的时候，两边还是不是给他看的那两份
+  check 1: 页面上的状态是不是「已同步」
+sync/session.rs
+  protect 1: 换掉以前先留一份，云端已经有一样的就不用留
+  adopt_while 1: 认成一份以后，还记不记原来停着的那一份
+sync/versions.rs
+  back_up 2: 点「备份」时，云端已经有一样的，就把那一份标成保留
+sync/watched.rs
+  went_on_from 1: 没有程序看着时，手上的还是不是停着的那一份
+  seen_from 2: 一局结束以后手上的又变了没有；归 Steam 的，睡着时可能换过没有
+  local_in 7: 一局开始时是不是停着的那一份；没有人看见怎么来的，几份最新里有一份和手上一样，就不再算停在原来那份上
+  base_unread 1: 读不到云端时，一局开始时是不是停着的那一份
+  left_unseen 3: 手上的和停着的那一份不一样了，而且没有人看见

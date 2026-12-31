@@ -393,7 +393,14 @@ pub fn past(rows: &[Row], mut ran: Ran) -> Past {
     let mut met = Vec::new();
     for _ in 0..20 {
         let Some((wrong, at)) = ran.wrong.clone() else { break };
-        let Some((next, by)) = without(rows, &ran, &wrong, at) else { break };
+        // It went wrong as it was told first: what else there is in it when it is told
+        // the other way is no part of that.
+        let as_told = || {
+            let alone = run(&Story { same: None, ..ran.story.clone() });
+            let (_, at) = alone.wrong.clone().filter(|(w, _)| ran.story.same.is_some() && *w == wrong)?;
+            without(rows, &alone, &wrong, at)
+        };
+        let Some((next, by)) = without(rows, &ran, &wrong, at).or_else(as_told) else { break };
         met.extend(by.into_iter().map(|n| (n, wrong.rule)));
         ran = next;
     }

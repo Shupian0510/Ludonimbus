@@ -7,7 +7,7 @@
 //! `publish`.
 
 use super::watched::{base_unread, left_unseen, note_beside, seen_before, Seen};
-use super::{base_vv, log, note_synced, platform, remember_base, there_before, Ctx, COMMENT};
+use super::{base_vv, log, note_synced, own, platform, remember_base, there_before, Ctx, COMMENT};
 use crate::cloud::decide;
 use crate::cloud::known::Known;
 use crate::cloud::line::LineView;
@@ -696,12 +696,8 @@ fn note_made(g: &mut GameState, m: &Manifest, left_out: &[String]) {
         There { line: there.line.and(&m.device_id, m.vv.get(&m.device_id)), beside: there.beside, ..There::default() }
     });
     let is_over_others = m.vv.iter().any(|(device, n)| device != m.device_id && n > g.last_synced_vv.get(device));
-    // Made at no version, or on one that was: nobody has settled those yet. Whether
-    // the line has a place for the first is told as it goes up.
-    let unsettled = g.last_synced_id.is_some() && g.came.own.is_some() && !is_over_others;
-    let came = (unsettled || m.extra.contains_key(NO_BASE)).then(|| g.came.made_into(&m.id));
-    note_synced(g, &at(m), &m.device_name, &m.device_id, left_out);
-    g.came = came.unwrap_or_default();
+    let came = own::once_made(g, m, m.extra.contains_key(NO_BASE), is_over_others, was_brought);
+    note_synced(g, &at(m), &m.device_name, &m.device_id, left_out, came);
     if let Some(past) = past {
         g.past = past;
         g.there.over_news = (!is_over_others).then_some(false);
@@ -1128,7 +1124,7 @@ pub fn queue_files_carrying(line: &OpenLine, f: &Foreign, carried: &[FileRef]) -
 mod tests {
     use super::*;
     use crate::cloud::lineage;
-    use crate::state::Came;
+    use crate::sync::Came;
 
     /// A version made aside waits nowhere and isn't noted. Once it went
     /// up this device is at it; when it waits after all, it is in the queue
@@ -1184,7 +1180,7 @@ mod tests {
         sent_from_here("g", &sent, &[]).unwrap();
         saves::stage(&waits, &[], &dir).unwrap();
         queue_aside("g", &dir, &waits, &[]).unwrap();
-        assert_eq!(state::game("g").came.kept, [sent.id, waits.id]);
+        assert_eq!(state::game("g").came.kept(), [sent.id, waits.id]);
         state::update_game("g", |g| *g = wanted.clone()).unwrap();
 
         // One whose manifest can't get into the queue (a folder has its name

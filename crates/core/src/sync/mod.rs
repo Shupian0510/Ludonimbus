@@ -65,6 +65,7 @@ mod gate;
 mod housekeeping;
 mod incomplete;
 mod lock;
+mod own;
 mod playing;
 mod publish;
 mod queue;
@@ -79,6 +80,7 @@ pub use carry::{carried_for, saves_version, too_new};
 pub use gate::{Gate, Phase};
 pub use incomplete::{dismiss_unsent, export_unsent, unsent};
 pub use lock::{backlog, finish_owed, is_owed, lock_game, owe, owe_passive, owed_keys, sync_running, Backlog, BacklogState, GameLock};
+pub use own::Came;
 pub use playing::{checkpoint, Change, Checkpoint, Kept, Marks, Terms};
 pub use publish::{drop_pending, flush_pending, upload_pending};
 pub(crate) use queue::anything_waits;
@@ -104,7 +106,7 @@ use crate::cloud::v2::{IndexEntry, Manifest};
 use crate::cloud::{self, packs, Cloud};
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::{self, LocalState, SnapshotSummary};
-use crate::state::{self, Came, GameState, Watched};
+use crate::state::{self, GameState, Watched};
 use crate::vv::Vv;
 use crate::{logger, moment, paths, util};
 use anyhow::{anyhow, Result};
@@ -504,19 +506,15 @@ pub(crate) fn must_wait(e: &anyhow::Error) -> bool {
 /// Remember that this device is now at version `at`, made by the device
 /// called `device_name`. `left_out`: the files of it that are not among the
 /// game's saves on this device ([`state::LeftOut`]); they are part of what
-/// the device is at, noted in the same step.
-fn mark_synced(key: &str, at: Base, device_name: &str, own_device: &str, left_out: &[String]) -> Result<()> {
-    state::update_game(key, |g| note_synced(g, &at, device_name, own_device, left_out))
-}
-
-/// [`mark_synced`] as part of a step that notes more.
-fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str, left_out: &[String]) {
+/// the device is at, noted in the same step. `came`: what becomes of progress of
+/// this device's own ([`own`]).
+fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str, left_out: &[String], came: Came) {
     g.last_synced_id = Some(at.id.clone());
     g.last_synced_hash = Some(at.content_hash.clone());
     g.last_synced_vv = at.vv.clone();
     g.last_synced_by = at.by.clone();
     g.last_synced_knows = at.knows.clone();
-    g.came = Came::default();
+    g.came = came;
     g.there.line.join(&at.vv);
     // Somebody has to look first ([`run::note_in_step`]).
     g.there.over_news = None;
@@ -633,13 +631,14 @@ fn local_of(local: &LocalState, st: &GameState) -> Local {
     // older version of it, unchanged ([`crate::versions`]).
     let behind = || {
         let same = st.behind.as_deref() == Some(snapshot::content_hash(&local.entries).as_str());
-        (st.behind.is_some() && same && st.came.own.is_none()).then(|| decide::Base { content_hash: local.hash.clone(), ..Default::default() })
+        (st.behind.is_some() && same && st.came.own().is_none()).then(|| decide::Base { content_hash: local.hash.clone(), ..Default::default() })
     };
     Local {
         content_hash: (!local.is_empty()).then(|| local.hash.clone()),
         base: st.base().or_else(behind),
         there: there_before(st),
-        own: st.came.own,
+        own: st.came.own(),
+        kept: st.came.kept().to_vec(),
         ..Local::default()
     }
 }

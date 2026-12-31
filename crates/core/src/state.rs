@@ -1,8 +1,9 @@
 //! Per-device sync state (`%APPDATA%\Ludonimbus\state.json`).
 
-use crate::cloud::decide::{Base, Own, WhoChanged};
+use crate::cloud::decide::{Base, WhoChanged};
 use crate::cloud::known::Known;
 use crate::cloud::lineage::{LeftAt, There};
+use crate::sync::Came;
 use crate::vv::Vv;
 use crate::{lockfile::FileLock, moment, paths, util};
 use anyhow::Result;
@@ -159,9 +160,8 @@ pub struct GameState {
     /// What was seen of the last session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watched: Option<Watched>,
-    /// What is known of the saves here while nobody has settled whose are to stay,
-    /// these or the line's: this device is at no version of the line, or only at one
-    /// of its own that it made then.
+    /// What is known of how the saves here came to be, until nobody has to be asked
+    /// any more whose are to stay, these or the line's (`sync::own`).
     #[serde(skip_serializing_if = "Came::is_unknown")]
     pub came: Came,
     /// Steam Cloud kept the saves until Ludonimbus took them over, they
@@ -298,7 +298,7 @@ pub struct Watched {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<String>,
     /// The content of the last version of its progress that this device put beside
-    /// the history since ([`Came::kept`]).
+    /// the history since (`sync::own`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<String>,
     /// The content it left. `None` while it goes on, and for good when nobody
@@ -308,50 +308,6 @@ pub struct Watched {
     /// The device slept in the middle of it, by the time its end was seen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub slept: bool,
-}
-
-/// How the saves here came to be, as far as somebody knows ([`GameState::came`]).
-/// That the line has a version with the same contents doesn't say it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Came {
-    /// They are progress of this device's own ([`Local::own`]).
-    ///
-    /// [`Local::own`]: crate::cloud::decide::Local::own
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub own: Option<Own>,
-    /// The versions this device made of that progress as it is now, by id.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub kept: Vec<String>,
-}
-
-impl Came {
-    fn is_unknown(&self) -> bool {
-        *self == Came::default()
-    }
-
-    /// The user began the game anew: these came after nothing.
-    pub fn begun() -> Came {
-        Came { own: Some(Own::Begun), ..Came::default() }
-    }
-
-    /// They were played here, and are others than before.
-    pub fn played(&mut self) {
-        self.own.get_or_insert(Own::Played);
-        self.kept.clear();
-    }
-
-    /// The same once this device made version `id` of them and is at that one.
-    pub fn made_into(&self, id: &str) -> Came {
-        Came { own: self.own.or(Some(Own::Played)), kept: vec![id.to_string()] }
-    }
-
-    /// This device put version `id` of them beside the history.
-    pub fn keep(&mut self, id: &str) {
-        if self.own.is_some() {
-            self.kept.push(id.to_string());
-        }
-    }
 }
 
 /// When artwork was last picked automatically for a game.
@@ -593,34 +549,10 @@ mod tests {
         let counted = GameState { counter: 3, ..at_one }.once_removed().unwrap();
         assert_eq!((counted.counter, counted.last_synced_id, counted.came), (3, None, Came::default()));
 
-        let own = GameState { came: Came::begun().made_into("a2"), last_synced_id: Some("a2".into()), ..GameState::default() };
+        let begun: Came = serde_json::from_value(serde_json::json!({ "own": "begun", "kept": ["a2"] })).unwrap();
+        let own = GameState { came: begun.clone(), last_synced_id: Some("a2".into()), ..GameState::default() };
         let left = own.once_removed().unwrap();
-        assert_eq!((left.last_synced_id, &left.came.kept), (None, &vec!["a2".to_string()]));
-        let read: GameState = serde_json::from_value(serde_json::json!({ "came": left.came })).unwrap();
-        assert_eq!((read.came.own, &read.came), (Some(Own::Begun), &left.came));
-        assert!(!serde_json::to_string(&GameState::default()).unwrap().contains("came"));
-    }
-
-    /// Which versions are of the saves as they are now. Whose progress they are stays:
-    /// a game that was begun anew stays that while it is played on.
-    #[test]
-    fn versions_of_progress_of_its_own() {
-        let kept = |came: &Came| (came.own, came.kept.join(" "));
-        let mut came = Came::default();
-        came.keep("a1");
-        assert_eq!(kept(&came), (None, String::new()), "nobody knows how these came to be");
-        came.played();
-        came.keep("a1");
-        came.keep("a2");
-        assert_eq!(kept(&came), (Some(Own::Played), "a1 a2".into()));
-        assert_eq!(kept(&came.made_into("a3")), (Some(Own::Played), "a3".into()));
-        came.played();
-        assert_eq!(kept(&came), (Some(Own::Played), String::new()));
-        let mut begun = Came::begun().made_into("a4");
-        assert_eq!(kept(&begun), (Some(Own::Begun), "a4".into()));
-        begun.played();
-        assert_eq!(kept(&begun), (Some(Own::Begun), String::new()));
-        assert_eq!(kept(&Came::default().made_into("a5")), (Some(Own::Played), "a5".into()));
+        assert_eq!((left.last_synced_id, left.came), (None, begun));
     }
 
     #[test]

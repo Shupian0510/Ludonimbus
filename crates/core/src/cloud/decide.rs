@@ -241,16 +241,17 @@ pub struct Local {
     /// yet, where they aren't in the view of it either.
     pub made: Vec<String>,
     /// The versions with the very saves here that this device put beside the history
-    /// itself ([`LineView::kept_by`]). Of progress of its `own`: all it made of that.
+    /// itself ([`LineView::kept_by`]). Of progress of its `own`: all it made of that,
+    /// also the one it is at.
     pub kept: Vec<String>,
-    /// They are progress of this device's own, made while it was at no version of the
-    /// line, and nobody has settled yet whose are to stay. A version that has the very
-    /// same saves is another one. `None`, and no base: nobody saw how they came to be,
-    /// and what they equal is all there is to go by.
+    /// They are progress of this device's own, and nobody has settled yet whose are to
+    /// stay ([`Local::is_open`]) or it is at the version it made of them. Any other
+    /// version that has the very same saves is another one. `None`, and no base:
+    /// nobody saw how they came to be, and what they equal is all there is to go by.
     pub own: Option<Own>,
 }
 
-/// How saves came to be that are no version of the line ([`Local::own`]).
+/// How saves came to be that nobody has chosen about yet ([`Local::own`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Own {
@@ -258,6 +259,10 @@ pub enum Own {
     Begun,
     /// They were played here.
     Played,
+    /// Nobody saw. They are just what one of several newest versions is, and this
+    /// device was at another one: it is at that one now, for what is played next. But
+    /// that it is to stay nobody has said.
+    Unseen,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,7 +311,7 @@ pub fn decide(local: &Local, line: &LineView) -> Action {
 /// `local` as it is compared with `line`: a base beside the history counts
 /// as none, and what is here as progress of this device's own. Also where the
 /// newest version has that base in it: a user may just have gone back to it.
-fn compared<'a>(local: &'a Local, line: &LineView) -> Cow<'a, Local> {
+pub(crate) fn compared<'a>(local: &'a Local, line: &LineView) -> Cow<'a, Local> {
     match local.base.as_ref().is_some_and(|b| line.get(&b.id).is_some_and(IndexEntry::is_side)) {
         true => Cow::Owned(Local { base: None, own: local.own.or(Some(Own::Played)), kept: Vec::new(), ..local.clone() }),
         false => Cow::Borrowed(local),
@@ -341,7 +346,8 @@ fn decide_on(local: &Local, line: &LineView) -> Action {
 
     // `in_a_head`: some head has what the saves here went on from in it.
     let (changed, in_a_head) = match &local.base {
-        Some(base) => (base.content_hash != mine, heads.iter().any(|h| line.has(&h.id, base))),
+        // Progress nobody has chosen about is new here, whatever it equals.
+        Some(base) => (local.is_open() || base.content_hash != mine, heads.iter().any(|h| line.has(&h.id, base))),
         // No memory of a sync: saves that equal a version of the line are
         // that version, unchanged, but not when Steam may have changed them, nor
         // when they are this device's own progress. No other row asks where no
@@ -363,7 +369,8 @@ fn decide_on(local: &Local, line: &LineView) -> Action {
     }
 
     if forked {
-        let stands_for_local = heads.iter().any(|h| h.content_hash == mine) || (!changed && in_a_head);
+        let is_one = !local.is_open() && heads.iter().any(|h| h.content_hash == mine);
+        let stands_for_local = is_one || (!changed && in_a_head);
         return Action::Conflict { candidates: candidates(), local_is_candidate: !stands_for_local };
     }
     match (changed, base_is_head) {
@@ -394,8 +401,8 @@ fn same_saves<'a>(hash: &'a str, line: &'a LineView) -> impl DoubleEndedIterator
 /// another id, so the name counts as well, for either. A Switch doesn't upload
 /// by itself, and its versions don't say which PC did it. Nor when the question
 /// would come all the same, as Steam may have changed the saves here
-/// ([`Local::maybe_steams`]) or they are progress of this device's own
-/// ([`Local::own`]).
+/// ([`Local::maybe_steams`]) or they are progress of this device's own that nobody
+/// has chosen about ([`Local::is_open`]).
 ///
 /// It may be up to date by now without the line showing it, the cloud may not
 /// have that version any more, and what it made before its update is asked about
@@ -407,7 +414,7 @@ pub fn older_app(local: &Local, line: &LineView, device: (&str, &str)) -> Option
         return None;
     }
     let local = compared(local, line);
-    if local.base.is_none() && local.own.is_some() {
+    if local.is_open() {
         return None;
     }
     let line = &line.usable();
@@ -453,6 +460,7 @@ pub fn who_changed(local: &Local, line: &LineView, device: &str, shown: &str) ->
     // What these equal says nothing of what they went on from.
     match local.own {
         Some(Own::Begun) => return WhoChanged::Anew,
+        Some(Own::Unseen) => return WhoChanged::Unknown,
         Some(Own::Played) if local.base.is_none() && !only_the_clouds => return WhoChanged::Unknown,
         _ => {}
     }
@@ -488,7 +496,8 @@ fn came_to_be<'a>(s: &'a IndexEntry, line: &'a LineView) -> &'a IndexEntry {
 /// is at back over those it went on from, the first that `shown` is known to
 /// have in it. Where the line doesn't say which one it was, saves that aren't
 /// uploaded yet count from what was synced here last. When they are an older
-/// version of the line (a memory card came back), somebody put them here.
+/// version of the line (a memory card came back), somebody put them here, unless
+/// they were seen to be played here.
 ///
 /// When one of the two was played on from saves just like the other, somebody
 /// may have copied those over by hand before they were uploaded. When what is here
@@ -501,13 +510,15 @@ fn changed_here(local: &Local, line: &LineView, device: &str, shown: &str) -> Op
     if !not_uploaded && line.unsaid(shown, &base).is_some() {
         return None;
     }
-    if not_uploaded && same_saves(here, line).next().is_some() {
+    let was_seen = matches!(local.own, Some(Own::Begun | Own::Played));
+    if not_uploaded && !was_seen && same_saves(here, line).next().is_some() {
         return None;
     }
     let played = played_here(local, line, device);
     let mut made_here = not_uploaded || !played.is_empty();
     // Each version once at most, whatever they name.
     let back_from = |id: &str| std::iter::successors(line.get(id), |s| line.get(s.parent.as_deref()?)).take(line.snapshots.len());
+    let is_on_these = |until: &str| back_from(shown).take_while(|v| v.id != until).any(|v| v.content_hash == *here);
     for s in back_from(&base.id) {
         if s.content_hash == other.content_hash {
             return None;
@@ -518,13 +529,12 @@ fn changed_here(local: &Local, line: &LineView, device: &str, shown: &str) -> Op
             if !changed && played.iter().any(|s| !line.has(shown, &Base::of(s, line))) {
                 return None;
             }
-            let is_on_these = changed && back_from(shown).take_while(|v| v.id != s.id).any(|v| v.content_hash == *here);
             // These may be another device's.
-            return (!is_on_these && (made_here || !changed)).then_some(changed);
+            return (!(changed && is_on_these(&s.id)) && (made_here || !changed)).then_some(changed);
         }
         made_here |= s.device_id == device;
     }
-    (not_uploaded && other.content_hash != base.content_hash).then_some(true)
+    (not_uploaded && other.content_hash != base.content_hash && !is_on_these("")).then_some(true)
 }
 
 /// The push that makes the saves here the newest version of the line, built
@@ -1332,7 +1342,7 @@ mod tests {
         assert_eq!(of(forgot("b2")), (ask(&["b3", "c1"], false), vec![WhoChanged::Cloud; 2]));
     }
 
-    /// Made here while this device was at no version. Whichever has the very same
+    /// Made here, and nobody has chosen about them yet. Whichever has the very same
     /// saves is another one, so the user is asked until somebody chose. When these
     /// were taken elsewhere, the newest version names what this device made of them.
     #[test]
@@ -1357,12 +1367,33 @@ mod tests {
             assert_eq!(decide(&own(how, "b3", &[]), &l), Action::Adopt { id: "b3".into() });
         }
         assert_eq!(decide(&forgot("b2"), &l), pull("b3"), "nobody saw how these came to be");
-        // Next to several they are one more, but for one of those.
+        // Next to several they are one more, also when one of those looks the same.
         let several = line(&["a1", "b2 on a1", "b3 on b2", "d1 on b2"]);
         let of = |here: Local| (decide(&here, &several), told(&here, &several, "c"));
         assert_eq!(of(own(Own::Begun, "b2", &[])), (ask(&["b3", "d1"], true), vec![WhoChanged::Anew; 2]));
-        assert_eq!(of(own(Own::Begun, "d1", &[])), (ask(&["b3", "d1"], false), vec![WhoChanged::Cloud]));
-        assert_eq!(told(&own(Own::Played, "d1", &[]), &several, "d"), vec![WhoChanged::Both], "this device made that one, too");
+        assert_eq!(of(own(Own::Begun, "d1", &[])), (ask(&["b3", "d1"], true), vec![WhoChanged::Anew]));
+        assert_eq!(of(own(Own::Played, "d1", &[])), (ask(&["b3", "d1"], true), vec![WhoChanged::Unknown]));
+        assert_eq!(of(own(Own::Unseen, "d1", &[])), (ask(&["b3", "d1"], true), vec![WhoChanged::Unknown]));
+        // So they are on a device that is at a version of the line, whichever.
+        let at_one = |how, id: &str, here: &str| Local { own: Some(how), ..at(&several, id, here) };
+        for id in ["a1", "b2", "b3", "d1"] {
+            for here in ["a1", "b2", "b3", "d1", "x"] {
+                let (played, begun) = (of(at_one(Own::Played, id, here)), of(at_one(Own::Begun, id, here)));
+                let others = if ["b3", "d1"].contains(&here) { 1 } else { 2 };
+                assert_eq!((&played.0, played.1.len()), (&ask(&["b3", "d1"], true), others), "{here} at {id}");
+                assert!(played.1.iter().all(|who| [WhoChanged::Both, WhoChanged::Unknown].contains(who)), "{here} at {id}: {played:?}");
+                assert_eq!(begun, (ask(&["b3", "d1"], true), vec![WhoChanged::Anew; others]));
+                assert_eq!(of(at_one(Own::Unseen, id, here)).1, vec![WhoChanged::Unknown; others]);
+            }
+        }
+        assert_eq!(of(at_one(Own::Played, "a1", "d1")).1, vec![WhoChanged::Both]);
+        assert_eq!(of(at(&several, "d1", "d1")), (ask(&["b3", "d1"], false), vec![WhoChanged::Cloud]), "nobody has to be asked about these");
+        // Played back to what it was at, and the cloud went on.
+        for (id, here) in [("a1", "a1"), ("b2", "b2"), ("b2", "a1")] {
+            assert_eq!(decide(&Local { own: Some(Own::Played), ..at(&l, id, here) }, &l), ask(&["b3"], true), "{here} at {id}");
+        }
+        assert_eq!(decide(&at(&l, "b2", "b2"), &l), pull("b3"));
+        assert_eq!(decide(&Local { own: Some(Own::Played), kept: vec!["b2".into()], ..at(&l, "b2", "b2") }, &l), pull("b3"), "that is its own");
         // A version of this device with the same saves tells nothing of what they came
         // after. One that it made of them does.
         let apart = line(&["a1", "c1 on a1", "c2 on c1", "b1 on a1"]);
@@ -1371,8 +1402,10 @@ mod tests {
         assert_eq!(told(&made, &apart, "c"), vec![WhoChanged::Unknown, WhoChanged::Both]);
         // Nor is an older Ludonimbus why, but for the one it made.
         let old = line(&["steam a1", "old steam b1 on a1"]);
-        let made = Local { own: Some(Own::Played), ..at(&old, "a1", "a1") };
-        assert_eq!([forgot("a1"), own(Own::Played, "a1", &[]), made].map(|here| older_app(&here, &old, ("c", "")).is_some()), [true, false, true]);
+        let open = Local { own: Some(Own::Played), ..at(&old, "a1", "a1") };
+        let made = Local { kept: vec!["a1".into()], ..open.clone() };
+        let of = [forgot("a1"), own(Own::Played, "a1", &[]), open, made];
+        assert_eq!(of.map(|here| older_app(&here, &old, ("c", "")).is_some()), [true, false, false, true]);
         // At a version of its own beside the history. The user may just have gone
         // back to it, whatever the newest one says of it.
         for (l, newest) in [(&l, "b3"), (&taken, "b4")] {
@@ -1508,6 +1541,11 @@ mod tests {
         // Nor whether its user saw what is here, and passed it over (#378).
         let l = line(&["a1", "b1 on a1", "old c1 on a1", "old c2 on c1 over b1"]);
         assert_eq!(told(&at(&l, "b1", "b1"), &l, "b"), [Unknown]);
+        // Played here, and exactly what a7 was played on from. Steam may have carried it
+        // there: a device that leaves its saves to Steam doesn't say what else it had.
+        let l = line(&["a1", "steam a2 on a1", "steam c4 on a2", "steam a7 on c4"]);
+        let played = |text: &str| Local { own: Some(Own::Played), ..at(&l, "a1", text) };
+        assert_eq!(["c4", "x"].map(|text| who_changed(&played(text), &l, "b", "a7")), [Unknown, Both]);
         // What it left out is about its own versions, not about one beside them.
         let l = line(&["steam a1", "steam a2 on a1", "old steam b1 on a2", "steam c1 on a1"]);
         assert_eq!(["b1", "c1"].map(|shown| who_changed(&at(&l, "a2", "a2"), &l, "a", shown)), [Unknown, Both]);

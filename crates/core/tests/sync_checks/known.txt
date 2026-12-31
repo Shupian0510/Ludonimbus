@@ -96,6 +96,19 @@ Ann: Pc sky
   Ann exits
   Bob launches
 
+#369 和另一种版本共用一条存档线，第一次同步时又读不到对方那份：以后取回自己的旧存档，会和手上的混在一起
+breaks: Torn
+Ann: Pc sky
+* Bob: Snes9x sky
++ Bob: Snes9x sky-9
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits; at read version: refused
+  Bob launches
+  Bob plays b3
+  Bob restores b2
+
 #369 和另一种版本共用一条存档线，也会多问。存档的位置跟着改成对方的以后，同一份存档还会当成两份来问
 breaks: Question
 Ann: Pc sky
@@ -141,6 +154,32 @@ Cat: Eden sky
   Ann plays a1
 * Bob keeps games apart
   Bob plays b2
+
+#369 和另一种版本共用一条存档线，取回对方那份时有个文件正被占着，没有换成：接着玩的那份会混进自己更早的文件
+breaks: Mixed
+Ann: Pc sky
+* Bob: Snes9x sky
++ Bob: Pc sky
+  Ann launches
+  Ann plays a1
+  Bob plays b2
+  Ann exits; at read card: Bob exits
+  Ann launches, takes the cloud's; at read b.sav.lntmp: held
+  Ann plays a4
+  Ann exits
+
+#369 先关掉了和 Switch 的互通，再设成各存各的：不管用，同样的模拟器还是会接上它的存档
+breaks: Choice
+Ann: Switch sky
+Bob: Eden sky
+Cat: Eden sky
+  Ann plays a1
+  Ann exits
+* Bob turns Switch off
+  Bob keeps games apart
+  Bob plays b2
+  Bob exits
+  Cat launches
 
 #371 第一次同步前先用了「用这份存档」、存档转换或导入分享，游戏就和 Switch 等版本各留各的
 breaks: Apart
@@ -193,6 +232,14 @@ Ann: Pc sky
   Ann exits
   Ann puts the card back
   Ann looks
+
+#375 玩完那一刻程序被结束，后台来补传时存档卡又不在：卡回来以后不会自己补传，要等下次启动游戏
+breaks: Waits
+Ann: Eden sky
+  Ann plays a1
+  Ann exits; at lock locks/sync-<game>.lock: the program ends
+* Ann takes the card out
+  Ann works in the background
 
 #377 恢复或取回存档时程序被结束或断电，混合的、空的存档会不问就传成最新
 breaks: Mixed
@@ -248,6 +295,18 @@ Bob: Pc sky
   Ann plays a3
   Ann exits
 * Bob launches; at swap b.sav: held
+
+#377 恢复到一半程序被结束，下次启动时又有个文件正被别的程序占着：换不上去也放不回来，手上一个文件都不剩
+breaks: Replaced
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+* Ann restores a1; at swap a.sav: the program ends
+  Bob launches
+  Bob plays b2
+  Bob exits
+* Ann launches; at swap b.sav: held
 
 #377 换文件换到一半的时候存储卡被拔掉，插回来以后，混在一起的存档也传上去
 breaks: Mixed
@@ -326,6 +385,22 @@ Ann: Pc sky
   Ann exits
 * Ann restores a1; at swap a.sav: the program ends
 * Ann exits; at read state.json #?: held
+
+#377 重新添加以后断网玩过，选用云端的，换到一半程序被结束：没选的那份传上去了，别的设备还是会被问
+breaks: Question
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob exits
+  Bob adds the game again
+  Bob goes offline
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Bob comes online
+* Bob launches, takes the cloud's; at swap a.sav: the program ends
+  Ann launches
 
 #378 两台都有新进度、还没人选过时，没有新进度的第三台也被问，只列出其中一台的
 breaks: Question
@@ -470,6 +545,20 @@ Ann: Pc sky
 * Ann adds the game from the cloud
   Ann looks
 
+#386 选了「备份」的那台上传的最后一步断了，另一台选用了那一份，接着玩，那一份又被清理掉：这台再来时把它又传成最新的一份，别的设备被多问一次
+breaks: Older
+Old versions are let go soon.
+Ann: Steam sky, synced
+Bob: Steam sky
+  Ann plays a1
+  Ann uploads while playing
+  Bob plays b2
+* Bob exits; at after put index: the program ends
+  Ann launches, takes the cloud's
+  Ann plays a4
+  Ann exits
+  Bob exits
+
 #387 打开和 Switch 的互通，问用哪一份之前断了网，下次启动时这台的进度不问就被换掉
 breaks: Replaced
 Ann: Eden sky
@@ -579,6 +668,15 @@ Ann: Ryujinx sky
   Ann plays a1
 * Ann exits; at read portable/bis/system/save/<name>/0/imkvdb.arc: fails
 
+#393 第一次同步时这个文件恰好读不出一次，当成没有存档，本机玩过的那份不问就被云端的换掉
+breaks: Replaced
+Ann: Switch sky
+Bob: Ryujinx sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+* Bob exits; at read portable/bis/system/save/<name>/0/imkvdb.arc #?: fails
+
 #393 打开页面的时候这个文件读不出一次，页面说没有存档
 breaks: Page
 Ann: Ryujinx sky
@@ -602,6 +700,16 @@ Ann: Pc sky
 * Ann takes the card out
   Ann plays a2
   Ann exits
+
+#398 存档没了以后从头玩，想还原原来的进度，还原到一半程序被结束：新开的这一局先传成最新
+breaks: Anew
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann deletes its saves
+  Ann plays a2
+  Ann exits; at swap lines/<game>.base.json: the program ends
+* Ann restores a1; at remove b.sav.lnold #2: the program ends
 
 #399 第一次找 Steam 装在哪里时，设置文件恰好读不出，之后一直当成没有装 Steam，页面一直出错
 breaks: Page
@@ -662,6 +770,22 @@ Ann: Pc sky
 * Ann picks the folder with c2
   Ann launches, takes the cloud's
 
+#402 复古模拟器的游戏从云端添加以后断网玩过，第一次启动时也连着问两遍
+breaks: Choice
+Ann: Pc sky
+* Bob: Snes9x sky
++ Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob launches, keeps its own
+  Bob adds the game from the cloud
+  Bob goes offline
+  Bob plays b4
+  Bob exits
+  Bob comes online
+  Bob launches, takes the cloud's
+
 #402 换过存档文件夹的设备断网时先留了一份，另一台传的和它一样：联网以后也当成两份来问
 breaks: Question
 Ann: Pc sky
@@ -710,3 +834,19 @@ Bob: Pc sky
   Bob exits
   Bob comes online
   Bob exits
+
+#417 三台电脑的存档文件夹名字不一样时，取回别人的存档会留下自己多出来的旧文件，两份混在一起传成最新
+breaks: Torn
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+* Ann picks the folder with b1
+  Ann launches
+  Bob launches
+  Bob plays b3
+  Cat goes offline
+  Cat plays c4
+  Cat exits
+  Cat comes online
+  Cat exits
+  Bob launches, takes the cloud's

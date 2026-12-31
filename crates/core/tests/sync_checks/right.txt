@@ -2799,3 +2799,649 @@ Cat: Eden sky
   Cat turns Switch off
   Bob reads the cards
   Bob launches
+
+两台各玩了一局、还没人选，第三台接着旧的一份玩，玩出来的恰好和其中一份一模一样：另外两台选了别的那份以后，这台照样要问，不能不问就换掉
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Cat launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Ann plays a3
+  Ann exits
+  Bob comes online
+  Bob works in the background
+  Cat plays c4=b2
+  Cat exits
+  Cat looks
+  Bob syncs, takes the cloud's
+  Cat looks
+  Cat works in the background
+  Bob plays b5
+  Bob exits
+  Cat looks
+  Cat launches
+
+问过以后没有选，又开了一局什么都没玩：别台选了以后也照样要问
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Cat launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Ann plays a3
+  Ann exits
+  Bob comes online
+  Bob works in the background
+  Cat plays c4=b2
+  Cat exits
+  Cat launches
+  Cat exits
+  Bob syncs, takes the cloud's
+  Cat launches
+  Cat exits
+  Bob plays b5
+  Bob exits
+  Cat launches
+
+同步过的设备选了从头玩，玩出来的恰好和并列着的一份一模一样：别台选了另一份以后也要问
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Cat launches
+  Cat exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Ann plays a3
+  Ann exits
+  Bob comes online
+  Bob works in the background
+  Cat deletes its saves
+  Cat launches, keeps its own
+  Cat plays c4=b2
+  Cat exits
+  Cat looks
+  Bob syncs, takes the cloud's
+  Bob plays b5
+  Bob exits
+  Cat launches
+
+断网启动时存档已经没了，从头玩出来的恰好和并列着的一份一模一样：别台选了另一份以后也要问
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Cat launches
+  Cat exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Ann plays a3
+  Ann exits
+  Bob comes online
+  Bob works in the background
+  Cat deletes its saves
+  Cat goes offline
+  Cat launches
+  Cat plays c4=b2
+  Cat comes online
+  Cat exits
+  Bob syncs, takes the cloud's
+  Bob plays b5
+  Bob exits
+  Cat launches
+
+只看见这一局开始、没看见结束，就把游戏移除再添加了，玩出来的又恰好和历史里更早的一份一模一样：要问
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob plays b3=a1
+  Bob adds the game again
+  Ann plays a4
+  Ann exits
+  Bob launches
+
+没看见结束就换了存档文件夹，也一样
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob plays b3=a1
+  Bob picks the folder with a1
+  Ann plays a4
+  Ann exits
+  Bob launches
+
+没看见结束就打开了「和 Switch 一起同步」，也一样
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob turns Switch off
+  Bob launches
+  Bob plays b3=a1
+  Bob turns Switch on
+  Ann plays a4
+  Ann exits
+  Bob launches
+
+存档留给 Steam 的时候，看着玩出来的恰好和并列着的一份一模一样；改成由 Ludonimbus 同步以后，别台选了另一份：要问
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Cat brings a1 by hand
+  Cat exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Ann plays a3
+  Ann exits
+  Bob comes online
+  Bob works in the background
+  Cat launches
+  Cat plays c4=b2
+  Cat exits
+  Cat goes to sync
+  Bob syncs, takes the cloud's
+  Bob plays b5
+  Bob exits
+  Cat launches
+
+别台先选、这台后改成由 Ludonimbus 同步，也一样
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Cat brings a1 by hand
+  Cat exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Ann plays a3
+  Ann exits
+  Bob comes online
+  Bob works in the background
+  Cat launches
+  Cat plays c4=b2
+  Cat exits
+  Bob syncs, takes the cloud's
+  Bob plays b5
+  Bob exits
+  Cat goes to sync
+  Cat launches
+
+改过来又交回给 Steam，中间开了一局什么都没玩，再改成由 Ludonimbus 同步：还是要问
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Cat brings a1 by hand
+  Cat exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Ann plays a3
+  Ann exits
+  Bob comes online
+  Bob works in the background
+  Cat launches
+  Cat plays c4=b2
+  Cat exits
+  Cat goes to sync
+  Cat goes to backup
+  Cat launches
+  Cat exits
+  Cat goes to sync
+  Bob syncs, takes the cloud's
+  Bob plays b5
+  Bob exits
+  Cat launches
+
+存档留给 Steam 的时候，玩到一半睡过：可能是 Steam 换上来的，照内容认成云端那一份，直接接着不算错
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Cat brings a1 by hand
+  Cat exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Ann plays a3
+  Ann exits
+  Bob comes online
+  Bob works in the background
+  Cat launches
+  Cat sleeps
+  Cat plays c4=b2
+  Cat exits
+  Cat goes to sync
+  Bob syncs, takes the cloud's
+  Bob plays b5
+  Bob exits
+  Cat launches
+
+停在一份上，断网先玩成别的，又玩回和它一模一样的：别台这时接着玩了，要问
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Bob goes offline
+  Bob launches
+  Bob plays b2
+  Bob launches
+  Bob plays b3=a1
+  Bob exits
+  Ann plays a4
+  Ann exits
+  Bob comes online
+  Bob looks
+  Bob launches
+
+别台恢复了更早的一份，也一样
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob exits
+  Bob goes offline
+  Bob launches
+  Bob plays b3
+  Bob launches
+  Bob plays b4=a2
+  Bob exits
+  Ann restores a1
+  Bob comes online
+  Bob launches
+
+这台自己的一份还没有传，别的设备用手拷去一样的内容接着玩、先传了：别人那份里没有这台的编号，要让用户选
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob pauses auto-sync
+  Bob plays b2
+  Bob exits
+  Ann brings b2 by hand
+  Ann launches
+  Ann plays a4
+  Ann exits
+  Bob resumes auto-sync
+  Bob exits
+  Ann launches
+
+选了一个放着旧存档的文件夹，先点一次「备份」，再启动：没有程序看见它怎么来的，云端早就有一样的一份，直接取最新的不算错
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob picks the folder with a1
+  Cat launches
+  Cat plays c2
+  Cat exits
+  Bob keeps its saves
+  Bob exits
+
+看着玩出来的恰好和另一台那份一样，第三台又从那份接着玩：Steam 可能早就把它带过去了，只能说看不出，不能说两边都有新进度
+Ann: Steam sky
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Ann exits
+  Cat launches
+  Cat plays c4
+  Cat exits
+  Bob plays b5=c4
+  Ann launches
+  Ann plays a7
+  Ann exits
+  Bob looks
+
+选了云端的，换到一半程序被结束，手上只剩几个旧文件，再选一次云端的：自己那份两次都看着放弃了，不再是最新不算错
+Ann: Steam sky, synced
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+  Ann launches, takes the cloud's; at swap a.sav: the program ends
+  Ann launches, takes the cloud's
+
+在历史里点了最新的那份（本来就是接着自己手上那份玩的），又玩了；别台后来还原了更早的一份：两边各有各的，要问
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann launches
+  Ann plays a3
+  Ann exits
+  Bob restores a3
+  Bob plays b4
+  Ann restores a1
+  Bob launches
+
+没有程序看见怎么玩出来的，恰好和并列着的一份一样，还没人选过；第三台又从那份接着玩：问不算错
+Ann: Steam sky
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob exits
+  Cat pauses auto-sync
+  Cat launches
+  Cat plays c2
+  Cat exits
+  Ann launches
+  Ann plays a4
+  Ann exits
+  Cat resumes auto-sync
+  Cat exits
+  Bob plays b5=a4
+  Bob exits
+  Cat launches
+  Cat plays c7
+  Cat exits
+  Bob launches
+
+存档留给 Steam，从来没同步过；手上那份在云端早就清理掉了：没有东西说得出新的一份是接着它玩的，说本机有新的不算错
+Old versions are let go soon.
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  40 days pass
+  Bob launches
+  Ann launches
+  Ann plays a2
+  Ann exits
+  Bob looks
+
+退出正在记的时候，游戏又写了一次，恰好写回开始时那份：分不清是玩回去的还是退出以后才写的，问不算错
+Ann: Switch sky
+Bob: Eden sky
+  Ann plays a1
+  Ann exits
+  Ann goes offline
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann launches
+  Ann plays a4
+  Ann exits; at read a.sav #2: Ann plays a5=a1
+  Ann comes online
+  Ann launches
+
+没有程序看见怎么玩出来的，恰好和并列着的一份一样，还没人选过；那份后来被接着玩了，不再是最新：还是要问，问的是并列着的另一份也不算错
+Ann: Steam sky, synced
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+  Ann plays a3=b2
+  Ann exits
+  Bob plays b4
+  Bob exits
+  Ann launches
+
+从没同步过，玩出来的恰好和最新的一份一样；它查云端的时候只有这一份，刚查完别台又传了接着玩的一份：下次直接取，不算错
+Ann: Switch sky
+Bob: Eden sky
+Cat: Eden sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann pauses auto-sync
+  Ann plays a2
+  Ann exits
+  Bob plays b4
+  Bob exits
+  Ann resumes auto-sync
+  Ann exits
+  Cat launches, keeps its own
+  Cat plays c5=b4
+  Ann launches, takes the cloud's
+  Ann plays a7
+  Ann exits; at list versions: fails
+  Cat launches; at read user/config/qt-config.ini #2: Ann works in the background
+  Cat launches
+
+改由 Steam 保管以后重新添加了游戏，看着玩了一局；开始时那份虽然和最新的一样，却没有程序看见它怎么玩出来的：别台多问一次不算错
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+  Ann plays a1
+  Ann exits
+  Bob exits
+  Ann plays a2
+  Ann exits
+  Ann adds the game again
+  Ann launches
+  Ann plays a4
+  Ann exits
+  Bob launches
+
+一台关掉了和 Switch 的互通，另一台打开了：用户要的就不一样，各存各的不算错
+Ann: Switch sky
+Bob: Ryujinx sky-9
+Cat: Ryujinx sky
+  Ann plays a1
+  Ann exits
+  Bob turns Switch off
+  Cat turns Switch on
+
+从头玩的那份选了用云端的换掉，文件刚换完、还没记下来程序就结束了：再问的时候还说「从头玩的」，不算错
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann goes offline
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+  Ann comes online
+  Ann exits
+  Cat launches, keeps its own
+  Cat plays c3=b2
+  Cat launches, takes the cloud's; at remove b.sav.lnold #2: the program ends
+  Ann launches, takes the cloud's
+  Cat launches
+
+存档留给 Steam：断网玩出来的那份还等着传，手上又变回和原来一样，Steam 就放进了别台的；再玩出来的排在那份后面，不算错
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Ann plays a4
+  Ann exits
+  Bob comes online
+  Bob plays b5=a1
+  Bob launches
+  Bob plays b7
+  Bob exits
+
+模拟器这边第一次启动查云端的时候游戏正好写了存档，先传了自己的；Switch 后来才有：要用户自己把两边连起来，各存各的不算错
+Ann: Eden sky
+Bob: Switch sky
+  Ann launches; at list cards: Ann plays a1
+  Bob plays b2
+  Bob exits
+
+存档留给 Steam 的第三台，手上是 Steam 带来的旧的一份，那份在云端早就清理掉了：没有东西说得出它更旧，两份并列着，不算错
+Old versions are let go soon.
+Ann: Steam sky, synced
+Bob: Steam sky
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob restores a1
+  40 days pass
+  Ann plays a2
+  Ann exits
+  Bob exits
+  Cat launches
+  Cat exits
+
+退出正在记的时候，游戏把从头玩的那份写成了和以前一样的：还说「从头玩的」，不算错
+Ann: Steam sky
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob exits
+  Cat plays c2
+  Ann plays a4
+  Ann exits
+  Cat exits
+  Bob deletes its saves
+  Bob launches, keeps its own
+  Bob plays b5
+  Bob exits; at read the saves #3: Bob plays b6=a1
+  Bob launches
+
+第一次取存档换到一半程序被结束，再关掉和 Switch 的互通：之后断网玩的是自己那条线的，重新打开时先传到那条线上，不算错
+Ann: Switch sky
+Bob: Eden sky-9
+  Ann plays a1
+  Ann exits
+  Bob launches; at swap a.sav: the program ends
+  Bob turns Switch off
+  Bob plays b2
+  Bob exits; at read card #3: offline
+  Bob turns Switch on
+
+没有同步过的设备，手上的和云端更早的一份一样，先手动留了一份：照样按内容认，直接换成最新的，不算错
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob picks the folder with b2=a1
+  Ann plays a2
+  Ann exits
+  Bob keeps its saves
+  Bob launches
+
+看着玩出来的那份没有传成，后来没有谁看见地变回和原来一样：别台有了新的，照样问，不算错
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann launches
+  Ann plays a2
+  Ann exits; at read a.sav #2: fails
+  Ann plays a3=a1
+  Bob launches
+  Bob plays b4
+  Bob exits
+  Ann launches
+
+手上的正好和并列最新里的一份一样，没有谁看见怎么来的，问着的时候别台由 Steam 接着那一份玩了：留下自己的，和接着玩的那份并列，不算错
+Ann: Steam sky
+Bob: Steam sky
+Cat: Steam sky, synced
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+  Cat launches, takes the cloud's
+  Cat exits
+  Bob launches
+  Ann launches
+  Ann plays a4
+  Ann exits
+  Cat plays c5=a4
+  Cat exits
+  Bob launches
+  Bob plays b7
+  Bob exits
+  Cat syncs, keeps its own
+
+还没同步过的那台断网时用手拷来一份，自己做成一个版本：它没有写明那是谁的，别台接着原来那份玩的，和它并列着问，不算错
+Ann: Steam sky
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob goes offline
+  Bob plays b2
+  Bob exits
+  Cat goes offline
+  Cat brings a1 by hand
+  Cat exits
+  Cat comes online
+  Cat exits
+  Bob comes online
+  Bob exits
+
+选了留自己的、从头玩，接着用手拷来别台的一份：分不出是不是玩出来的，还说「从头玩的」，不算错
+Ann: Switch sky
+Bob: Eden sky
+Cat: Eden sky
+  Ann plays a1
+  Ann exits
+  Ann pauses auto-sync
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob plays b4
+  Bob exits
+  Ann resumes auto-sync
+  Ann exits
+  Cat launches, keeps its own
+  Cat brings a2 by hand
+  Ann launches, takes the cloud's
+  Cat launches
