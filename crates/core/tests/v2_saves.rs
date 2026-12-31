@@ -13,10 +13,11 @@ use ludonimbus_core::cloud::memory::{Counts, Memory};
 use ludonimbus_core::cloud::packs::{self, LocalFile, Policy};
 use ludonimbus_core::cloud::repo::Repo;
 use ludonimbus_core::cloud::retention::{self, DeviceBase};
-use ludonimbus_core::cloud::saves::{self, Draft, Open, Place};
+use ludonimbus_core::cloud::saves::{self, Draft, Open, Place, Repair, Sources};
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::upgrade;
 use ludonimbus_core::cloud::v2::{self, GameRecord, Line, LineIndex, Manifest, Pin};
+use ludonimbus_core::cloud::whereabouts::{Cards, Game, Search};
 use ludonimbus_core::cloud::{CloudProvider, TRASH_DAYS};
 use ludonimbus_core::vv::Vv;
 use serde_json::Value;
@@ -779,7 +780,7 @@ fn a_large_save_uploads_what_changed_and_fetches_whole() {
     // destination is left as it was.
     store.remove(&v2::pack_path(GAME, &first.id)).unwrap();
     let e = saves::fetch(&store, &place, &view, &m, None, &some, &b.staging()).unwrap_err();
-    assert_eq!(packs::missing_pack(&e), Some(&packs::MissingPack { pack: first.id.clone() }));
+    assert_eq!(packs::gone_pack(&e).unwrap().pack, first.id);
     assert_eq!(tree(&some).keys().cloned().collect::<Vec<_>>(), ["saves/world/region0"]);
     // What it brings itself still comes.
     let mine = b.dest("mine");
@@ -1063,7 +1064,7 @@ fn a_borrowed_pack_that_cannot_be_put_back_takes_the_manifest_with_it() {
     let files = a.files();
     store.take();
     let err = saves::publish(&store, &place, &mut a.cache, &second, &q, &files, a.id).unwrap_err();
-    assert_eq!(packs::missing_pack(&err), Some(&packs::MissingPack { pack: first.id.clone() }));
+    assert_eq!(packs::gone_pack(&err).unwrap().pack, first.id);
     // Its pack, its manifest, a look at the packs, the manifest taken away
     // again; nothing uploaded in vain, the index as it was.
     assert_eq!(store.take(), counts(1, 0, 0, 1, 1, 1));
@@ -1084,6 +1085,122 @@ fn a_borrowed_pack_that_cannot_be_put_back_takes_the_manifest_with_it() {
     let dest = b.dest("x");
     saves::fetch(&store, &place, &view, &second, None, &dest, &b.staging()).unwrap();
     assert_eq!(tree(&dest), tree(&a.root()));
+}
+
+/// The game has two folders, and a pack the version takes files from is only
+/// in the one that isn't its line's. By the time anybody can see the version it
+/// is in the line's own: a device that looks nowhere else gets all of it.
+#[test]
+fn what_a_version_borrows_is_in_its_folder_before_it_is_there() {
+    let store = Memory::new();
+    let (before, now) = (place(), Place { folders: vec!["stardew-old".into(), GAME.into()], ..place() });
+    let mut a = Device::new("d-a", "Desktop");
+    a.large_save(1);
+    let first = a.push_at(&store, &before, tick());
+    let (home, old) = (v2::pack_path(GAME, &first.id), v2::pack_path("stardew-old", &first.id));
+    let pack = store.peek(&home).unwrap();
+    store.put(&old, &pack);
+    store.remove(&home).unwrap();
+    a.save("saves/world/region0", &bytes(77, 1024));
+    let view = a.open(&store, &now);
+    let second = a.make(&now, &view, std::slice::from_ref(&first.vv), Some(first.id.clone()), tick());
+    assert!(second.packs().contains(&first.id));
+    let (files, q) = (a.files(), a.queue());
+    saves::stage(&second, &files, &q).unwrap();
+
+    // The connection breaks right before its manifest is there.
+    assert!(saves::publish(&Flaky::new(&store, Kind::Write, 1), &now, &mut a.cache, &second, &q, &files, a.id).is_err());
+    assert!(store.peek(&v2::manifest_path(now.dir(), &second.id)).is_none());
+    assert_eq!(store.peek(&home), Some(pack), "all of it: other versions take from it too");
+
+    // Then only what is missing is sent.
+    store.take();
+    saves::publish(&store, &now, &mut a.cache, &second, &q, &files, a.id).unwrap();
+    assert_eq!(store.take(), counts(2, 0, 0, 2, 1, 0));
+    assert!(store.peek(&old).is_some(), "nothing is taken away over there");
+    let mut b = Device::new("d-b", "Deck");
+    b.pull(&store, &before, &second.id);
+    assert_eq!(tree(&b.root()), tree(&a.root()));
+}
+
+/// The pack is nowhere, and one of the game's cards is a riddle: a version
+/// nobody here knows of may take from it what isn't found. The pack isn't put
+/// back with less, no other version is marked, and this one waits.
+#[test]
+fn a_borrowed_pack_is_not_put_back_in_part_while_nobody_can_tell() {
+    let store = Memory::new();
+    let place = place();
+    let mut a = Device::new("d-a", "Desktop");
+    a.large_save(1);
+    let first = a.push_at(&store, &place, tick());
+    a.save("saves/world/region0", &bytes(77, 1024));
+    let view = a.open(&store, &place);
+    let second = a.make(&place, &view, std::slice::from_ref(&first.vv), Some(first.id.clone()), tick());
+    let (files, q) = (a.files(), a.queue());
+    saves::stage(&second, &files, &q).unwrap();
+    store.remove(&v2::pack_path(GAME, &first.id)).unwrap();
+    a.open(&store, &place);
+    let before = store.paths();
+    let riddle = Cards::new(|_| Ok(Game { unsure: Some("a riddle".into()), ..Default::default() }));
+    let shown = std::cell::Cell::new(false);
+    let err = saves::publish_noting(&store, &place, &mut a.cache, &second, &q, &files, a.id, &riddle, &shown).unwrap_err();
+    assert_eq!(packs::missing_pack(&err).unwrap().pack, first.id);
+    assert!(packs::gone_pack(&err).is_none() && err.to_string().contains("a riddle"), "{err:#}");
+    assert!(shown.get(), "another device may have seen it");
+    let own = v2::pack_path(GAME, &second.id);
+    assert_eq!(store.paths().into_iter().filter(|p| *p != own).collect::<Vec<_>>(), before, "nothing marked, nothing put back, no version");
+
+    // What every version known takes from it is here: put back whole.
+    a.save("saves/world/region0", &bytes(10, 1024));
+    let files = a.files();
+    saves::publish_noting(&store, &place, &mut a.cache, &second, &q, &files, a.id, &riddle, &shown).unwrap();
+    assert_complete(&store, &place);
+    let mut b = Device::new("d-b", "Deck");
+    for m in [&first, &second] {
+        b.pull(&store, &place, &m.id);
+        assert_eq!(saves::content_hash(&b.files()), m.content_hash);
+    }
+}
+
+/// Packs belong to the game: a version of another line of it takes files from
+/// the one that is gone, too. Put back, the pack lacks a file only that
+/// version had. It is marked like those of this line, or this one waits where
+/// nobody can tell.
+#[test]
+fn a_pack_put_back_with_less_marks_the_versions_of_other_lines_too() {
+    let store = Memory::new();
+    let (place, other) = (place(), Place { line: "other".into(), dirs: vec![v2::line_dir(GAME, "other")], ..place() });
+    let mut a = Device::new("d-a", "Desktop");
+    a.large_save(1);
+    let first = a.push_at(&store, &place, tick());
+    let files = first.files.iter().map(|f| v2::FileRef { pack: Some(first.id.clone()), ..f.clone() }).collect();
+    let copied = Manifest { id: ulid::Ulid::new().to_string(), line: "other".into(), files, ..first.clone() };
+    line::write_manifest(&store, other.dir(), &copied).unwrap();
+    a.save("saves/world/region0", &bytes(77, 1024));
+    let view = a.open(&store, &place);
+    let second = a.make(&place, &view, std::slice::from_ref(&first.vv), Some(first.id.clone()), tick());
+    let (files, q) = (a.files(), a.queue());
+    saves::stage(&second, &files, &q).unwrap();
+    store.remove(&v2::manifest_path(place.dir(), &first.id)).unwrap();
+    store.remove(&v2::pack_path(GAME, &first.id)).unwrap();
+    a.open(&store, &place);
+
+    let cards = |unsure: Option<&str>| {
+        let game = Game { lines: vec![place.clone(), other.clone()], folders: vec![GAME.into()], unsure: unsure.map(str::to_string), ..Default::default() };
+        Cards::new(move |_| Ok(game.clone()))
+    };
+    let marked = || store.peek(&v2::mark_path(other.dir(), &copied.id)).is_some();
+    let shown = std::cell::Cell::new(false);
+    let err = saves::publish_noting(&store, &place, &mut a.cache, &second, &q, &files, a.id, &cards(Some("a riddle")), &shown).unwrap_err();
+    assert!(packs::missing_pack(&err).is_some_and(|m| !m.is_certain()), "{err:#}");
+    assert!(store.peek(&v2::pack_path(GAME, &first.id)).is_none() && !marked());
+
+    saves::publish_noting(&store, &place, &mut a.cache, &second, &q, &files, a.id, &cards(None), &shown).unwrap();
+    assert!(store.peek(&v2::pack_path(GAME, &first.id)).is_some() && marked());
+    let b = Device::new("d-b", "Deck");
+    let view = saves::open(&store, &place, &mut LineCache::default()).unwrap();
+    saves::fetch(&store, &place, &view, &second, None, &b.dest("x"), &b.staging()).unwrap();
+    assert_eq!(tree(&b.dest("x")), tree(&a.root()));
 }
 
 // ---------------------------------------------------------------- cloud of 0.6
@@ -1197,6 +1314,35 @@ fn keep_rename_and_unkeep() {
     assert!(a.open(&store, &place).get(&s1.id).unwrap().pin.is_none());
     // Again: nothing to do.
     saves::unkeep(&store, &place, &s1.id).unwrap();
+}
+
+/// A version of 0.6 has its zip beside its manifest and is never put back, and
+/// of one that needs a newer Ludonimbus nobody here can say what it lacks. That
+/// nothing can be done for them is no reason to call them whole.
+#[test]
+fn what_cannot_be_put_back_is_not_whole_for_that() {
+    let store = sample();
+    let place = Place::of_key(OLD);
+    let mut a = Device::new("d-a", "Desktop");
+    let view = a.open(&store, &place);
+    let old = saves::manifest(&store, &place, &view, &view.head().unwrap().id).unwrap();
+    let cards = Cards::at_hand();
+    let put_back = |m: &Manifest| {
+        let mut search = Search::new(&store, &place, &cards);
+        saves::put_back(&mut search, &[(&place, &view)], &place, m, Sources::default(), &a.staging(), a.id, Utc::now()).unwrap()
+    };
+    let zip = format!("{}/{}.zip", v2::legacy_dir(OLD), old.id);
+    let was = store.peek(&zip).unwrap();
+    store.remove(&zip).unwrap();
+    assert_eq!(put_back(&old), Repair::Lost(vec![old.id.clone()]));
+    store.put(&zip, &was);
+    assert_eq!(put_back(&old), Repair::Complete);
+
+    let newer = Manifest { v: v2::LAYOUT, requires: vec!["chunks".into()], ..old };
+    match put_back(&newer) {
+        Repair::Unsure(why) => assert!(why.contains("chunks"), "{why}"),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

@@ -347,6 +347,10 @@ pub struct LocalState {
     /// say anything about: the scan couldn't read them, or they aren't there
     /// and nothing says what was in them ([`not_there`]).
     pub unread: Vec<PathBuf>,
+    /// Files that would go along as well and are gone from the cloud, by
+    /// their paths in the line. A version made of these saves is without
+    /// them, and doesn't say that they were deleted ([`scanned`]).
+    pub given_up: Vec<String>,
     /// The user said that these are all the saves there are
     /// ([`LocalState::all_there_is`]).
     pub complete: bool,
@@ -820,7 +824,8 @@ pub fn not_there(game: &GameEntry, local: &LocalState) -> Vec<PathBuf> {
 /// nothing else of the line.
 /// No location whose folder couldn't be read, nor one whose folder isn't
 /// there while files of the line belong in it ([`LocalState::unseen`]): this
-/// device can't say what is in it.
+/// device can't say what is in it. Nor a file it never had and couldn't take
+/// along ([`LocalState::given_up`]).
 pub fn scanned(game: &GameEntry, local: &LocalState) -> Scanned {
     let missing: Vec<String> = local.unseen.iter().filter_map(|p| own_path(game, p)).collect();
     let looked = |folder: &str| {
@@ -854,7 +859,8 @@ pub fn scanned(game: &GameEntry, local: &LocalState) -> Scanned {
         true => crate::placement::pattern_to_line(&game.folders_here, &own),
         false => bind::pattern_to_canon(&game.bind, &own),
     });
-    Scanned { saves: tidy_patterns(saves), exclude: tidy_patterns(exclude.collect()) }
+    let given_up = local.given_up.iter().filter(|p| named.is_match(p)).map(|p| globset::escape(p));
+    Scanned { saves: tidy_patterns(saves), exclude: tidy_patterns(exclude.chain(given_up).collect()) }
 }
 
 /// Wildcards (`root/…`) sorted by name, each once, and none that only names

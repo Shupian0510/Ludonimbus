@@ -664,6 +664,11 @@ pub struct MarkRef {
     pub since: Option<DateTime<Utc>>,
     #[serde(default)]
     pub tag: String,
+    /// There is no such mark: one sync does without the version, because its
+    /// pack wasn't found and nobody can tell whether it is gone
+    /// ([`super::whereabouts`]). Why, for the user. Never written anywhere.
+    #[serde(skip)]
+    pub unsure: Option<String>,
 }
 
 // ---------------------------------------------------------------------- index

@@ -15,7 +15,8 @@ use super::{log, BASE_DAYS, COMMENT};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
 use crate::cloud::v2::{IndexEntry, Manifest, Pin};
-use crate::cloud::{library, line, packs, Cloud, CloudGame, OpenLine};
+use crate::cloud::whereabouts::{Game, Search};
+use crate::cloud::{line, packs, Cloud, CloudGame, OpenLine};
 use crate::config::{self, GameEntry};
 use crate::snapshot::{self, SnapshotMeta, Trigger};
 use crate::{paths, state, util};
@@ -66,9 +67,10 @@ impl<'a> FilesHere<'a> {
 
     /// Whether the saves here were read and are what the error says lacks:
     /// a borrowed pack that is gone, with its content not on this device
-    /// either. Uploading the version again can't help then.
+    /// either. Uploading the version again can't help then. While nobody can
+    /// tell whether it is gone the version waits.
     fn lost(&self, e: &anyhow::Error) -> bool {
-        packs::missing_pack(e).is_some() && matches!(self.read, Some(Some(_)))
+        packs::gone_pack(e).is_some() && matches!(self.read, Some(Some(_)))
     }
 }
 
@@ -82,23 +84,13 @@ fn waited_too_long(m: &Manifest, view: &LineView) -> bool {
     Utc::now() - m.created_at > Duration::days(BASE_DAYS) || base.is_none_or(IndexEntry::is_incomplete)
 }
 
-/// The game's other save lines besides `here`, each read. Packs belong to
-/// the game, so a pack put back has to be whole for the snapshots of every
-/// line. Only on the rare ways that put packs back: one listing per line,
-/// and its index.
-pub(super) fn other_lines_of(cloud: &Cloud, here: &Place) -> Result<Vec<(Place, LineView)>> {
-    let library = cloud.library()?;
-    let Some(record) = library::resolve(&library.records, &here.game) else { return Ok(Vec::new()) };
-    let mut out = Vec::new();
-    for l in &record.lines {
-        let place = Place::of(record, l);
-        if place.dir() == here.dir() {
-            continue;
-        }
-        let view = cloud.peek(&place)?;
-        out.push((place, view));
-    }
-    Ok(out)
+/// The save lines of `game` besides `here`, each read. Packs belong to the
+/// game, so a pack put back has to be whole for the snapshots of every line.
+/// Only on the rare ways that put packs back: one listing per line, and its
+/// index.
+pub(super) fn other_lines_of(cloud: &Cloud, game: &Game, here: &Place) -> Result<Vec<(Place, LineView)>> {
+    let others = game.lines.iter().filter(|p| !p.dirs.iter().all(|d| here.dirs.contains(d)));
+    others.map(|place| Ok((place.clone(), cloud.peek(place)?))).collect()
 }
 
 /// Upload one waiting version and make it part of its line. It stays in the
@@ -183,13 +175,15 @@ fn publish_queued(
     }
     let borrows = packs::borrows(m);
     if borrows && seen.is_none() && !saves::was_shown(dir, &m.id) && waited_too_long(m, &line.view) {
+        let cards = cloud.cards(&line.place);
         let local = here.get().unwrap_or_default().to_vec();
         let zips = repair_zips(&key);
-        let others = other_lines_of(cloud, &line.place)?;
+        let others = other_lines_of(cloud, &*cards.game_of(m)?, &line.place)?;
         let mut lines: Vec<(&Place, &LineView)> = vec![(&line.place, &line.view)];
         lines.extend(others.iter().map(|(p, v)| (p, v)));
         let sources = saves::Sources { local: &local, zips: &zips };
-        if let Some(whole) = saves::repair_queued(cloud.files(), &lines, &line.place, m, sources, dir, &paths::staging_dir())? {
+        let mut search = Search::new(cloud.files(), &line.place, &cards);
+        if let Some(whole) = saves::repair_queued(&mut search, &lines, m, sources, dir, &paths::staging_dir())? {
             log(format!("{key}: {} took files from packs that are gone; it takes them from elsewhere now", m.id));
             *m = whole;
             util::atomic_write(&dir.join(format!("{}.json", m.id)), &serde_json::to_vec(m)?)?;
@@ -200,21 +194,24 @@ fn publish_queued(
         false => Vec::new(),
     };
     may()?;
-    match saves::publish_noting(cloud.files(), &line.place, &mut line.cache, m, dir, &files, cloud.device_id(), shown) {
+    // Asked anew once what is uploaded first is there: that can take long.
+    let cards = cloud.cards(&line.place);
+    match saves::publish_noting(cloud.files(), &line.place, &mut line.cache, m, dir, &files, cloud.device_id(), &cards, shown) {
         Ok(()) => {}
         Err(e) if packs::missing_pack(&e).is_some() => {
             // The manifest was in the cloud for a moment, and stays as it is:
             // the packs are put back whole.
             let zips = repair_zips(&key);
-            let others = other_lines_of(cloud, &line.place)?;
+            let others = other_lines_of(cloud, &*cards.game_of(m)?, &line.place)?;
             let mut lines: Vec<(&Place, &LineView)> = vec![(&line.place, &line.view)];
             lines.extend(others.iter().map(|(p, v)| (p, v)));
             let sources = saves::Sources { local: &files, zips: &zips };
-            match saves::put_back(cloud.files(), &lines, &line.place, m, None, sources, &paths::staging_dir(), cloud.device_id(), Utc::now())? {
-                saves::Repair::Lost(_) => return Err(e),
+            let mut search = Search::new(cloud.files(), &line.place, &cards);
+            match saves::put_back(&mut search, &lines, &line.place, m, sources, &paths::staging_dir(), cloud.device_id(), Utc::now())? {
+                saves::Repair::Lost(_) | saves::Repair::Unsure(_) => return Err(e),
                 // Not asked again: the manifest is in the cloud by now, and
                 // a version whose manifest may be there is always finished.
-                _ => saves::publish(cloud.files(), &line.place, &mut line.cache, m, dir, &files, cloud.device_id())?,
+                _ => saves::publish_noting(cloud.files(), &line.place, &mut line.cache, m, dir, &files, cloud.device_id(), &cards, shown)?,
             }
         }
         Err(e) => return Err(e),

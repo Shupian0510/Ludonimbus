@@ -127,7 +127,9 @@ fn clean(ctx: &Ctx, cloud: &Cloud, key: &str) -> Result<saves::Cleaned> {
     let repairs = saves::Repairs { local: &local, zips: &zips, staging: &staging, device_name: ctx.device().1 };
     let policy = retention::Policy::from(&ctx.cfg.retention);
     let now = Utc::now();
-    saves::clean_with(cloud.files(), &mut lines, &policy, Duration::days(packs::GRACE_DAYS), now, cloud.device_id(), Some(repairs))
+    // `places` may be from before another card became one with this one.
+    let cards = cloud.cards(&place);
+    saves::clean_with(cloud.files(), &mut lines, &policy, Duration::days(packs::GRACE_DAYS), now, cloud.device_id(), &cards, Some(repairs))
 }
 
 /// [`clean`], about once a day per game, and after a session some of which was
@@ -162,6 +164,9 @@ pub(super) fn clean_if_due(ctx: &Ctx, cloud: &Cloud, key: &str) {
             }
             if !(c.marked.is_empty() && c.repaired.is_empty() && c.retired.is_empty()) {
                 log(format!("{key}: versions missing a pack: marked {:?}, whole again {:?}, let go {:?}", c.marked, c.repaired, c.retired));
+            }
+            if let Some(why) = c.held {
+                log(format!("{key}: not everything that looks unused or incomplete was cleaned up: {why}"));
             }
         }
         Err(e) => log(format!("{key}: cleaning up failed: {e:#}")),

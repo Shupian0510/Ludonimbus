@@ -690,7 +690,7 @@ fn keep_now(ctx: &Ctx, game: &GameEntry) -> Result<()> {
             Ok(())
         }
         Ok(other) => bail!("{other:?}"),
-        Err(e) if sync::must_wait(&e) || crate::pause::is_paused_error(&e) => bail!(crate::tr!(
+        Err(e) if (sync::must_wait(&e) && crate::cloud::packs::missing_pack(&e).is_none()) || crate::pause::is_paused_error(&e) => bail!(crate::tr!(
             "接管前要先把现在的存档保存到云端，但现在连不上云盘：{e:#}",
             "Before taking over, the saves as they are now have to be in the cloud, and it can't be reached: {e:#}"
         )),

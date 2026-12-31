@@ -343,10 +343,11 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
     let work = paths::staging_dir().join(format!("take-{id}"));
     let _ = moment::remove_dir_all(&work);
     let dir = work.join("files");
-    let result = saves::fetch(cloud.files(), &place, &view, &manifest, only.as_deref(), &dir, &work.join("packs"))
+    let result = cloud
+        .fetch(cloud.files(), &place, &view, &manifest, only.as_deref(), &dir, &work.join("packs"))
         .and_then(|_| snapshot::apply_dir(&dir, &files, &how, game));
     let _ = moment::remove_dir_all(&work);
-    if let Some(missing) = result.as_ref().err().and_then(packs::missing_pack) {
+    if let Some(missing) = result.as_ref().err().and_then(packs::gone_pack) {
         let pack = missing.pack.clone();
         let mut cache = cloud::line::LineCache { snapshots: view.snapshots.iter().map(|s| (s.id.clone(), s.clone())).collect(), ..Default::default() };
         note_missing(cloud, &place, &mut cache, Some(&mut view), id, &pack);

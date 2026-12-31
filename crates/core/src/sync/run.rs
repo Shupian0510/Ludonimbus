@@ -506,6 +506,13 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             log(format!("{}: looking at the game's record failed: {e:#}", game.key));
         }
     }
+    // The user pressed 「同步」, the cloud's newest version couldn't be had, and
+    // nobody marked it: nothing else tells them why.
+    if let (Trigger::SyncNow, Outcome::UpToDate | Outcome::NothingToSave) = (trigger, &outcome) {
+        if let Some(why) = s.line.view.snapshots.iter().rev().find_map(|v| v.incomplete.as_ref()?.unsure.clone()) {
+            bail!(why);
+        }
+    }
     Ok(outcome)
 }
 

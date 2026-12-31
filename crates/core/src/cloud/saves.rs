@@ -3,8 +3,9 @@
 //! 3.7, 5.4 and 5.6).
 //!
 //! Nothing here decides anything. What to do is [`super::decide`]; what to
-//! keep is [`super::retention`]; where the bytes are is [`super::packs`];
-//! what exists is [`super::line`]. This module puts them in the one order
+//! keep is [`super::retention`]; what holds the bytes is [`super::packs`],
+//! and where that is, or whether it is gone, [`super::whereabouts`]; what
+//! exists is [`super::line`]. This module puts them in the one order
 //! that is safe when the connection breaks at any step or another device
 //! works on the same line, and it is where the number of requests of each
 //! operation is fixed.
@@ -42,11 +43,11 @@
 //! | [`open`], nothing new | 1 list per folder of the line |
 //! | [`open`], new snapshots | the same + 1 read (the index) |
 //! | [`publish`], all files in the snapshot's own packs | 1 upload per pack + 2 writes (manifest, index) |
-//! | [`publish`], some files taken from older packs | the same + 1 list (+ what putting back a pack found gone costs, see [`put_back`]) |
+//! | [`publish`], some files taken from older packs | the same + 1 list (+ what putting back a pack found gone costs, see [`put_back`]); when the game has several folders 1 list more, + 1 download and 1 upload per pack that only another one has |
 //! | [`base_here`] | 1 list when the game has several folders |
 //! | [`manifest`] | 1 read |
 //! | [`fetch`] | 1 download per pack that holds a wanted file |
-//! | [`fetch_asking`], a pack that is in none of the folders at hand | the same + 1 failed download and 1 list per folder + what the caller's look costs |
+//! | [`fetch_asking`], a pack that is in none of the folders at hand | the same + 1 failed download and 1 list per folder + the look at the cards ([`super::whereabouts`]) |
 //! | [`keep`] | 1 write; renaming a kept save 1 read + 1 write |
 //! | [`unkeep`] | 1 remove per folder of the line |
 //! | [`trash`] | 1 read + 1 write + 1 remove |
@@ -55,8 +56,8 @@
 //! | [`purge`] | 1 read + 1 remove (+ 1 remove in a folder of 0.6: the zip) |
 //! | [`clean`] | see there |
 //! | [`mark`], [`unmark`] | 1 write; 1 remove |
-//! | [`put_back`] | 1 list per game folder (none when the caller has listed them), 1 read per manifest that may share a pack or hold its content, 1 download per pack content is taken from or a mark is checked against, 1 upload per pack put back |
-//! | [`repair_queued`] | 1 list per game folder; when a pack is gone, as [`put_back`] without uploading |
+//! | [`put_back`] | 1 list of the line's own folder; when a pack isn't there or isn't whole, 1 list per folder the game has besides (none for those the caller has listed) + the look at the cards, 1 read per manifest that may share a pack or hold its content, 1 download per pack content is taken from or a mark is checked against, 1 upload per pack put back |
+//! | [`repair_queued`] | 1 list per game folder, until all packs are found, + 1 download per pack a mark names; when one is gone or lacks a file, as [`put_back`] without uploading |
 //! | [`retire`] | 1 read + 1 write + 2 removes (manifest, mark) |
 //!
 //! In a line of several folders, [`keep`] (renaming), [`untrash`] and
@@ -90,6 +91,7 @@ use super::packs::{self, LocalFile};
 use super::retention::{self, DeviceBase};
 use super::store::{join, Entry, Store};
 use super::v2::{self, FileRef, GameRecord, IndexEntry, Info, Line, Manifest, Origin, Pin};
+use super::whereabouts::{Cards, Game, Search, Taken};
 use crate::moment;
 use crate::vv::Vv;
 use anyhow::{anyhow, bail, Context, Result};
@@ -215,7 +217,8 @@ impl Place {
     /// folder alone: if they were put into the card's first one it would find
     /// none, take the version for incomplete and mark it for everybody. So
     /// whatever a new version needs belongs in the line's own folder, also
-    /// what it takes from an earlier one ([`base_here`]).
+    /// what it takes from an earlier one: what is here is packed anew
+    /// ([`base_here`]), what isn't is copied there ([`publish`]).
     pub fn pack_folders(&self) -> Vec<String> {
         let mut out = self.folders.clone();
         // A card that lost the folder of one of its lines (written back by a
@@ -353,11 +356,12 @@ pub fn draft_with(place: &Place, draft: &Draft, files: &[LocalFile], carried: &[
 /// that knows only the line's own folder, so what they hold is packed anew,
 /// once. One listing for a card with several folders, none for any other.
 pub fn base_here(store: &dyn Store, place: &Place, mut base: Manifest) -> Result<Manifest> {
-    let folders = place.pack_folders();
-    if folders.len() < 2 {
+    if place.folders.len() < 2 {
         return Ok(base);
     }
-    let there = packs::present_in(store, &folders[..1])?;
+    let cards = Cards::at_hand();
+    let mut search = Search::new(store, place, &cards);
+    let there = search.own()?;
     base.files.retain(|f| there.contains(f.pack.as_deref().unwrap_or(&base.id)));
     Ok(base)
 }
@@ -453,21 +457,28 @@ pub fn unstage(dir: &Path, manifest: &Manifest) -> Result<()> {
 ///    an earlier call got through before it broke off are not sent again
 ///    (one listing of the packs then, to see that they are still there and
 ///    whole);
-/// 2. write the manifest into [`Place::dir`]: from here on the snapshot
+/// 2. a pack the manifest borrows that only another folder of the game has is
+///    copied into that first one: whatever a version needs is there when its
+///    manifest appears. A device that knows the line from before the game's
+///    cards became one looks nowhere else ([`Place::pack_folders`]). Where
+///    `place` has one folder only, a pack that turns out to be in another is
+///    copied in step 4;
+/// 3. write the manifest into [`Place::dir`]: from here on the snapshot
 ///    exists;
-/// 3. a look at the packs ([`packs::gone_since`]): a pack this manifest
+/// 4. a look at the packs ([`packs::to_look_for`]): a pack this manifest
 ///    borrows that another device cleaned up meanwhile is put back with
-///    `files`, whole for the other snapshots of the line that use it as far
-///    as `files` have theirs; one of those that misses a file of it then is
+///    `files`, whole for the other snapshots of the game that use it (those
+///    of the lines `cards` name too, each read then) as far as `files` have
+///    theirs; one of those that misses a file of it then is
 ///    marked. `files` are the save files as they are now, for that case
 ///    only: [`packs::build`] takes only those whose size and hash are still
 ///    what the manifest says, so the files of an upload that waited may be
 ///    passed too (pass none when [`packs::borrows`] says the snapshot
 ///    borrows nothing);
-/// 4. add the manifest to `cache` and write the index.
+/// 5. add the manifest to `cache` and write the index.
 ///
 /// The snapshot is published only when every step went through: its
-/// manifest is in the cloud and so is every pack it names. When step 3
+/// manifest is in the cloud and so is every pack it names. When step 4
 /// fails, the manifest is removed again (as far as the connection lets it):
 /// a version whose pack is gone would stay in the history, usually as the
 /// newest version, and nobody could fetch it. A borrowed pack that can't be
@@ -485,14 +496,18 @@ pub fn unstage(dir: &Path, manifest: &Manifest) -> Result<()> {
 /// Writing the manifest before looking at the packs is what keeps a
 /// clean-up on another device from taking a borrowed pack in between: one
 /// that lists the line after the manifest appeared keeps the pack, one that
-/// listed it before is caught by the look of step 3.
+/// listed it before is caught by the look of step 4.
 ///
 /// Nothing is ever written into a folder of 0.6.
+///
+/// For a place that was made from the game's card just now. One that is
+/// remembered may be out of date: [`publish_noting`].
 pub fn publish(store: &dyn Store, place: &Place, cache: &mut LineCache, manifest: &Manifest, dir: &Path, files: &[LocalFile], device_id: &str) -> Result<()> {
-    publish_noting(store, place, cache, manifest, dir, files, device_id, &std::cell::Cell::new(false))
+    publish_noting(store, place, cache, manifest, dir, files, device_id, &Cards::at_hand(), &std::cell::Cell::new(false))
 }
 
-/// [`publish`], which sets `shown` once the mark that the manifest may be in
+/// [`publish`], which looks where `cards` say too before a pack counts as
+/// gone, and sets `shown` once the mark that the manifest may be in
 /// the cloud is written, right before the manifest is: while it isn't set,
 /// nothing of this call can have made the version part of the line. Known in
 /// memory, it holds whatever happens to the mark afterwards.
@@ -505,6 +520,7 @@ pub fn publish_noting(
     dir: &Path,
     files: &[LocalFile],
     device_id: &str,
+    cards: &Cards<'_>,
     shown: &std::cell::Cell<bool>,
 ) -> Result<()> {
     check_id(&manifest.id)?;
@@ -540,6 +556,12 @@ pub fn publish_noting(
             let _ = moment::write(sent_mark(dir, pack), b"");
         }
     }
+    // One that nobody has whole is for the look below: it is put back once
+    // the manifest is there.
+    if folders.len() > 1 {
+        let borrowed = manifest.packs().into_iter().filter(|p| !packs::is_own(p, &manifest.id)).collect();
+        bring_home(&mut Search::new(store, place, cards), place, manifest, &borrowed, dir)?;
+    }
     // Without the mark nobody could tell later that the manifest may be in
     // the cloud: it doesn't go there then.
     let mark = shown_mark(dir, &manifest.id);
@@ -547,7 +569,8 @@ pub fn publish_noting(
     shown.set(true);
     line::write_manifest(store, home, manifest)?;
     let verified = (|| -> Result<Vec<(String, String)>> {
-        let (missing, present) = packs::gone_since(store, &folders, manifest)?;
+        let mut search = Search::new(store, place, cards);
+        let missing = bring_home(&mut search, place, manifest, &packs::to_look_for(manifest), dir)?;
         if missing.is_empty() {
             return Ok(Vec::new());
         }
@@ -555,16 +578,17 @@ pub fn publish_noting(
         // which may be the name of another snapshot's zip waiting in `dir`.
         let work = Workspace::new(dir)?;
         let view = line_view_of(cache);
-        let lines = [(place, &view)];
+        let others = unheard_of(store, &*cards.game_of(manifest)?, &[place])?;
+        let lines: Vec<(&Place, &LineView)> = std::iter::once((place, &view)).chain(others.iter().map(|(p, v)| (p, v))).collect();
         let sources = Sources { local: files, zips: &[] };
-        let restored = restore_packs(store, &lines, place, manifest, &missing, sources, Some(&present), &work, device_id, Utc::now())?;
+        let restored = restore_packs(&mut search, &lines, place, manifest, &missing, sources, &work, device_id, Utc::now())?;
         match restored.lost.first() {
             // One of its own: the caller still has it as a zip and uploads
             // it again; anything else is gone.
             Some(pack) if packs::is_own(pack, &manifest.id) => {
                 bail!(crate::tr!("本机没有内容包 {pack} 需要的文件", "This device doesn't have the files the content pack {pack} needs"))
             }
-            Some(pack) => Err(packs::MissingPack { pack: pack.clone() }.into()),
+            Some(pack) => Err(search.gone(manifest, pack)?.into()),
             None => Ok(restored.marked),
         }
     })();
@@ -573,8 +597,8 @@ pub fn publish_noting(
             let _ = store.remove(&v2::manifest_path(home, &manifest.id));
             return Err(e);
         }
-        // Snapshots of the line that take files from a pack put back that
-        // weren't found: marked, as the cache now says too.
+        // Snapshots of the game that take files from a pack put back that
+        // weren't found: marked, as the cache now says of this line's.
         Ok(marked) => {
             for (_, id) in marked {
                 if let Some(e) = cache.snapshots.get_mut(&id) {
@@ -585,6 +609,36 @@ pub fn publish_noting(
     }
     cache.insert(manifest);
     line::write_index(store, home, cache, device_id)
+}
+
+/// See that `wanted`, packs of `manifest` (of the line at `place`), are in the
+/// line's own folder ([`Place::pack_folders`]): one that only another folder
+/// of the game has is copied there as it is, once what the manifest takes
+/// from it was found right. Returns those nobody has whole. One listing when
+/// all are there.
+fn bring_home(search: &mut Search<'_>, place: &Place, manifest: &Manifest, wanted: &BTreeSet<String>, staging: &Path) -> Result<BTreeSet<String>> {
+    let mut lacking = BTreeSet::new();
+    if wanted.is_empty() {
+        return Ok(lacking);
+    }
+    let there = search.own()?;
+    let away: Vec<&String> = wanted.iter().filter(|p| !there.contains(*p)).collect();
+    if away.is_empty() {
+        return Ok(lacking);
+    }
+    let work = Workspace::new(staging)?;
+    for pack in away {
+        let (zip, into) = (work.path().join("pack.zip"), work.path().join("files"));
+        let files = packs::files_in(manifest, pack);
+        match search.take(place.dir(), manifest, pack, &files.iter().collect::<Vec<_>>(), &into, &zip)? {
+            Taken::From(_) => search.bring(pack, &zip)?,
+            Taken::Damaged(..) | Taken::Missing(_) => {
+                lacking.insert(pack.clone());
+            }
+        }
+        let _ = moment::remove_dir_all(&into);
+    }
+    Ok(lacking)
 }
 
 // ---------------------------------------------------------------------- fetch
@@ -605,11 +659,11 @@ pub fn manifest(store: &dyn Store, place: &Place, view: &LineView, id: &str) -> 
 /// For a place that was made from the game's record just now. One that is
 /// remembered may be out of date: [`super::Cloud::fetch`].
 pub fn fetch(store: &dyn Store, place: &Place, view: &LineView, manifest: &Manifest, only: Option<&[String]>, dest: &Path, staging: &Path) -> Result<()> {
-    fetch_asking(store, place, view, manifest, only, dest, staging, &|| Ok(Vec::new()))
+    fetch_asking(store, place, view, manifest, only, dest, staging, &Cards::at_hand())
 }
 
-/// [`fetch`], which asks `more` for further folders of the game before it
-/// says that a pack is gone ([`packs::read_asking`]).
+/// [`fetch`], which looks where `cards` say too before it says that a pack is
+/// gone, or that nobody can tell ([`packs::MissingPack::is_certain`]).
 #[allow(clippy::too_many_arguments)]
 pub fn fetch_asking(
     store: &dyn Store,
@@ -619,10 +673,10 @@ pub fn fetch_asking(
     only: Option<&[String]>,
     dest: &Path,
     staging: &Path,
-    more: packs::More<'_>,
+    cards: &Cards<'_>,
 ) -> Result<()> {
     let dir = place.dir_of(view, &manifest.id).ok_or_else(not_found)?;
-    packs::read_asking(store, &place.pack_folders(), dir, manifest, only, dest, staging, more)
+    packs::read_with(&mut Search::new(store, place, cards), dir, manifest, only, dest, staging)
 }
 
 // ------------------------------------------------------- incomplete versions
@@ -652,7 +706,7 @@ pub fn mark(store: &dyn Store, place: &Place, cache: &mut LineCache, id: &str, m
     if let Some(entry) = cache.snapshots.get_mut(id) {
         // The tag is not known until the next listing, which reads the mark
         // once more.
-        entry.incomplete = Some(v2::MarkRef { missing: mark.missing, since: mark.since, tag: String::new() });
+        entry.incomplete = Some(v2::MarkRef { missing: mark.missing, since: mark.since, ..Default::default() });
     }
     Ok(())
 }
@@ -729,31 +783,28 @@ struct Restored {
 /// found. Another snapshot that takes a file from it that wasn't found is
 /// marked ([`v2::Mark`]): a pack that is there but lacks one of its files
 /// is broken in a way no listing shows.
+///
+/// While nobody can tell whether the pack is gone ([`Search::unsure`]) that
+/// would mark a snapshot whose files may be there: then it is put back only
+/// when it comes out whole for all of them.
 #[allow(clippy::too_many_arguments)]
 fn restore_packs(
-    store: &dyn Store,
+    search: &mut Search<'_>,
     lines: &[(&Place, &LineView)],
     place: &Place,
     manifest: &Manifest,
     missing: &BTreeSet<String>,
     sources: Sources<'_>,
-    present: Option<&BTreeSet<String>>,
     work: &Workspace,
     device_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Restored> {
+    let store = search.store();
     let folders = place.pack_folders();
     let Some(home) = folders.first() else {
         bail!(crate::tr!("这个游戏在云端没有文件夹", "This game has no folder in the cloud"));
     };
-    let listed;
-    let present = match present {
-        Some(p) => p,
-        None => {
-            listed = packs::present_in(store, &place.folders)?;
-            &listed
-        }
-    };
+    let there = search.own()?.clone();
     let skip = BTreeSet::from([manifest.id.clone()]);
     let mut out = Restored::default();
     for pack in missing {
@@ -766,9 +817,10 @@ fn restore_packs(
             wanted.entry(f.path.clone()).or_insert_with(|| f.clone());
         }
         let wanted: Vec<FileRef> = wanted.into_values().collect();
-        let found = find_content(store, &wanted, sources, lines, present, &skip, manifest.created_at, work)?;
+        let found = find_content(search, &wanted, sources, lines, &skip, manifest.created_at, work)?;
         let held = |f: &FileRef| found.iter().any(|l| l.path == f.path && l.size == f.size && l.hash == f.hash);
-        if !mine.iter().all(held) {
+        let theirs = || others.iter().flat_map(|(_, _, files)| files).all(held);
+        if !mine.iter().all(held) || (search.unsure(manifest)?.is_some() && !theirs()) {
             out.lost.push(pack.clone());
             continue;
         }
@@ -783,9 +835,11 @@ fn restore_packs(
             }
             let whole = theirs.iter().all(held);
             // Whole now, where this pack was all its mark named and its
-            // other packs are there: its mark goes.
+            // other packs are there: its mark goes. Not that of a line which
+            // has its packs in another folder ([`put_back`] copies it there).
             let only_this = entry.incomplete.as_ref().is_some_and(|m| m.missing.iter().all(|p| p == pack));
-            if whole && only_this && entry.packs.iter().all(|p| p == pack || present.contains(p)) {
+            let same_folder = their_place.pack_folders().first() == Some(home);
+            if whole && only_this && same_folder && entry.packs.iter().all(|p| p == pack || there.contains(p)) {
                 line::remove_mark(store, their_place.dir(), &id)?;
                 out.unmarked.push((their_place.dir().to_string(), id));
             } else if !whole && !entry.is_incomplete() {
@@ -796,24 +850,6 @@ fn restore_packs(
         }
     }
     Ok(out)
-}
-
-/// Whether `pack`, which the cloud lists, holds every file `manifest` takes
-/// from it as the manifest has it: downloaded and looked at. For a snapshot
-/// that is marked although its packs are all there (another device put one
-/// back meanwhile, maybe only partly).
-fn holds_all(store: &dyn Store, place: &Place, view: &LineView, manifest: &Manifest, pack: &str, work: &Workspace) -> Result<bool> {
-    let files = packs::files_in(manifest, pack);
-    let refs: Vec<&FileRef> = files.iter().collect();
-    let dir = place.dir_of(view, &manifest.id).unwrap_or(place.dir());
-    let into = work.path().join(format!("check-{}", ulid::Ulid::new()));
-    let checked = packs::take(store, &place.pack_folders(), dir, manifest, pack, &refs, &into, work.path());
-    let _ = moment::remove_dir_all(&into);
-    match checked {
-        Ok(()) => Ok(true),
-        Err(e) if super::is_unavailable(&e) => Err(e),
-        Err(_) => Ok(false),
-    }
 }
 
 /// Where the content of a pack that is gone may still be on this device.
@@ -848,13 +884,13 @@ impl Drop for Workspace {
 }
 
 /// The snapshots of `lines` whose packs may hold content, the ones made
-/// closest to `near` first: none that is marked itself, nor one this build
-/// can't read, nor the snapshots in `skip`.
+/// closest to `near` first. One marked as missing a pack too: what is in its
+/// others is as good. None this build can't read, nor the snapshots in `skip`.
 fn candidates<'a>(lines: &'a [(&'a Place, &'a LineView)], skip: &BTreeSet<String>, near: DateTime<Utc>) -> Vec<(&'a Place, &'a LineView, &'a IndexEntry)> {
     let mut out: Vec<(&Place, &LineView, &IndexEntry)> = lines
         .iter()
         .flat_map(|(place, view)| view.snapshots.iter().map(move |s| (*place, *view, s)))
-        .filter(|(_, _, s)| !skip.contains(&s.id) && !s.is_incomplete() && s.unsupported().is_empty())
+        .filter(|(_, _, s)| !skip.contains(&s.id) && s.unsupported().is_empty())
         .collect();
     out.sort_by_key(|(_, _, s)| (s.created_at - near).num_seconds().unsigned_abs());
     out
@@ -869,17 +905,18 @@ fn candidates<'a>(lines: &'a [(&'a Place, &'a LineView)], skip: &BTreeSet<String
 /// 3. another pack of the game in the cloud, found through the manifests of
 ///    the snapshots of `lines` (read one by one, the closest in time to
 ///    `near` first, until everything is found) and downloaded whole. Only
-///    packs in `present` (the packs the cloud has) are tried.
+///    packs that a folder `search` knows has are tried. What one has that was
+///    put back in part is as good, and says nothing about the next.
 ///
 /// Returns what was found, each under the path `wanted` gives it, its bytes
-/// in `sources.local` or in `work`. Files found nowhere are left out.
-#[allow(clippy::too_many_arguments)]
-pub fn find_content(
-    store: &dyn Store,
+/// in `sources.local` or in `work`. Files found nowhere are left out. When a
+/// pack is there and can't be fetched, what it has isn't known: an error,
+/// unless another gave it.
+fn find_content(
+    search: &mut Search<'_>,
     wanted: &[FileRef],
     sources: Sources<'_>,
     lines: &[(&Place, &LineView)],
-    present: &BTreeSet<String>,
     skip: &BTreeSet<String>,
     near: DateTime<Utc>,
     work: &Workspace,
@@ -892,7 +929,6 @@ pub fn find_content(
         }
     }
     let same = |a: &FileRef, size: u64, hash: &str| a.size == size && a.hash == hash && !hash.is_empty();
-    let as_found = |f: &FileRef, source: PathBuf| LocalFile { path: f.path.clone(), size: f.size, hash: f.hash.clone(), mtime: f.mtime, source };
 
     // 1. The saves here.
     open.retain(|f| match sources.local.iter().find(|l| same(f, l.size, &l.hash)) {
@@ -922,7 +958,7 @@ pub fn find_content(
         let mut entries: Vec<&FileRef> = take.iter().map(|(_, h)| *h).collect();
         entries.sort_by(|a, b| a.path.cmp(&b.path));
         entries.dedup_by(|a, b| a.path == b.path);
-        if packs::unzip(zip, &entries, &into).is_err() {
+        if packs::unzip(zip, &entries, &into)?.is_err() {
             continue;
         }
         for (f, h) in take {
@@ -935,54 +971,59 @@ pub fn find_content(
     if open.is_empty() {
         return Ok(found);
     }
-    let mut plan: Vec<(&Place, &LineView, Manifest, String, Vec<(FileRef, FileRef)>)> = Vec::new();
+    search.list_all()?;
+    let mut refused = None;
+    let mut fetched = 0;
     for (place, view, s) in candidates(lines, skip, near) {
         if open.is_empty() {
             break;
         }
         // Only a snapshot with a pack that is there can help; one of 0.6
         // keeps its zip beside its manifest.
+        let dir = place.dir_of(view, &s.id).unwrap_or(place.dir());
         let legacy = place.dir_of(view, &s.id).is_some_and(|d| v2::legacy_key(d).is_some());
-        if !legacy && !s.packs.iter().any(|p| present.contains(p)) {
+        if !legacy && !s.packs.iter().any(|p| search.has_seen(p)) {
             continue;
         }
-        let Some(m) = manifest_of(store, place, view, &s.id)? else { continue };
+        let Some(m) = manifest_of(search.store(), place, view, &s.id)? else { continue };
         if !m.unsupported().is_empty() {
             continue;
         }
-        let mut by_pack: BTreeMap<String, Vec<(FileRef, FileRef)>> = BTreeMap::new();
-        open.retain(|f| {
-            let hit = m.files.iter().find(|c| same(f, c.size, &c.hash) && (legacy || present.contains(c.pack.as_deref().unwrap_or(&m.id))));
-            match hit {
-                Some(c) => {
-                    by_pack.entry(c.pack.clone().unwrap_or_else(|| m.id.clone())).or_default().push(((*f).clone(), c.clone()));
-                    false
-                }
-                None => true,
+        let mut by_pack: BTreeMap<&str, Vec<(&FileRef, &FileRef)>> = BTreeMap::new();
+        for f in &open {
+            let hit = m.files.iter().find(|c| same(f, c.size, &c.hash) && (legacy || search.has_seen(c.pack.as_deref().unwrap_or(&m.id))));
+            if let Some(c) = hit {
+                by_pack.entry(c.pack.as_deref().unwrap_or(&m.id)).or_default().push((f, c));
             }
-        });
+        }
         for (pack, files) in by_pack {
-            plan.push((place, view, m.clone(), pack, files));
-        }
-    }
-    for (n, (place, view, m, pack, files)) in plan.into_iter().enumerate() {
-        let dir = place.dir_of(view, &m.id).unwrap_or(place.dir());
-        let into = work.path().join(format!("pack-{n}"));
-        let mut entries: Vec<&FileRef> = files.iter().map(|(_, c)| c).collect();
-        entries.sort_by(|a, b| a.path.cmp(&b.path));
-        entries.dedup_by(|a, b| a.path == b.path);
-        match packs::take(store, &place.pack_folders(), dir, &m, &pack, &entries, &into, work.path()) {
-            Ok(()) => {
-                for (f, c) in &files {
-                    found.push(as_found(f, packs_local(&into, &c.path)));
+            let into = work.path().join(format!("pack-{fetched}"));
+            fetched += 1;
+            let mut entries: Vec<&FileRef> = files.iter().map(|(_, c)| *c).collect();
+            entries.sort_by(|a, b| a.path.cmp(&b.path));
+            entries.dedup_by(|a, b| a.path == b.path);
+            let zip = work.path().join("pack.zip");
+            let has = match search.take(dir, &m, pack, &entries, &into, &zip) {
+                Ok(Taken::From(_)) => entries,
+                // The next version may have the rest.
+                Ok(Taken::Damaged(_, has)) => entries.into_iter().filter(|f| has.contains_key(&f.path)).collect(),
+                Ok(Taken::Missing(_)) => continue,
+                // No connection is not "nowhere": the caller tries again later.
+                Err(e) if super::is_unavailable(&e) => return Err(e),
+                Err(e) => {
+                    refused.get_or_insert(e);
+                    continue;
                 }
-            }
-            // No connection is not "nowhere": the caller tries again later.
-            Err(e) if super::is_unavailable(&e) => return Err(e),
-            Err(_) => {}
+            };
+            let had = files.iter().filter(|(_, c)| has.iter().any(|h| h.path == c.path));
+            found.extend(had.map(|(f, c)| as_found(f, packs_local(&into, &c.path))));
         }
+        open.retain(|f| !found.iter().any(|l| l.path == f.path));
     }
-    Ok(found)
+    match refused {
+        Some(e) if !open.is_empty() => Err(e),
+        _ => Ok(found),
+    }
 }
 
 /// Where a file unpacked under `base` is.
@@ -990,15 +1031,24 @@ fn packs_local(base: &Path, canonical: &str) -> PathBuf {
     canonical.split('/').fold(base.to_path_buf(), |p, c| p.join(c))
 }
 
+/// `f`, whose content is in `source`.
+fn as_found(f: &FileRef, source: PathBuf) -> LocalFile {
+    LocalFile { path: f.path.clone(), size: f.size, hash: f.hash.clone(), mtime: f.mtime, source }
+}
+
 /// What became of a snapshot a pack of which was gone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Repair {
-    /// Every pack it names is in the cloud (again, or still).
+    /// Every pack it names is where the line's packs are (again, or still).
     Complete,
     /// These packs were put back, whole for every snapshot that uses them.
     Repaired(Vec<String>),
     /// These packs are gone and their content was found nowhere.
     Lost(Vec<String>),
+    /// Nobody can tell whether it can be made whole, and why
+    /// ([`Search::unsure`], or a version this build can't read): it stays as
+    /// it is.
+    Unsure(String),
 }
 
 /// Make a snapshot in the cloud whole again: its packs that are gone are put
@@ -1011,82 +1061,124 @@ pub enum Repair {
 ///
 /// A snapshot that is marked although its packs are all listed (the mark
 /// names them) is looked at more closely: the packs its mark names are
-/// downloaded, and one that lacks a file it takes from it counts as gone.
-/// So a mark goes only when the snapshot is known to be whole.
+/// downloaded, and one that lacks a file it takes from it counts as gone,
+/// unless another folder of the game has a whole copy. What it does have is
+/// used where it is put back. So a mark goes only when the snapshot is known
+/// to be whole, and where every device looks: a pack that only another folder
+/// has is copied into the line's own ([`Place::pack_folders`]). A snapshot of
+/// 0.6 is whole when its zip is there; nothing is put back for it. Of one
+/// written with features this build doesn't know nobody here can tell.
 ///
 /// `lines` are all the game's lines (packs belong to the game), `place` the
-/// line of `manifest`. `present` is what the caller listed of the game's
-/// `packs/` folders; without it they are listed here (one listing each).
+/// line of `manifest`, for which `search` was made.
 /// `device_id` and `now` go into the marks it writes.
 #[allow(clippy::too_many_arguments)]
 pub fn put_back(
-    store: &dyn Store,
+    search: &mut Search<'_>,
     lines: &[(&Place, &LineView)],
     place: &Place,
     manifest: &Manifest,
-    present: Option<&BTreeSet<String>>,
     sources: Sources<'_>,
     staging: &Path,
     device_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Repair> {
-    if manifest.v < v2::LAYOUT || !manifest.unsupported().is_empty() {
-        // A snapshot of 0.6 keeps its zip beside its manifest; one written
-        // with features this build doesn't know may keep its files otherwise.
-        return Ok(Repair::Complete);
+    if let Some(why) = packs::needs_newer(manifest) {
+        // It may keep its files otherwise.
+        return Ok(Repair::Unsure(why));
     }
-    let listed;
-    let present = match present {
-        Some(p) => p,
-        None => {
-            listed = packs::present_in(store, &place.folders)?;
-            &listed
-        }
-    };
-    let work = Workspace::new(staging)?;
-    let mut missing: BTreeSet<String> = manifest.packs().into_iter().filter(|p| !present.contains(p)).collect();
     let view = lines.iter().find(|(p, _)| p.dir() == place.dir()).map(|(_, v)| *v).cloned().unwrap_or_default();
+    if manifest.v < v2::LAYOUT {
+        // A snapshot of 0.6 has its zip beside its manifest, where nothing is
+        // ever put back.
+        let dir = place.dir_of(&view, &manifest.id).unwrap_or(place.dir());
+        return Ok(match super::whereabouts::zips_in(search.store(), dir)?.contains(&manifest.id) {
+            true => Repair::Complete,
+            false => Repair::Lost(vec![manifest.id.clone()]),
+        });
+    }
+    let packs = manifest.packs();
     // A mark that doesn't say which packs: all of them are looked at.
-    let suspect: Vec<String> = match view.get(&manifest.id).and_then(|e| e.incomplete.as_ref()) {
-        Some(m) if m.missing.is_empty() => manifest.packs().into_iter().collect(),
-        Some(m) => m.missing.clone(),
-        None => Vec::new(),
+    let suspect: BTreeSet<String> = match view.get(&manifest.id).and_then(|e| e.incomplete.as_ref()) {
+        Some(m) if m.missing.is_empty() => packs.clone(),
+        Some(m) => m.missing.iter().cloned().collect(),
+        None => BTreeSet::new(),
     };
-    for pack in suspect.iter().filter(|p| present.contains(*p) && manifest.packs().contains(*p)) {
-        if !holds_all(store, place, &view, manifest, pack, &work)? {
-            missing.insert(pack.clone());
+    let dir = place.dir_of(&view, &manifest.id).unwrap_or(place.dir());
+    let work = Workspace::new(staging)?;
+    let mut missing: BTreeSet<String> = BTreeSet::new();
+    // What packs that aren't whole in the line's own folder have, there or
+    // elsewhere, and that something has to be replaced there.
+    let mut held: Vec<LocalFile> = Vec::new();
+    let mut replaces = false;
+    for (n, pack) in packs.into_iter().enumerate() {
+        let here = search.own()?.contains(&pack);
+        if here && !suspect.contains(&pack) {
+            continue;
         }
+        if !here {
+            // Gone, most likely: a listing tells sooner than a download that
+            // fails.
+            search.list_all()?;
+        }
+        let (zip, into) = (work.path().join("pack.zip"), work.path().join(format!("held-{n}")));
+        let files = packs::files_in(manifest, &pack);
+        let files: Vec<&FileRef> = files.iter().collect();
+        let has = match search.take(dir, manifest, &pack, &files, &into, &zip)? {
+            Taken::From(from) if here && search.is_own(&from) => {
+                let _ = moment::remove_dir_all(&into);
+                continue;
+            }
+            Taken::From(_) if !here => {
+                search.bring(&pack, &zip)?;
+                let _ = moment::remove_dir_all(&into);
+                continue;
+            }
+            Taken::From(_) => files,
+            Taken::Damaged(_, has) => files.into_iter().filter(|f| has.contains_key(&f.path)).collect(),
+            Taken::Missing(_) => Vec::new(),
+        };
+        held.extend(has.into_iter().map(|f| as_found(f, packs_local(&into, &f.path))));
+        replaces |= here;
+        missing.insert(pack);
     }
     if missing.is_empty() {
         return Ok(Repair::Complete);
     }
-    let restored = restore_packs(store, lines, place, manifest, &missing, sources, Some(present), &work, device_id, now)?;
-    Ok(match restored.lost.is_empty() {
-        true => Repair::Repaired(restored.repaired),
-        false => Repair::Lost(restored.lost),
-    })
+    // What isn't whole for this one may be for another nobody here knows of.
+    if let Some(why) = search.unsure(manifest)?.filter(|_| replaces) {
+        return Ok(Repair::Unsure(why));
+    }
+    let local: Vec<LocalFile> = sources.local.iter().cloned().chain(held).collect();
+    let sources = Sources { local: &local, zips: sources.zips };
+    let restored = restore_packs(search, lines, place, manifest, &missing, sources, &work, device_id, now)?;
+    if restored.lost.is_empty() {
+        return Ok(Repair::Repaired(restored.repaired));
+    }
+    Ok(search.unsure(manifest)?.map_or(Repair::Lost(restored.lost), Repair::Unsure))
 }
 
 /// Make a snapshot waiting on this device whole before it is uploaded, when
 /// a pack it borrows is gone (it waited longer than the cloud keeps what it
-/// builds on, or what it builds on left the line). Nobody has seen it yet,
-/// so it may change ([`was_shown`] must be false):
+/// builds on, or what it builds on left the line), or lacks a file it takes
+/// from it (a version of the game is marked for that pack: it is downloaded
+/// to see). Nobody has seen it yet, so it may change ([`was_shown`] must be
+/// false):
 ///
 /// - a file found with the same path, size and hash in a pack the cloud has
 ///   (through the manifests of `lines`) is taken from there: nothing to
-///   upload;
+///   upload, unless the pack is in another folder of the game
+///   ([`publish`] copies it);
 /// - any other file is looked for as [`find_content`] does and packed anew
 ///   into a pack of its own (`<id>` when it has none yet, else the next
 ///   `<id>-<n>`), built into `dir` beside the others, uploaded with them.
 ///
 /// Returns the snapshot as it is to be uploaded now (written into `dir` by
-/// the caller), or `None` when nothing it borrows is gone. A file found
-/// nowhere is a [`packs::MissingPack`] and nothing changes.
-#[allow(clippy::too_many_arguments)]
+/// the caller), or `None` when all it borrows is there. A file found nowhere
+/// is a [`packs::MissingPack`] and nothing changes.
 pub fn repair_queued(
-    store: &dyn Store,
+    search: &mut Search<'_>,
     lines: &[(&Place, &LineView)],
-    place: &Place,
     manifest: &Manifest,
     sources: Sources<'_>,
     dir: &Path,
@@ -1096,24 +1188,54 @@ pub fn repair_queued(
     if borrowed.is_empty() {
         return Ok(None);
     }
-    let present = packs::present_in(store, &place.folders)?;
-    let gone: BTreeSet<String> = borrowed.into_iter().filter(|p| !present.contains(p)).collect();
-    if gone.is_empty() {
+    // Every folder is listed when one is.
+    let gone = search.missing(manifest, borrowed.clone())?;
+    let mut wanted: Vec<FileRef> = gone.iter().flat_map(|pack| packs::files_in(manifest, pack)).collect();
+    // A pack a mark names may have been put back in part. What its copy in the
+    // line's own folder has stays there; what only another copy has is at hand.
+    let work = Workspace::new(staging)?;
+    let mut held: Vec<LocalFile> = Vec::new();
+    let marks = |pack: &String| {
+        let mut marked = lines.iter().flat_map(|(_, view)| &view.snapshots).filter_map(|s| Some((s, s.incomplete.as_ref()?)));
+        marked.any(|(s, m)| m.missing.contains(pack) || m.missing.is_empty() && s.packs.contains(pack))
+    };
+    for (n, pack) in borrowed.iter().filter(|p| !gone.contains(*p) && marks(p)).enumerate() {
+        let (zip, into) = (work.path().join("pack.zip"), work.path().join(format!("held-{n}")));
+        let files = packs::files_in(manifest, pack);
+        let files: Vec<&FileRef> = files.iter().collect();
+        // (Only a version of 0.6 has its packs in a line's folder.)
+        let has = match search.take("", manifest, pack, &files, &into, &zip) {
+            Ok(Taken::From(_)) => continue,
+            Ok(Taken::Damaged(_, has)) => has,
+            Ok(Taken::Missing(_)) => BTreeMap::new(),
+            // It is listed and can't be fetched: nothing more is known.
+            Err(_) => continue,
+        };
+        for f in files {
+            match has.get(&f.path) {
+                Some(dir) if search.is_own(dir) => continue,
+                Some(_) => held.push(as_found(f, packs_local(&into, &f.path))),
+                None => {}
+            }
+            wanted.push(f.clone());
+        }
+    }
+    if wanted.is_empty() {
         return Ok(None);
     }
-    let wanted: Vec<FileRef> = manifest.files.iter().filter(|f| f.pack.as_ref().is_some_and(|p| gone.contains(p))).cloned().collect();
 
-    // Taken from packs that are there, by reference.
+    // Taken from packs that are there, by reference. Nobody looks into these,
+    // so not from those of a marked version.
     let skip = BTreeSet::from([manifest.id.clone()]);
     let mut repointed: BTreeMap<String, String> = BTreeMap::new();
-    for (place_c, view, s) in candidates(lines, &skip, manifest.created_at) {
+    for (place_c, view, s) in candidates(lines, &skip, manifest.created_at).into_iter().filter(|(_, _, s)| !s.is_incomplete()) {
         if repointed.len() == wanted.len() {
             break;
         }
-        if !s.packs.iter().any(|p| present.contains(p) && !gone.contains(p)) {
+        if !s.packs.iter().any(|p| search.has_seen(p)) {
             continue;
         }
-        let Some(m) = manifest_of(store, place_c, view, &s.id)? else { continue };
+        let Some(m) = manifest_of(search.store(), place_c, view, &s.id)? else { continue };
         if m.v < v2::LAYOUT || !m.unsupported().is_empty() {
             continue;
         }
@@ -1123,7 +1245,7 @@ pub fn repair_queued(
             }
             if let Some(c) = m.files.iter().find(|c| c.path == f.path && c.size == f.size && c.hash == f.hash) {
                 let pack = c.pack.clone().unwrap_or_else(|| m.id.clone());
-                if present.contains(&pack) && !gone.contains(&pack) {
+                if search.has_seen(&pack) {
                     repointed.insert(f.path.clone(), pack);
                 }
             }
@@ -1132,11 +1254,11 @@ pub fn repair_queued(
 
     // The rest from wherever it still is, into a pack of its own.
     let rest: Vec<FileRef> = wanted.iter().filter(|f| !repointed.contains_key(&f.path)).cloned().collect();
-    let work = Workspace::new(staging)?;
-    let found = find_content(store, &rest, sources, lines, &present, &skip, manifest.created_at, &work)?;
+    let local: Vec<LocalFile> = sources.local.iter().cloned().chain(held).collect();
+    let sources = Sources { local: &local, zips: sources.zips };
+    let found = find_content(search, &rest, sources, lines, &skip, manifest.created_at, &work)?;
     if let Some(f) = rest.iter().find(|f| !found.iter().any(|l| l.path == f.path)) {
-        let pack = f.pack.clone().unwrap_or_default();
-        return Err(packs::MissingPack { pack }.into());
+        return Err(search.gone(manifest, f.pack.as_deref().unwrap_or_default())?.into());
     }
     let own = own_packs(manifest);
     let new_pack = match own.iter().any(|p| p == &manifest.id) {
@@ -1554,6 +1676,10 @@ pub struct Cleaned {
     /// Snapshots nobody could make whole, moved to "recently deleted"
     /// ([`retire`]).
     pub retired: Vec<String>,
+    /// Why packs or snapshots that would have been dealt with stay as they
+    /// are, if some do: nobody can tell whether they are used, or gone
+    /// ([`Game::unsure`]).
+    pub held: Option<String>,
 }
 
 /// What [`clean_with`] may use to put back a pack that is gone.
@@ -1567,6 +1693,49 @@ pub struct Repairs<'a> {
     pub staging: &'a Path,
     /// This device's name, for "recently deleted".
     pub device_name: &'a str,
+}
+
+/// The lines of `game` that are not among `lines`, each read: lines of a card
+/// that became one with theirs, or that another card has.
+fn unheard_of(store: &dyn Store, game: &Game, lines: &[&Place]) -> Result<Vec<(Place, LineView)>> {
+    let known = |dir: &String| lines.iter().any(|l| l.dirs.contains(dir));
+    let mut out = Vec::new();
+    for place in game.lines.iter().filter(|p| !p.dirs.iter().all(known)) {
+        out.push((place.clone(), open(store, place, &mut LineCache::default())?));
+    }
+    Ok(out)
+}
+
+fn places_of<'a>(lines: &[Open<'a>]) -> Vec<&'a Place> {
+    lines.iter().map(|l| l.place).collect()
+}
+
+/// The packs in use, with `lines` and every other line of `game` listed once
+/// more: what was written since the first listing keeps its packs (section
+/// 3.4, rule 2). `None` when there is something that can't be understood.
+/// `seen` are the records of "recently deleted" that were read already.
+fn used_now(store: &dyn Store, game: &Game, lines: &mut [Open<'_>], needs_index: &mut [bool], seen: &mut BTreeSet<String>) -> Result<Option<BTreeSet<String>>> {
+    let mut views: Vec<(Place, LineView)> = unheard_of(store, game, &places_of(lines))?;
+    for (l, needs_index) in lines.iter_mut().zip(needs_index) {
+        let view = open(store, l.place, &mut *l.cache)?;
+        *needs_index |= view.needs_index;
+        views.push((l.place.clone(), view));
+    }
+    let mut used: BTreeSet<String> = BTreeSet::new();
+    let mut blind = false;
+    for (place, view) in &views {
+        blind |= !view.unreadable.is_empty();
+        used.extend(view.snapshots.iter().flat_map(|s| s.packs.iter().cloned()));
+        for dir in &place.dirs {
+            for (_, record) in read_trash(store, dir, seen)? {
+                match record {
+                    Some(record) => used.extend(record.meta.packs()),
+                    None => blind = true,
+                }
+            }
+        }
+    }
+    Ok((!blind).then_some(used))
 }
 
 /// Clean up one game: `lines` are all its save lines (packs belong to the
@@ -1594,18 +1763,23 @@ pub struct Repairs<'a> {
 /// 3. Packs: the packs still used are those of every snapshot left in every
 ///    line and of every version in "recently deleted". Each `packs/` folder
 ///    of the game is listed and [`packs::unused`] names candidates (older
-///    than `grace`). If there are any, every line and its trash are listed
-///    once more, and only packs still unused then are deleted: a device that
-///    wrote a manifest in between keeps its packs (section 3.4, rule 2).
-///    No pack is deleted while a manifest or a record of "recently deleted"
-///    can't be understood: which packs it uses is unknown.
+///    than `grace`). If there are any, the cards are read again, every line
+///    they name and its trash are listed once more, and only packs still
+///    unused then are deleted: a device that wrote a manifest in between
+///    keeps its packs (section 3.4, rule 2), and so does a line of a card
+///    that this one became one with since `lines` were put together.
+///    No pack is deleted while a manifest, a record of "recently deleted" or
+///    a card can't be understood: which packs it uses is unknown.
 /// 4. Versions missing a pack (section 3.4), from what steps 1 and 3 read
 ///    anyway: a snapshot of layout 2 whose index entry names a pack none of
-///    the listings of step 3 has, or one with a mark. [`put_back`] tries to
-///    make it whole (with `repairs`; without, nothing is put back). Whole:
-///    its mark goes. Not: it is marked ([`mark`]), and let go ([`retire`])
-///    when it has been marked for [`INCOMPLETE_DAYS`], or at once when this
-///    device wrote it (it had its chance), unless [`can_retire`] says no.
+///    the listings of step 3 has, or one with a mark. When another folder of
+///    the game has the pack ([`Search`]), nothing is wrong with one that
+///    isn't marked. [`put_back`] tries to make the others whole (with
+///    `repairs`; without, nothing is put back). Whole: its mark goes. Not: it
+///    is marked ([`mark`]), and let go ([`retire`]) when it has been marked
+///    for [`INCOMPLETE_DAYS`], or at once when this device wrote it (it had
+///    its chance), unless [`can_retire`] says no. Nobody can tell: nothing is
+///    done to it.
 /// 5. The index of a line is written again only if reading it said so
 ///    ([`LineView::needs_index`]); entries for manifests that are gone do no
 ///    harm and disappear with the next upload.
@@ -1615,12 +1789,12 @@ pub struct Repairs<'a> {
 /// remove per file deleted, and one read per snapshot retention names, for
 /// its pin (two when its manifest is not in the line's first folder); one
 /// read more per version purged from a folder of 0.6; and, when a pack is
-/// about to be deleted, the lines' listings and their trash folders' once
-/// more (plus a read per record that wasn't there the first time). Finding
-/// a version that misses a pack costs nothing more; only then are its
-/// manifest and the ones that may hold its content read, and the mark
-/// written. Meant to run at most about once a day per game, after an upload
-/// or in the background, never before playing.
+/// about to be deleted, the look at the cards and the lines' listings and
+/// their trash folders' once more (plus a read per record that wasn't there
+/// the first time). Finding a version that misses a pack costs nothing more;
+/// only then are the cards read, its manifest and the ones that may hold its
+/// content, and the mark is written. Meant to run at most about once a day
+/// per game, after an upload or in the background, never before playing.
 ///
 /// An error part way leaves the cloud consistent: every step only removes
 /// what the steps before made unused. Run again, it carries on.
@@ -1632,11 +1806,14 @@ pub fn clean(
     now: DateTime<Utc>,
     device_id: &str,
 ) -> Result<Cleaned> {
-    clean_with(store, lines, policy, grace, now, device_id, None)
+    clean_with(store, lines, policy, grace, now, device_id, &Cards::at_hand(), None)
 }
 
-/// [`clean`], putting back what a version misses from `repairs` where that
-/// is found (step 4).
+/// [`clean`], which goes by what `cards` say now where a pack may be deleted
+/// or a version marked, and puts back what one misses from `repairs` where
+/// that is found (step 4). What it changes is in `lines` and their folders,
+/// whatever else the cards name.
+#[allow(clippy::too_many_arguments)]
 pub fn clean_with(
     store: &dyn Store,
     lines: &mut [Open<'_>],
@@ -1644,6 +1821,7 @@ pub fn clean_with(
     grace: chrono::Duration,
     now: DateTime<Utc>,
     device_id: &str,
+    cards: &Cards<'_>,
     repairs: Option<Repairs<'_>>,
 ) -> Result<Cleaned> {
     let mut cleaned = Cleaned::default();
@@ -1719,34 +1897,29 @@ pub fn clean_with(
         }
     }
     let mut candidates: Vec<(String, String)> = Vec::new();
-    // Every pack the game has, for step 4.
-    let mut present: BTreeSet<String> = BTreeSet::new();
-    for folder in &folders {
-        let listing = store.list(&v2::packs_dir(folder))?;
-        present.extend(listing.iter().filter(|e| !e.is_dir).filter_map(|e| e.name.strip_suffix(".zip")).map(str::to_string));
+    // The packs in each, for step 4.
+    let mut present: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for folder in folders {
+        let listing = store.list(&v2::packs_dir(&folder))?;
         candidates.extend(packs::unused(&listing, &used, now, grace).into_iter().map(|p| (folder.clone(), p)));
+        present.insert(folder, listing.iter().filter(|e| !e.is_dir).filter_map(|e| e.name.strip_suffix(".zip")).map(str::to_string).collect());
     }
     if !candidates.is_empty() && !blind {
-        // Listed once more: what was written since the first listing keeps
-        // its packs (section 3.4, rule 2).
-        for (n, l) in lines.iter_mut().enumerate() {
-            let view = open(store, l.place, &mut *l.cache)?;
-            needs_index[n] |= view.needs_index;
-            blind |= !view.unreadable.is_empty();
-            used.extend(view.snapshots.iter().flat_map(|s| s.packs.iter().cloned()));
-            for dir in &l.place.dirs {
-                for (_, record) in read_trash(store, dir, &mut seen)? {
-                    match record {
-                        Some(record) => used.extend(record.meta.packs()),
-                        None => blind = true,
-                    }
-                }
-            }
-        }
-        if !blind {
+        // The cards first: a line they name that isn't among `lines` may use
+        // packs of these folders too.
+        let game = cards.again()?;
+        cleaned.held = game.unsure.clone();
+        let more = match game.unsure {
+            None => used_now(store, &game, lines, &mut needs_index, &mut seen)?,
+            Some(_) => None,
+        };
+        if let Some(more) = more {
+            used.extend(more);
             for (folder, pack) in candidates.into_iter().filter(|(_, p)| !used.contains(p)) {
                 store.remove(&v2::pack_path(&folder, &pack))?;
-                present.remove(&pack);
+                if let Some(there) = present.get_mut(&folder) {
+                    there.remove(&pack);
+                }
                 cleaned.packs.push(pack);
             }
         }
@@ -1760,33 +1933,59 @@ pub fn clean_with(
             if l.place.dir_of(view, &s.id).is_none_or(|d| v2::legacy_key(d).is_some()) {
                 continue;
             }
-            let lacking = s.packs.iter().any(|p| !present.contains(p));
+            let lacking = s.packs.iter().any(|p| !present.values().any(|there| there.contains(p)));
             if lacking || s.is_incomplete() {
                 broken.push((n, s.id.clone(), lacking));
             }
         }
     }
-    if !broken.is_empty() {
-        let refs: Vec<(&Place, &LineView)> = lines.iter().map(|l| l.place).zip(views.iter().map(|(v, _)| v)).collect();
+    // The card each was made on is one of the game's.
+    let mut made: Vec<(usize, Manifest, bool)> = Vec::with_capacity(broken.len());
+    for (n, id, lacking) in broken {
+        if let Some(m) = manifest_of(store, lines[n].place, &views[n].0, &id)? {
+            cards.game_of(&m)?;
+            made.push((n, m, lacking));
+        }
+    }
+    if !made.is_empty() {
+        let unheard = unheard_of(store, &*cards.game()?, &places_of(lines))?;
+        let refs: Vec<(&Place, &LineView)> =
+            lines.iter().map(|l| l.place).zip(views.iter().map(|(v, _)| v)).chain(unheard.iter().map(|(p, v)| (p, v))).collect();
         let mut local: Option<Vec<LocalFile>> = None;
         // Those nobody could make whole, and whether their time is up.
         let mut lost: Vec<(usize, String, bool)> = Vec::new();
-        for (n, id, lacking) in broken {
-            let (place, view) = refs[n];
+        for (n, m, lacking) in made {
+            let (place, view, id) = (refs[n].0, refs[n].1, m.id.clone());
             let Some(entry) = view.get(&id) else { continue };
             let marked = entry.incomplete.clone();
+            // By what each folder had before anything was put back: a pack
+            // that is there again since may lack what this one needs.
+            let mut search = Search::new(store, place, cards);
+            for (folder, there) in &present {
+                search.saw(folder, there.clone());
+            }
+            let gone = match lacking {
+                true => search.missing(&m, m.packs())?,
+                false => BTreeSet::new(),
+            };
             let outcome = match repairs {
-                Some(r) => match manifest_of(store, place, view, &id)? {
-                    Some(m) => {
-                        let local = local.get_or_insert_with(|| (r.local)());
-                        put_back(store, &refs, place, &m, Some(&present), Sources { local, zips: r.zips }, r.staging, device_id, now)?
+                // Another folder of the game has them.
+                _ if gone.is_empty() && marked.is_none() => continue,
+                Some(r) => {
+                    let local = local.get_or_insert_with(|| (r.local)());
+                    match put_back(&mut search, &refs, place, &m, Sources { local, zips: r.zips }, r.staging, device_id, now) {
+                        // Not to be looked at today: the others still are.
+                        Err(e) if !super::is_unavailable(&e) => Repair::Unsure(format!("{e:#}")),
+                        outcome => outcome?,
                     }
-                    None => continue,
-                },
-                None if lacking => Repair::Lost(entry.packs.iter().filter(|p| !present.contains(*p)).cloned().collect()),
+                }
                 // Marked, and its packs are listed: whether they are whole
                 // takes a look this clean-up can't take.
-                None => continue,
+                None if gone.is_empty() => continue,
+                None => match search.unsure(&m)? {
+                    Some(why) => Repair::Unsure(why),
+                    None => Repair::Lost(gone.into_iter().collect()),
+                },
             };
             if writable(place).is_err() {
                 continue;
@@ -1808,6 +2007,9 @@ pub fn clean_with(
                     // Its writer had its chance when it is this device.
                     let due = (now - since).num_days() >= INCOMPLETE_DAYS || entry.device_id == device_id;
                     lost.push((n, id, due));
+                }
+                Repair::Unsure(why) => {
+                    cleaned.held.get_or_insert(why);
                 }
             }
         }

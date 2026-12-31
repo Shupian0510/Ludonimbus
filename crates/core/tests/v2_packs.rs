@@ -8,6 +8,7 @@ use ludonimbus_core::cloud::memory::{Counts, Memory};
 use ludonimbus_core::cloud::packs::{self, LocalFile, Plan, Policy};
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::v2::{self, FileRef, Manifest};
+use ludonimbus_core::cloud::whereabouts::{Cards, Game, Search};
 use ludonimbus_core::cloud::{self, Unavailable};
 use ludonimbus_core::vv::Vv;
 use std::cell::Cell;
@@ -40,6 +41,16 @@ fn id(n: u64) -> String {
 
 fn bytes(seed: usize, len: usize) -> Vec<u8> {
     (0..len).map(|i| ((i * 31 + seed * 17) % 251) as u8).collect()
+}
+
+/// What a writer does once its manifest is in the cloud: it looks for the
+/// packs another device may have cleaned up in between, and puts those back.
+fn verify(store: &Memory, folders: &[String], m: &Manifest, local: &[LocalFile], staging: &Path) -> Result<Vec<String>> {
+    let missing = Search::among(store, folders, &Cards::at_hand()).missing(m, packs::to_look_for(m))?;
+    for pack in &missing {
+        packs::rebuild(store, &folders[0], m, pack, &packs::files_in(m, pack), local, staging)?;
+    }
+    Ok(missing.into_iter().collect())
 }
 
 /// Every file below `dir`: `/`-separated relative path -> content.
@@ -135,7 +146,7 @@ fn push(store: &Memory, dev: &Device, id: &str, base: Option<&Manifest>) -> (Man
     let m = manifest(id, plan.files.clone());
     packs::upload(store, GAME, &m, &local, &dev.staging()).unwrap();
     line::write_manifest(store, DIR, &m).unwrap();
-    packs::verify(store, &folders(), &m, &local, &dev.staging()).unwrap();
+    verify(store, &folders(), &m, &local, &dev.staging()).unwrap();
     assert!(is_empty(&dev.staging()), "nothing is left in the staging folder");
     (m, plan)
 }
@@ -235,7 +246,7 @@ fn a_round_trip_restores_identical_files() {
     // Its own pack, uploaded a moment ago: nothing to look for afterwards.
     line::write_manifest(&store, DIR, &m).unwrap();
     store.take();
-    assert!(packs::verify(&store, &folders(), &m, &local, &a.staging()).unwrap().is_empty());
+    assert!(verify(&store, &folders(), &m, &local, &a.staging()).unwrap().is_empty());
     assert_eq!(store.take().total(), 0);
 
     // Another device.
@@ -522,9 +533,9 @@ fn a_snapshot_of_the_old_layout_reads_through_the_same_code() {
     // manifest or nowhere, whatever folders the game has.
     store.remove(&format!("{dir}/{id}.zip")).unwrap();
     let dest = b.dest("gone");
-    let nobody_asks = || -> Result<Vec<String>> { panic!("no other folder can have it") };
-    let err = packs::read_asking(&store, &game, dir, &m, None, &dest, &b.staging(), &nobody_asks).unwrap_err();
-    assert_eq!(packs::missing_pack(&err).unwrap().pack, id);
+    let nobody_asks = Cards::new(|_| panic!("no other folder can have it"));
+    let err = packs::read_with(&mut Search::among(&store, &game, &nobody_asks), dir, &m, None, &dest, &b.staging()).unwrap_err();
+    assert_eq!(packs::gone_pack(&err).unwrap().pack, id);
     assert!(is_empty(&dest));
 }
 
@@ -593,7 +604,7 @@ fn a_missing_pack_is_its_own_error_and_leaves_the_destination_alone() {
     store.take();
     let err = packs::read(&store, &folders(), DIR, &m2, None, &dest, &b.staging()).unwrap_err();
     assert_eq!(store.take(), Counts { download: 2, list: 1, ..Default::default() }, "the listing only confirms that it is gone");
-    assert_eq!(packs::missing_pack(&err), Some(&packs::MissingPack { pack: m2.id.clone() }));
+    assert_eq!(packs::gone_pack(&err).unwrap().pack, m2.id);
     assert!(!cloud::is_unavailable(&err));
     assert_eq!(tree(&dest), before);
     assert!(is_empty(&b.staging()));
@@ -734,7 +745,7 @@ fn a_pack_cleaned_up_in_between_is_put_back() {
     assert_eq!(packs::missing_pack(&err).unwrap().pack, m1.id);
 
     store.take();
-    let restored = packs::verify(&store, &folders(), &m2, &local, &a.staging()).unwrap();
+    let restored = verify(&store, &folders(), &m2, &local, &a.staging()).unwrap();
     assert_eq!(store.take(), Counts { list: 1, upload: 1, ..Default::default() });
     assert_eq!(restored, [m1.id.as_str()]);
     assert!(is_empty(&a.staging()));
@@ -761,7 +772,7 @@ fn a_pack_cleaned_up_in_between_is_put_back() {
     assert_eq!(files, tree(&a.root()));
 
     // Looking again finds everything in place.
-    assert!(packs::verify(&store, &folders(), &m2, &local, &a.staging()).unwrap().is_empty());
+    assert!(verify(&store, &folders(), &m2, &local, &a.staging()).unwrap().is_empty());
     assert_eq!(store.take(), Counts { list: 1, ..Default::default() });
 }
 
@@ -785,7 +796,7 @@ fn a_snapshot_that_waited_to_be_uploaded_has_its_own_pack_checked() {
 
     line::write_manifest(&store, DIR, &m).unwrap();
     store.take();
-    assert_eq!(packs::verify(&store, &folders(), &m, &local, &a.staging()).unwrap(), [s1.as_str()]);
+    assert_eq!(verify(&store, &folders(), &m, &local, &a.staging()).unwrap(), [s1.as_str()]);
     assert_eq!(store.take(), Counts { list: 1, upload: 1, ..Default::default() });
     assert_eq!(pull(&store, &m).0, tree(&a.root()));
 
@@ -823,12 +834,12 @@ fn packs_are_looked_for_in_every_folder_of_the_game() {
     packs::upload(&store, GAME, &m2, &local, &a.staging()).unwrap();
     line::write_manifest(&store, DIR, &m2).unwrap();
     store.take();
-    assert!(packs::verify(&store, &both, &m2, &local, &a.staging()).unwrap().is_empty());
+    assert!(verify(&store, &both, &m2, &local, &a.staging()).unwrap().is_empty());
     assert_eq!(store.take(), Counts { list: 2, ..Default::default() });
 
     // Gone from both: put back into the folder that is written to.
     store.remove(&v2::pack_path("stardew-old", &m1.id)).unwrap();
-    assert_eq!(packs::verify(&store, &both, &m2, &local, &a.staging()).unwrap(), [m1.id.as_str()]);
+    assert_eq!(verify(&store, &both, &m2, &local, &a.staging()).unwrap(), [m1.id.as_str()]);
     assert!(store.peek(&v2::pack_path(GAME, &m1.id)).is_some());
     let dest = b.dest("again");
     store.take();
@@ -855,19 +866,20 @@ fn a_reader_asks_where_else_a_pack_may_be_before_it_is_gone() {
 
     // Reads the second version, and says how often it asked.
     let b = Device::new();
-    let read = |dest: &str, more: packs::More<'_>| -> (Result<()>, Counts, u32) {
+    let read = |dest: &str, say: &dyn Fn() -> Result<Game>| -> (Result<()>, Counts, u32) {
         let asked = Cell::new(0);
-        let more = || {
+        let cards = Cards::new(|_| {
             asked.set(asked.get() + 1);
-            more()
-        };
+            say()
+        });
         store.take();
-        let r = packs::read_asking(&store, &folders(), DIR, &m2, None, &b.dest(dest), &b.staging(), &more);
+        let r = packs::read_with(&mut Search::among(&store, &folders(), &cards), DIR, &m2, None, &b.dest(dest), &b.staging());
         assert!(is_empty(&b.staging()), "{dest}");
         assert_eq!(is_empty(&b.dest(dest)), r.is_err(), "{dest}: all of it or nothing");
         (r, store.take(), asked.get())
     };
-    let both = || Ok(vec![GAME.to_string(), "stardew-old".to_string()]);
+    let says = |folders: &[&str]| Game { cards: [m2.game.clone()].into(), folders: folders.iter().map(|f| f.to_string()).collect(), ..Default::default() };
+    let both = || Ok(says(&[GAME, "stardew-old"]));
 
     // Nobody is asked while the packs are where it looks.
     let (r, c, asked) = read("here", &both);
@@ -882,20 +894,31 @@ fn a_reader_asks_where_else_a_pack_may_be_before_it_is_gone() {
     assert_eq!((c, asked), (Counts { download: 3, list: 1, ..Default::default() }, 1));
     assert_eq!(tree(&b.dest("one")), tree(&a.root()));
 
-    // Both are: from there on it knows.
+    // Both are: from there on it knows, and doesn't try the folder it has
+    // seen the inside of.
     to_the_other(&m1.id);
     let (r, c, asked) = read("two", &both);
     r.unwrap();
-    assert_eq!((c, asked), (Counts { download: 4, list: 1, ..Default::default() }, 1));
+    assert_eq!((c, asked), (Counts { download: 3, list: 1, ..Default::default() }, 1));
     assert_eq!(tree(&b.dest("two")), tree(&a.root()));
 
     // No other folder, or not in there either: gone, like any other.
-    let (r, c, asked) = read("nowhere else", &|| Ok(folders()));
-    assert_eq!(packs::missing_pack(&r.unwrap_err()).unwrap().pack, m1.id);
+    let (r, c, asked) = read("nowhere else", &|| Ok(says(&[GAME])));
+    assert_eq!(packs::gone_pack(&r.unwrap_err()).unwrap().pack, m1.id);
     assert_eq!((c, asked), (Counts { download: 1, list: 1, ..Default::default() }, 1));
     store.remove(&v2::pack_path("stardew-old", &m2.id)).unwrap();
     let (r, _, asked) = read("gone", &both);
-    assert_eq!(packs::missing_pack(&r.unwrap_err()).unwrap().pack, m2.id);
+    assert_eq!(packs::gone_pack(&r.unwrap_err()).unwrap().pack, m2.id);
+    assert_eq!(asked, 1);
+
+    // One of the cards can't be understood: it wasn't found, and nobody says
+    // that it is gone.
+    let riddle = "the game record stardew-7k3g can't be understood";
+    let (r, _, asked) = read("a riddle", &|| Ok(Game { unsure: Some(riddle.into()), ..says(&[GAME, "stardew-old"]) }));
+    let err = r.unwrap_err();
+    assert!(packs::gone_pack(&err).is_none() && !cloud::is_unavailable(&err), "{err:#}");
+    assert_eq!(packs::missing_pack(&err).unwrap().pack, m2.id);
+    assert!(format!("{err:#}").contains(riddle), "it says why: {err:#}");
     assert_eq!(asked, 1);
 
     // No answer: then nothing says that it is gone.
@@ -988,7 +1011,7 @@ fn a_sync_costs_what_the_design_says() {
         m.vv = Vv::next([&last], "d-a", 0);
         packs::upload(&store, GAME, &m, &local, &a.staging()).unwrap();
         line::write_manifest(&store, DIR, &m).unwrap();
-        packs::verify(&store, &folders(), &m, &local, &a.staging()).unwrap();
+        verify(&store, &folders(), &m, &local, &a.staging()).unwrap();
         cache.insert(&m);
         line::write_index(&store, DIR, &cache, "d-a").unwrap();
         last = m.vv.clone();

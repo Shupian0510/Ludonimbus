@@ -1168,7 +1168,31 @@ fn a_card_that_joined_an_older_one(root: &Path) {
 
     // The Switch compresses its saves in another way than Ludonimbus: only
     // the version itself shows that the PC has the same progress.
-    fs::remove_dir_all(pc.home.join("converted")).unwrap();
+    let forgets = || {
+        pc.activate();
+        fs::remove_dir_all(pc.home.join("converted")).unwrap();
+        state::update_game("sdv", |g| g.line.as_mut().unwrap().folders.retain(|f| f != "stardew-first")).unwrap();
+    };
+    forgets();
+    in_step(pc.sync());
+
+    // While nobody understands the card nobody can say where the version is.
+    // It isn't noted as one there is nothing of.
+    forgets();
+    let card = v2::game_record_path(&card.id);
+    let whole = drive.inner.peek(&card).unwrap();
+    drive.inner.put(&card, b"{");
+    assert!(refused(pc.try_sync(Resolution::Auto)).contains(&id));
+    drive.inner.put(&card, &whole);
+    in_step(pc.sync());
+
+    // Before the first sync on the line that is one less to compare with:
+    // the user is asked, and once the card is back there is nothing to ask.
+    forgets();
+    state::update_game("sdv", |g| g.last_synced_id = None).unwrap();
+    drive.inner.put(&card, b"{");
+    asked(pc.sync());
+    drive.inner.put(&card, &whole);
     in_step(pc.sync());
 }
 

@@ -142,10 +142,12 @@ fn files_that_are_not_records_are_skipped_and_reported() {
     let hades = create(&store, "Hades", &["steam:1145360"], "pc", "d-a", 0);
     let good = serde_json::to_vec(&hades).unwrap();
 
-    // Not named like a record: never read.
+    // Not named like a record: never read. Hidden files belong to other
+    // programs.
     store.put("library/notes.txt", b"hello");
     store.put("library/hades.json.lntmp", &good);
     store.put("library/.json", &good);
+    store.put("library/.hades.json", b"half a");
     store.put("library/trash/old.json", &good);
     // Named like one, but damaged, not a record, or about another game.
     store.put("library/broken.json", b"{ \"id\": \"broken\", \"na");
@@ -156,7 +158,11 @@ fn files_that_are_not_records_are_skipped_and_reported() {
     let (library, c) = refresh(&store, &mut cache);
     assert_eq!(requests(c), (1, 4), "the record and the three files named like one");
     assert_eq!(ids_of(&library), [hades.id.as_str()]);
-    assert_eq!(library.skipped, [".json", "broken.json", "copy-of-hades.json", "hades.json.lntmp", "index.json", "notes.txt"]);
+    assert_eq!(library.skipped, [".hades.json", ".json", "broken.json", "copy-of-hades.json", "hades.json.lntmp", "index.json", "notes.txt"]);
+    // One of them may be a card, whatever it says; one is what a program that
+    // syncs the folder makes of a card two devices wrote.
+    assert_eq!(library.unreadable, ["broken"]);
+    assert_eq!(library.copies, std::slice::from_ref(&hades));
 
     // They are reported every time and fetched once.
     let (again, c) = refresh(&store, &mut cache);
@@ -168,7 +174,7 @@ fn files_that_are_not_records_are_skipped_and_reported() {
     // A newer build may understand what this one couldn't: it looks again.
     restored.app_version = "0.0.1".into();
     let (again, c) = refresh(&store, &mut restored);
-    assert_eq!(requests(c), (1, 3));
+    assert_eq!(requests(c), (1, 2));
     assert_eq!(again, library);
 
     // Repaired: one read, and it is a card.
@@ -215,6 +221,8 @@ fn a_record_whose_places_lead_elsewhere_is_left_out() {
     let (library, _) = refresh(&store, &mut cache);
     assert_eq!(ids_of(&library), [hades.id.as_str()]);
     assert_eq!(library.skipped, ["abs.json", "also.json", "back.json", "drive.json", "out.json", "two.json", "up.json"]);
+    // They are cards all the same: what they would say isn't known.
+    assert_eq!(library.unreadable, ["abs", "also", "back", "drive", "out", "two", "up"]);
     // Read on its own, it is an error for that game.
     assert!(library::read(&store, "out").is_err());
     assert!(library::read(&store, &hades.id).unwrap().is_some());
@@ -594,50 +602,4 @@ fn two_records_of_one_game_can_keep_their_lines_apart() {
     assert_eq!(joined.lines.len(), 1);
     assert_eq!(joined.lines[0].path, steam.lines[0].path);
     assert_eq!(joined.lines[0].also, [xbox.lines[0].path.clone()]);
-}
-
-/// Where packs of a line may be, for a device that knows the line from
-/// before: in the folders of every card the line has been on.
-#[test]
-fn the_folders_of_a_line_are_those_of_every_card_it_was_on() {
-    let store = Memory::new();
-    create_as(&store, "hades", "Hades", &["ludusavi:hades"], "pc", "d-a", 0);
-    let gog = create_as(&store, "hades-gog", "Hades", &["ludusavi:hades"], "pc", "d-b", 5);
-    create_as(&store, "celeste", "Celeste", &["steam:504230"], "pc", "d-b", 6);
-    let dir = gog.lines[0].path.as_str();
-    let of = |library: &Library, game: &str, dir: &str| library::folders_of_line(library, game, dir);
-    let mut cache = LibraryCache::default();
-    let (library, _) = refresh(&store, &mut cache);
-    assert_eq!(of(&library, "hades-gog", dir).unwrap(), ["hades-gog"]);
-
-    let joined = library::dedupe_with(&library.records, &|_, _| false).remove(0);
-    save(&store, &joined.survivor, "d-a", 10);
-    save(&store, &joined.losers[0], "d-a", 11);
-    let (library, _) = refresh(&store, &mut cache);
-    assert_eq!(of(&library, "hades-gog", dir).unwrap(), ["hades-gog", "hades"], "asked with the card from before");
-    assert_eq!(of(&library, "hades", dir).unwrap(), ["hades", "hades-gog"]);
-    assert!(of(&library, "gone", "games/gone/saves/main").unwrap().is_empty());
-
-    // Two devices wrote the card at the same moment, and what one of them
-    // added is lost: the record it is from still says where the line was.
-    let mut lost = library.clone();
-    let card = lost.records.iter_mut().find(|r| r.id == "hades").unwrap();
-    card.lines.truncate(1);
-    card.folders.truncate(1);
-    assert_eq!(of(&lost, "hades", dir).unwrap(), ["hades", "hades-gog"]);
-
-    // Records that each name the other as what they became: no endless loop.
-    let mut circle = library.clone();
-    circle.records.iter_mut().find(|r| r.id == "hades").unwrap().merged_into = Some("hades-gog".into());
-    assert_eq!(of(&circle, "hades-gog", dir).unwrap(), ["hades-gog", "hades"]);
-
-    // A card of the line that can't be read may name more folders. One of
-    // another game says nothing about this line.
-    store.put(&v2::game_record_path("celeste"), b"{");
-    let (library, _) = refresh(&store, &mut cache);
-    assert_eq!(of(&library, "hades-gog", dir).unwrap(), ["hades-gog", "hades"]);
-    store.put(&v2::game_record_path("hades"), b"{");
-    let (library, _) = refresh(&store, &mut cache);
-    let err = of(&library, "hades-gog", dir).unwrap_err();
-    assert!(err.to_string().contains("hades"), "{err}");
 }

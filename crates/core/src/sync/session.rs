@@ -75,7 +75,10 @@ impl<'a> Session<'a> {
     /// them: the saves chosen are without them.
     pub(super) fn over_all(&self, mut local: LocalState) -> Result<LocalState> {
         if crate::join::by_rule(&self.game).is_none() && local.left_out.is_empty() && local.unseen.is_empty() {
-            return Ok(local);
+            // Nor is any file of the version it was at gone.
+            if local.given_up.is_empty() {
+                return Ok(local);
+            }
         }
         let Some(head) = self.line.view.head_entries().last() else { return Ok(local) };
         // What a converted save has no place for is the newest version's, too.
@@ -84,7 +87,13 @@ impl<'a> Session<'a> {
             local = LocalState { files, entries, hash, total_size, roots, ..local };
         }
         let manifest = saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, &head.id)?;
-        let (left_out, unseen) = (local.left_out.clone(), local.unseen.clone());
+        let (mut left_out, mut unseen) = (local.left_out.clone(), local.unseen.clone());
+        // This one may have what that one can't give any more.
+        let noted = lowercase(state::game(self.key()).left_out_now());
+        for path in &local.given_up {
+            let its = if noted.contains(&path.to_lowercase()) { &mut left_out } else { &mut unseen };
+            its.push(path.clone());
+        }
         if !unseen.is_empty() {
             // Nor what another device put since into a folder that isn't
             // there: this device doesn't say that it was deleted.
@@ -338,7 +347,9 @@ impl<'a> Session<'a> {
     /// has a place for, and write them into the saves of `game`
     /// ([`snapshot::apply_dir`], whose result this is). Nothing is written
     /// once the waiting is given up ([`Gate`]). A version that turns out to
-    /// miss a pack is marked.
+    /// miss a pack is marked. When nobody can tell whether it does, this sync
+    /// alone does without it: no other device hears of it, and the next sync
+    /// tries again.
     fn fetch_and_write(&mut self, manifest: &Manifest, wanted: &[FileEntry], how: &snapshot::Restore, game: &GameEntry) -> Result<Vec<String>> {
         let only: Option<Vec<String>> = (wanted.len() != manifest.files.len()).then(|| wanted.iter().map(|f| f.path.clone()).collect());
         let mut packs: BTreeMap<String, u64> = BTreeMap::new();
@@ -359,8 +370,12 @@ impl<'a> Session<'a> {
         let _ = moment::remove_dir_all(&work);
         if let Some(missing) = result.as_ref().err().and_then(packs::missing_pack) {
             let pack = missing.pack.clone();
-            note_missing(self.cloud, &self.line.place, &mut self.line.cache, Some(&mut self.line.view), &manifest.id, &pack);
-            self.line.remember();
+            if missing.is_certain() {
+                note_missing(self.cloud, &self.line.place, &mut self.line.cache, Some(&mut self.line.view), &manifest.id, &pack);
+                self.line.remember();
+            } else if let Some(entry) = self.line.view.snapshots.iter_mut().find(|s| s.id == manifest.id) {
+                entry.incomplete = Some(v2::MarkRef { missing: vec![pack], unsure: Some(missing.to_string()), ..Default::default() });
+            }
         }
         result
     }
