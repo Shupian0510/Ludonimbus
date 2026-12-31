@@ -1546,6 +1546,9 @@ mod tests {
         let l = line(&["a1", "steam a2 on a1", "steam c4 on a2", "steam a7 on c4"]);
         let played = |text: &str| Local { own: Some(Own::Played), ..at(&l, "a1", text) };
         assert_eq!(["c4", "x"].map(|text| who_changed(&played(text), &l, "b", "a7")), [Unknown, Both]);
+        // Just so where nothing shows that they ever were the same.
+        let l = line(&["a1", "steam c4", "steam a7 on c4"]);
+        assert_eq!(["c4", "x"].map(|text| who_changed(&Local { own: Some(Own::Played), ..at(&l, "a1", text) }, &l, "b", "a7")), [Unknown, Both]);
         // What it left out is about its own versions, not about one beside them.
         let l = line(&["steam a1", "steam a2 on a1", "old steam b1 on a2", "steam c1 on a1"]);
         assert_eq!(["b1", "c1"].map(|shown| who_changed(&at(&l, "a2", "a2"), &l, "a", shown)), [Unknown, Both]);

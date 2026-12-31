@@ -16,7 +16,7 @@ A window shows both sides: which device saved the cloud's saves and when, with t
 
 **The side you don't choose stays under [Saves](./versions.md)** (source "Kept in a conflict"), so you can restore it at any time.
 
-When this PC has no saves (for example after reinstalling the game), "Use this PC's saves" gives way to "Play without saves": you start from the beginning, everything in the cloud stays, and you are asked again later which to use. Until you choose, what you play isn't replaced either, even when it comes out exactly like one in the cloud.
+When this PC has no saves (for example after reinstalling the game), "Use this PC's saves" gives way to "Play without saves": you start from the beginning, everything in the cloud stays, and you are asked again later which to use. Until you choose, what you play isn't replaced either, even when it comes out exactly like an older version in the cloud, or like one of several to choose from. Only when the cloud has a single newest version and yours is exactly the same is there nothing to choose: this PC goes on from that one.
 
 When there are several in the cloud to choose from, you are shown one at a time, and after each choice comes the next. If the cloud can't be reached halfway, or you click "Play with this PC's saves" instead of waiting, the game starts first; what you weren't asked about comes before the next launch, or you choose in Ludonimbus. If you picked the cloud's and it can't be fetched then, you are told so first and asked whether to start anyway.
 
