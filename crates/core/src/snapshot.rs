@@ -817,6 +817,13 @@ pub(crate) fn scanned_for(manifest: &crate::cloud::v2::Manifest) -> Option<Scann
     serde_json::from_value(manifest.extra.get(SCANNED)?.clone()).ok()
 }
 
+/// Whether the device that made a version would have found a file, by the version's
+/// paths ([`Scanned`]). No file, for a version that doesn't say what it looked for.
+pub(crate) fn would_find(manifest: &crate::cloud::v2::Manifest) -> impl Fn(&str) -> bool {
+    let sought = scanned_for(manifest).and_then(|s| build_globset(&s.saves).ok().zip(build_globset(&s.exclude).ok()));
+    move |path| sought.as_ref().is_some_and(|(saves, exclude)| saves.is_match(path) && !exclude.is_match(path))
+}
+
 /// What a scan of `game` here looks for, by the line's paths, for a version
 /// made of what it found (`local`; [`SnapshotMeta::scanned`]): the game's
 /// save locations, Ludusavi's too for a game that goes by its database, the

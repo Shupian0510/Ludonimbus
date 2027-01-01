@@ -504,7 +504,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             let shown = shown.as_ref().map(|s| s.cloud.clone()).or(unbound).unwrap_or_default();
             let Action::Push { bases, parent, knows } = decide::over(&loc, &seen, &shown) else { return Ok(Outcome::NothingToSave) };
             let comment = crate::tr!("冲突时选择保留本地存档", "Kept this PC's saves in a conflict");
-            let local = s.over_shown(local.clone(), &shown)?;
+            let local = s.over_shown(local.clone())?;
             s.count_in_between(&loc, &seen)?;
             s.push(&local, Shot { bases: over(bases), knows, parent, trigger: Some(Trigger::SyncNow), comment, ..Shot::default() }, launching)?
         }

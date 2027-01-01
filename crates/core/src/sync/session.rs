@@ -98,39 +98,25 @@ impl<'a> Session<'a> {
         with_carried(Some(self.cloud), &self.game, Some((&self.line.place, &self.line.view)), true, saves)
     }
 
-    /// The saves here, about to take the place of the newest version `shown`
-    /// (the user chose them over it): the files this device doesn't hold
-    /// (another platform's, those a restore left out here, those of the
-    /// version it was at that are missing here) go along from that one, where it
-    /// has them newer than the one this device was at ([`what_is_not_here`]).
-    /// The user chose the saves that are here; what isn't here stays as the line
-    /// has it now. Files of `shown` that this device never had are not among
-    /// them: the saves chosen are without them.
-    pub(super) fn over_shown(&self, mut local: LocalState, shown: &str) -> Result<LocalState> {
+    /// The saves here, about to take the place of the version their user was shown
+    /// (who chose them over it): the files this device doesn't hold (another
+    /// platform's, those a restore left out here, those of the version it was at that
+    /// are missing here) go along from the newest version, not from the one this device
+    /// was at ([`what_is_not_here`]). The user chose the saves that are here; what
+    /// isn't here stays as the line has it now. Files of the newest version that this
+    /// device never had are not among them: the saves chosen are without them.
+    pub(super) fn over_shown(&self, mut local: LocalState) -> Result<LocalState> {
         if crate::join::by_rule(&self.game).is_none() && local.left_out.is_empty() && local.unseen.is_empty() {
             return Ok(local);
         }
-        let Some(head) = self.line.view.get(shown) else { return Ok(local) };
-        // What a converted save has no place for is that version's, too.
+        let Some(head) = self.line.view.head_entries().last() else { return Ok(local) };
+        // What a converted save has no place for is the newest version's, too.
         if crate::converted::onto(self.cloud, &self.game, &self.line.place, &self.line.view, &head.id)? {
             let LocalState { files, entries, hash, total_size, roots, .. } = snapshot::local_state(&self.game)?;
             local = LocalState { files, entries, hash, total_size, roots, ..local };
         }
-        let view = &self.line.view;
-        let read = |id: &str| saves::manifest(self.cloud.files(), &self.line.place, view, id);
-        let mut manifest = read(&head.id)?;
+        let manifest = what_is_not_here(self.cloud, &self.game, (&self.line.place, &self.line.view), head, &local)?;
         let (left_out, unseen) = (local.left_out.clone(), local.unseen.clone());
-        let st = state::game(self.key());
-        let at = match known_base(self.key(), &st) {
-            None => st.last_synced_id.as_ref().filter(|id| view.get(id).is_some()).map(|id| read(id)).transpose()?,
-            kept => kept,
-        };
-        // 0.6 had one version after the other, and no new one may point into its files.
-        if let Some(at) = at.filter(|at| at.v >= v2::LAYOUT && manifest.v >= v2::LAYOUT) {
-            let back = std::iter::successors(view.get(&at.id), |s| view.get(s.parent.as_deref()?)).take(view.snapshots.len());
-            let both = back.into_iter().find(|s| !s.is_side() && view.has(&head.id, &Base::of(s, view))).map(|s| read(&s.id)).transpose()?;
-            manifest = what_is_not_here(&self.game, &at, manifest, both.as_ref(), &[&left_out[..], &unseen[..]].concat());
-        }
         if !unseen.is_empty() {
             // Nor what another device put since into a folder that isn't
             // there: this device doesn't say that it was deleted.

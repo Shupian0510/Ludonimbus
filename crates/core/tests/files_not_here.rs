@@ -67,6 +67,17 @@ impl Shared {
         }
     }
 
+    /// Version `id` is as 1.1.1 makes them: it holds only what it found, all in `folder`,
+    /// and doesn't say what it looked for.
+    fn is_of_1_1_1(&self, id: &str, folder: &str) {
+        let at = |file: &str| format!("games/{KEY}/saves/main/{file}.json");
+        let mut made: serde_json::Value = serde_json::from_slice(&self.inner.read(&at(id)).unwrap().unwrap()).unwrap();
+        made["files"].as_array_mut().unwrap().retain(|f| f["path"].as_str().unwrap().starts_with(folder));
+        assert!(made.as_object_mut().unwrap().remove("scanned").is_some());
+        self.inner.write(&at(id), made.to_string().as_bytes()).unwrap();
+        self.inner.remove(&at("index")).unwrap();
+    }
+
     /// The ids of the versions marked as missing a pack.
     fn marks(&self) -> Vec<String> {
         self.inner.paths().iter().filter_map(|p| p.rsplit('/').next()?.strip_suffix(v2::MARK_SUFFIX).map(str::to_string)).collect()
@@ -1266,17 +1277,21 @@ fn a_game_added_again_knows_its_own_version_by_the_folders_of_that_one() {
 }
 
 /// B keeps only `save`; A and C keep both folders. C played while apart, before A, and left
-/// `profile` as it was, or changed it, too (`both`); A played and has newer saves in both
-/// folders. B, asked about the two of them, one after the other, keeps A's progress (`takes`)
-/// or its own: A's `profile` is the newest there is either way, and nobody was asked about it.
+/// `profile` as it was, or changed both its files, too (`both`); A played, and changed one of
+/// them, or only deleted the other (`deletes`). B, asked about the two of them, one after the
+/// other, keeps A's progress (`takes`) or its own: A's `profile` is the newest there is either
+/// way, and nobody was asked about it.
 #[test]
 fn what_is_not_here_stays_the_newest_however_many_are_asked_about() {
     let _turn = take_turn();
     let mut wrong = Vec::new();
-    for (takes, both) in [(true, false), (false, false), (true, true), (false, true)] {
+    for (takes, both, deletes) in (0..8).map(|n| (n & 1 > 0, n & 2 > 0, n & 4 > 0)) {
         let tmp = tempfile::tempdir().unwrap();
         let store = Shared::default();
         let (a, b, _first) = two_devices(tmp.path(), &store);
+        a.write("profile/mod.dat", "m1");
+        uploaded(a.sync());
+        pulled(b.sync());
         let c = Device::new(tmp.path(), &store, "C", &BOTH);
         pulled(c.sync());
 
@@ -1284,11 +1299,15 @@ fn what_is_not_here_stays_the_newest_however_many_are_asked_about() {
         c.write("save/slot1.sav", "c2");
         if both {
             c.write("profile/user.dat", "c's p2");
+            c.write("profile/mod.dat", "c's m2");
         }
         assert!(matches!(c.background(), Outcome::Queued { .. }));
         store.down(false);
         a.write("save/slot1.sav", "a2");
-        a.write("profile/user.dat", "p2");
+        match deletes {
+            true => fs::remove_file(a.game.join("profile/mod.dat")).unwrap(),
+            false => a.write("profile/user.dat", "p2"),
+        }
         uploaded(a.sync());
         assert!(matches!(c.background(), Outcome::Conflict { .. }));
         b.write("save/slot1.sav", "b2");
@@ -1301,12 +1320,87 @@ fn what_is_not_here_stays_the_newest_however_many_are_asked_about() {
                 b.keep();
             }
         }
-        let right = (Some(if takes { "a2" } else { "b2" }.to_string()), Some("p2".to_string()));
-        for (name, d) in [("A", &a), ("C", &c)] {
+        let (user, other) = if deletes { ("p1", None) } else { ("p2", Some("m1")) };
+        let right = (Some(if takes { "a2" } else { "b2" }.to_string()), Some(user.to_string()), other.map(str::to_string));
+        let d = Device::new(tmp.path(), &store, "D", &BOTH);
+        // B's version doesn't say that a file it has no place for was deleted: C keeps it (#423).
+        for (name, d) in [("A", &a), ("C", &c), ("D", &d)].into_iter().filter(|(name, _)| !deletes || *name != "C") {
             d.sync();
-            let has = (d.read("save/slot1.sav"), d.read("profile/user.dat"));
+            let has = (d.read("save/slot1.sav"), d.read("profile/user.dat"), d.read("profile/mod.dat"));
             if has != right {
-                wrong.push(format!("takes A's first: {takes}, both changed it: {both}: {name} has {has:?}, not {right:?}"));
+                wrong.push(format!("takes A's first: {takes}, both changed it: {both}, A deleted: {deletes}: {name} has {has:?}, not {right:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Nobody is asked about what isn't here. All of a folder stays as the one device has it that
+/// changed it last, which is A each time:
+///
+/// - B changed both files of `profile` while apart, and the folder is gone since. A changed one
+///   of them after that. They are never one of A's and one of B's, also where the save
+///   locations name them one by one.
+/// - B keeps only `save`. A put an older file into `profile`, and the version B is at was
+///   deleted in the history since. B changed nothing there.
+/// - The drive with A's `profile` isn't there, and A has 1.1.1: its next version is without the
+///   folder, and doesn't say that nobody looked for it. B, without `profile`, played since.
+#[test]
+fn what_is_not_here_stays_as_one_device_left_it() {
+    let _turn = take_turn();
+    const ONE_BY_ONE: [&str; 3] = ["{install}/save/**", "{install}/profile/user.dat", "{install}/profile/mod.dat"];
+    let (slot, user, other) = ("save/slot1.sav", "profile/user.dat", "profile/mod.dat");
+    let write = |d: &Device, files: &[&str], content: &str, minute: u64| {
+        for file in files {
+            d.write(file, content);
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + 60 * minute);
+            fs::File::options().write(true).open(d.game.join(file)).unwrap().set_modified(at).unwrap();
+        }
+    };
+    let mut wrong = Vec::new();
+    let cases = [("a folder", &BOTH[..], &BOTH[..]), ("one by one", &ONE_BY_ONE, &ONE_BY_ONE), ("deleted", &BOTH, &SAVE), ("1.1.1", &BOTH, &SAVE)];
+    for (case, on_a, on_b) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let a = Device::new(tmp.path(), &store, "A", on_a);
+        write(&a, &[slot, user, other], "1", 5);
+        let first = uploaded(a.sync());
+        let b = Device::new(tmp.path(), &store, "B", on_b);
+        pulled(b.sync());
+        let mut had = None;
+        if case == "1.1.1" {
+            had = Some((a.read(user), a.read(other)));
+            a.remove("profile");
+            write(&a, &[slot], "a", 6);
+            store.is_of_1_1_1(&uploaded(a.sync()), "install/save/");
+            store.down(true);
+            write(&b, &[slot], "b", 7);
+            assert!(matches!(b.background(), Outcome::Queued { .. }));
+            store.down(false);
+        } else if case == "deleted" {
+            write(&a, &[slot, other], "a", 3);
+            uploaded(a.sync());
+            let ctx = a.ctx();
+            sync::delete_snapshot(&ctx, &ctx.game(KEY).unwrap(), &first).unwrap();
+            write(&b, &[slot], "b", 6);
+        } else {
+            store.down(true);
+            write(&b, &[slot, user, other], "b", 6);
+            assert!(matches!(b.background(), Outcome::Queued { .. }));
+            store.down(false);
+            write(&a, &[slot, user], "a", 7);
+            uploaded(a.sync());
+            b.remove("profile");
+        }
+        let has = |d: &Device| (d.read(user), d.read(other));
+        let had = had.unwrap_or_else(|| has(&a));
+        assert!(matches!(b.background(), Outcome::Conflict { .. }));
+        uploaded(b.keep());
+        let d = Device::new(tmp.path(), &store, "D", on_a);
+        for (name, d) in [("A", &a), ("D", &d)] {
+            pulled(d.sync());
+            if has(d) != had || d.read(slot).as_deref() != Some("b") {
+                wrong.push(format!("{case}: {name} has {:?}, not {had:?}", has(d)));
             }
         }
     }
