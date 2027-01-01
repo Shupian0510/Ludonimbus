@@ -468,7 +468,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         (Action::Push { bases, parent }, Resolution::Auto) => {
             s.push(&local, Shot { bases: over(bases), parent, trigger: Some(trigger), ..Shot::default() }, launching)?
         }
-        (Action::Conflict { candidates, local_is_candidate }, Resolution::Auto) => s.conflict(&local, &candidates, local_is_candidate, trigger)?,
+        (Action::Conflict { candidates, local_is_candidate }, Resolution::Auto) => s.conflict(&local, &seen, &candidates, local_is_candidate, trigger)?,
     };
     let outcome = match local.unseen.is_empty() || matches!(resolution, Resolution::UseLocal(_)) {
         true => outcome,

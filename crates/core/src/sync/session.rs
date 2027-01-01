@@ -12,7 +12,7 @@ use super::gate::{Gate, GaveUp, Phase, Watched};
 use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
 use super::publish::{flush, flush_ready, publish_aside, ready_to_write, May};
 use super::queue::{make_aside, queue_aside, sent_from_here, stage_local, with_queue, Played, Shot};
-use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, remember_base, Ctx, Outcome};
+use super::{base_manifest, holding, local_of, log, mark_synced, must_wait, note_replaced, remember_base, summary_of, Ctx, LineView, Outcome};
 use crate::cloud::decide::{self, Action, Local};
 use crate::cloud::saves;
 use crate::cloud::v2::{self, Manifest, Origin};
@@ -20,7 +20,7 @@ use crate::cloud::{packs, Cloud, OpenLine};
 use crate::config::GameEntry;
 use crate::moment;
 use crate::paths;
-use crate::snapshot::{self, FileEntry, LocalState, SnapshotMeta, SnapshotSummary, Trigger};
+use crate::snapshot::{self, FileEntry, LocalState, SnapshotMeta, Trigger};
 use crate::state::{self, ConflictInfo};
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
@@ -92,11 +92,6 @@ impl<'a> Session<'a> {
         }
         // In place of what went along before.
         carrying_from(Some(self.cloud), &self.game, Some((&self.line.place, &self.line.view)), &manifest, &left_out, &unseen, true, local)
-    }
-
-    fn summary(&self, id: &str) -> Option<SnapshotSummary> {
-        let i = self.line.view.snapshots.iter().position(|s| s.id == id)?;
-        Some(SnapshotSummary::of(&self.line.view.snapshots[i], self.line.view.heads.contains(&i)))
     }
 
     /// Get the cloud ready for a version ([`ready_to_write`]) ahead of the
@@ -441,7 +436,14 @@ impl<'a> Session<'a> {
         Ok(Some(outcome))
     }
 
-    pub(super) fn conflict(&mut self, local: &LocalState, candidates: &[String], local_is_candidate: bool, trigger: Trigger) -> Result<Outcome> {
+    pub(super) fn conflict(
+        &mut self,
+        local: &LocalState,
+        view: &LineView,
+        candidates: &[String],
+        local_is_candidate: bool,
+        trigger: Trigger,
+    ) -> Result<Outcome> {
         // After playing, make sure the new local saves reach the cloud right
         // away even though the user still has to choose.
         if local_is_candidate && matches!(trigger, Trigger::AutoExit | Trigger::Passive) {
@@ -452,9 +454,9 @@ impl<'a> Session<'a> {
         let newest = candidates
             .iter()
             .rev()
-            .find(|id| self.line.view.get(id).is_some_and(|s| s.content_hash != local.hash))
+            .find(|id| view.get(id).is_some_and(|s| s.content_hash != local.hash))
             .or(candidates.last())
-            .and_then(|id| self.summary(id))
+            .and_then(|id| summary_of(view, id))
             .ok_or_else(|| anyhow!(crate::tr!("云端找不到这个版本", "This version wasn't found in the cloud")))?;
         state::update_game(self.key(), |g| {
             g.conflict = Some(ConflictInfo {
