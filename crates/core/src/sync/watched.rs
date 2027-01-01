@@ -131,7 +131,7 @@ pub fn note_start(game: &GameEntry, since: DateTime<Utc>) -> Option<AtStart> {
         if !local.is_empty() {
             state::update_game(&game.key, |g| {
                 g.came = own::known(g, last.as_ref(), &local.hash);
-                note_before(g, since, &local.hash);
+                note_before(g, since, &local);
             })?;
         }
         Ok(AtStart { read_at, saves })
@@ -178,16 +178,17 @@ fn began(key: &str, since: DateTime<Utc>, before: Option<String>) -> Result<Opti
         if let Some(here) = &before {
             g.came = own::known(g, last.as_ref(), here);
         }
-        g.watched = Some(Watched { since, before, kept: None, after: None, slept: false });
+        g.watched = Some(Watched { since, before, missing: Vec::new(), kept: None, after: None, slept: false });
     })?;
     Ok(last)
 }
 
-/// The saves were `hash` as the session began that began at `since`. Not when
-/// they were synced while they were read: it goes on from that then.
-fn note_before(g: &mut GameState, since: DateTime<Utc>, hash: &str) {
-    if let Some(w) = g.watched.as_mut().filter(|w| w.since == since && w.before.is_none()) {
-        w.before = Some(hash.to_string());
+/// The saves were `local` as the session began that began at `since`. When they
+/// were synced while they were read, it goes on from that.
+fn note_before(g: &mut GameState, since: DateTime<Utc>, local: &LocalState) {
+    if let Some(w) = g.watched.as_mut().filter(|w| w.since == since) {
+        w.before.get_or_insert_with(|| local.hash.clone());
+        w.missing = local.unseen.clone();
     }
 }
 
@@ -361,6 +362,10 @@ pub(super) struct Seen {
 /// [`Seen`] of the saves here (`local`), where a program watched it. Of
 /// whichever game.
 ///
+/// Saves of which some were missing as it began count as what this device was at:
+/// those go along with what is here ([`super::carry`]). Not once their folder is
+/// back, as the game may have begun anew in it.
+///
 /// What was seen as a session began says nothing where Steam Cloud keeps the
 /// saves, the device slept since, and it was at a version that was chosen over
 /// what others played after this device did ([`There::over_news`]): Steam may
@@ -371,7 +376,7 @@ pub(super) struct Seen {
 ///
 /// [`There::over_news`]: crate::cloud::lineage::There::over_news
 fn seen_from(game: &GameEntry, st: &GameState, local: &LocalState) -> Option<Seen> {
-    let seen = st.watched.as_ref()?;
+    let seen = st.watched.as_ref().filter(|w| w.missing.iter().all(|f| local.unseen.contains(f)))?;
     let slept = match &seen.after {
         // Noted once: anything else that is here now isn't from the game.
         Some(after) => (*after == local.hash).then_some(seen.slept),
@@ -520,11 +525,12 @@ mod tests {
         // What was synced as it began stays what it goes on from. What was read is noted of
         // no other one, nor where they were replaced while it is played.
         let since = Utc::now();
-        let began = |since, before: Option<&str>| Some(Watched { since, before: before.map(Into::into), kept: None, after: None, slept: false });
+        let began =
+            |since, before: Option<&str>| Some(Watched { since, before: before.map(Into::into), missing: Vec::new(), kept: None, after: None, slept: false });
         let next = since + chrono::Duration::seconds(1);
         for (watched, before) in [(began(since, None), "read"), (began(since, Some("synced")), "synced"), (began(next, None), ""), (None, "")] {
             let mut g = GameState { watched, ..GameState::default() };
-            note_before(&mut g, since, "read");
+            note_before(&mut g, since, &LocalState { hash: "read".into(), ..LocalState::default() });
             assert_eq!(g.watched.and_then(|w| w.before).unwrap_or_default(), before);
         }
 
@@ -822,8 +828,14 @@ mod tests {
     #[test]
     fn saves_that_steam_kept_are_asked_about_when_they_are_taken_over() {
         let line = lineage::tests::line(&["a1", "b2 on a1", "b3 on b2"]);
-        let session =
-            |before: &str, after: &str| Watched { since: Utc::now(), before: Some(before.into()), kept: None, after: Some(after.into()), slept: false };
+        let session = |before: &str, after: &str| Watched {
+            since: Utc::now(),
+            before: Some(before.into()),
+            missing: Vec::new(),
+            kept: None,
+            after: Some(after.into()),
+            slept: false,
+        };
         let of = |here: &str, watched: Option<Watched>, st: GameState| {
             let of = |game: GameEntry| local_in("a", &game, &saves(here), &GameState { watched: watched.clone(), ..st.clone() }, &line);
             let still_steams = of(GameEntry { store: Some(Default::default()), ..GameEntry::default() });
@@ -887,7 +899,7 @@ mod tests {
     #[test]
     fn what_there_was_as_0_6_synced_last() {
         let line = lineage::tests::line(&["a1", "b1 on a1", "c1 on b1 like b1"]);
-        let seen = Watched { since: Utc::now(), before: Some("b1".into()), kept: None, after: Some("x".into()), slept: false };
+        let seen = Watched { since: Utc::now(), before: Some("b1".into()), missing: Vec::new(), kept: None, after: Some("x".into()), slept: false };
         let st = GameState { watched: Some(seen), ..at("b1") };
         let from_0_6 = local_in("a", &GameEntry::default(), &saves("x"), &st, &line);
         assert_eq!(from_0_6.there.line, line.at("b1").vv);

@@ -331,7 +331,15 @@ pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView, de
 fn as_local(m: &Manifest, base: Option<decide::Base>) -> decide::Local {
     let watched = base.as_ref().is_some_and(|b| m.saw() == Some(b.content_hash.as_str()));
     let there = what_there_was(m, THERE).unwrap_or_default();
-    decide::Local { content_hash: Some(m.content_hash.clone()), base, watched, slept: m.extra.contains_key(SLEPT), there, ..decide::Local::default() }
+    decide::Local {
+        content_hash: Some(m.content_hash.clone()),
+        base,
+        watched,
+        slept: m.extra.contains_key(SLEPT),
+        there,
+        waited: true,
+        ..decide::Local::default()
+    }
 }
 
 /// What there was, by the note `when` ([`SLEPT`]) of a version that waits.

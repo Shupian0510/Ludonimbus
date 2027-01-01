@@ -303,6 +303,10 @@ pub struct Watched {
     /// or downloaded since. `None`: there were none, or they couldn't be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<String>,
+    /// Those files of it that were missing as it began
+    /// ([`crate::snapshot::LocalState::unseen`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
     /// The content of the last version of its progress that this device put beside
     /// the history since (`sync::own`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

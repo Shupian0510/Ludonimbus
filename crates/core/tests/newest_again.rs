@@ -149,6 +149,11 @@ impl Device {
         fs::read_to_string(&self.save).unwrap_or_default()
     }
 
+    /// A second folder of saves, where there is one.
+    fn more(&self) -> PathBuf {
+        self.save.parent().unwrap().with_extension("more")
+    }
+
     /// The saves are gone: the folder was cleaned up, the game installed anew.
     fn has_no_saves(&self) {
         fs::remove_file(&self.save).unwrap();
@@ -343,8 +348,8 @@ impl Devices {
             c.games.push(GameEntry {
                 key: KEY.into(),
                 name: "Tale".into(),
-                saves: vec!["{data}/**".into()],
-                roots: [("data".to_string(), d.save.parent().unwrap().to_string_lossy().into_owned())].into(),
+                saves: vec!["{data}/**".into(), "{more}/**".into()],
+                roots: [("data", d.save.parent().unwrap()), ("more", &d.more())].map(|(at, dir)| (at.into(), dir.to_string_lossy().into_owned())).into(),
                 auto_sync: true,
                 ..Default::default()
             });
@@ -383,6 +388,22 @@ impl Devices {
         }
         assert_eq!((b.saved().as_str(), b.newest().len(), b.newest()[0].0.as_str()), ("level 90", 1, "B"));
         assert_ne!(b.newest()[0].1, first);
+        (a, b)
+    }
+
+    /// Both got to the same level 90, A while the cloud was out of reach: that is the
+    /// newest version twice. Each has a world in a second folder.
+    fn at_level_90_twice(&self) -> (Device, Device) {
+        let (a, b) = (self.add("A"), self.add("B"));
+        for d in [&a, &b] {
+            d.save("level 90");
+            fs::create_dir_all(d.more()).unwrap();
+            fs::write(d.more().join("world.dat"), "world").unwrap();
+        }
+        a.exits_paused();
+        uploaded(b.exits());
+        assert!(matches!(a.exits(), Outcome::UpToDate));
+        assert_eq!(a.newest().len(), 2);
         (a, b)
     }
 }
@@ -1210,9 +1231,9 @@ fn on_the_first_day_of_a_cloud() {
 /// Somebody saw A go on from those saves while the cloud was out of reach. Where
 /// all that came after was seen too, each goes on from the one before, and so does a
 /// backup of what waits already. Where it wasn't, or it is an older version again, put
-/// back while the game was open, it is asked about like any other: whether it waits too
-/// or is only here yet, whoever uploads what waits, and also when it was the same saves
-/// that waited.
+/// back while the game was open, or the game may have begun anew in a folder that was
+/// gone, it is asked about like any other: whether it waits too or is only here yet,
+/// whoever uploads what waits, and also when it was the same saves that waited.
 #[test]
 fn what_was_played_while_the_cloud_was_out_of_reach() {
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1221,6 +1242,9 @@ fn what_was_played_while_the_cloud_was_out_of_reach() {
         Seen,
         /// Nothing was played: the user made a backup.
         Backup,
+        /// Nor is there anything that waits. Both had the same saves, and A's second
+        /// folder was gone when the next session began. All of that one was seen.
+        Twice,
     }
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Then {
@@ -1252,12 +1276,13 @@ fn what_was_played_while_the_cloud_was_out_of_reach() {
         (Backup, IsHere, false),
         (Backup, IsHere, true),
         (Backup, IsHereMeanwhile, true),
+        (Twice, Waits, false),
     ];
     for (first, then, put_back) in rows {
         println!("--- {first:?}, then {then:?}, put back: {put_back}");
         let devices = Devices::new();
-        let (a, b) = devices.at_level_90_again(Over::CsKnownToA);
-        let of_b = b.newest()[0].1.clone();
+        let (a, b) = if first == Twice { devices.at_level_90_twice() } else { devices.at_level_90_again(Over::CsKnownToA) };
+        let of_b = b.newest().into_iter().find(|(by, _)| by == "B").unwrap().1;
         a.store.answers_only(0);
         match first {
             Seen => {
@@ -1267,6 +1292,7 @@ fn what_was_played_while_the_cloud_was_out_of_reach() {
             Backup => {
                 assert!(matches!(sync::backup_now(&a.ctx(), &a.game(), "mine").unwrap(), Outcome::Queued { .. }));
             }
+            Twice => fs::remove_dir_all(a.more()).unwrap(),
         }
         if then == AllSeen {
             if put_back {
@@ -1290,6 +1316,14 @@ fn what_was_played_while_the_cloud_was_out_of_reach() {
         let text = if put_back {
             a.plays("level 40", Saw::All);
             "level 40"
+        } else if first == Twice {
+            let since = Utc::now();
+            sync::note_start(&a.game(), since);
+            a.save("level 1");
+            fs::create_dir_all(a.more()).unwrap();
+            fs::write(a.more().join("world.dat"), "a new world").unwrap();
+            sync::note_end(&a.game(), &Sitting::new(since));
+            "level 1"
         } else {
             a.has_no_saves();
             a.plays("level 1", Saw::Nothing);

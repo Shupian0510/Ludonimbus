@@ -237,6 +237,9 @@ pub struct Local {
     /// What there was when the saves here were last what this device synced
     /// last ([`crate::state::GameState::there`]).
     pub there: There,
+    /// These are the saves of a version made here that waited for the cloud, not what
+    /// is here now ([`went_on_from`]).
+    pub waited: bool,
     /// The contents of the versions made here since that the line doesn't have
     /// yet, where they aren't in the view of it either.
     pub made: Vec<String>,
@@ -655,11 +658,14 @@ pub fn seen_as<'a>(hash: &'a str, local: &Local, past: &There, line: &'a LineVie
 /// under a newer name.
 ///
 /// That these did has to be known ([`LineView::were_played`]), or they are the
-/// base's still, or the copy was there already when they were. The user wants
-/// the saves of that copy everywhere, and what is here would go over it unasked.
-/// That it has what was synced here last says nothing about what is here now.
-/// Of the base itself that isn't looked at yet (#375, #398), only of others with
-/// its saves that are newest next to it.
+/// base's still. The user wants the saves of that copy everywhere, and what is here
+/// would go over it unasked. That it has what was synced here last says nothing
+/// about what is here now, nor does it that the copy was there already when that
+/// was: the saves may be gone since, and the game begun anew.
+///
+/// While the base is newest itself that isn't looked at yet (#375, #398), nor is it of
+/// a copy next to it that was there already. But a version that waited goes over no
+/// such copy without it: only the base is what it was made on.
 ///
 /// Nor may the user have gone back to it from the very progress that is here:
 /// that can have got to them under another name, without Ludonimbus
@@ -673,8 +679,9 @@ pub fn went_on_from<'a>(local: &Local, line: &'a LineView) -> Option<&'a IndexEn
     let itself = newest.iter().copied().find(|h| h.id == base.id);
     let as_synced = local.content_hash.as_deref() == Some(base.content_hash.as_str());
     let seen = line.were_played(local, base);
-    let went_on = |h: &IndexEntry| local.there.has(h) || (seen && !line.may_be_passed_over(h, base, local));
-    let all = as_synced || newest.iter().all(|h| h.id == base.id || went_on(h));
+    let not_looked_at = |h: &IndexEntry| h.id == base.id || (itself.is_some() && !local.waited && local.there.has(h));
+    let went_on = |h: &&IndexEntry| not_looked_at(h) || (seen && !line.may_be_passed_over(h, base, local));
+    let all = as_synced || newest.iter().all(went_on);
     itself.or(newest.last().copied()).filter(|_| all)
 }
 
@@ -884,11 +891,13 @@ mod tests {
             assert_eq!(pushed(&l, "c", over(&at(&l, "c1", "x"), &l, shown)), (all(&["x"]), all(&["a1", "b1", "c1", "d1"])), "{shown}");
         }
         // What is here went on from it, so neither of them is asked about. That is only
-        // known where both were there before it.
+        // known where both were there before it, and not of a version that waited.
         let l = line(&["a1", "b1 on a1", "e1 on a1", "d1 on a1 like b1"]);
         let here = Local { there: l.there(), ..at(&l, "b1", "x") };
         assert_eq!(pushed(&l, "c", beside(&here, &l)), (all(&["e1", "x"]), all(&["a1", "b1", "d1"])));
-        assert_eq!(pushed(&l, "c", over(&at(&l, "b1", "x"), &l, "e1")).0, ["d1", "x"]);
+        for here in [at(&l, "b1", "x"), Local { waited: true, ..here }] {
+            assert_eq!(pushed(&l, "c", over(&here, &l, "e1")).0, ["d1", "x"]);
+        }
 
         // A device is at the one it noted, whoever has another number for it.
         let l = line(&["b1", "old a1 on b1 like b1", "old b2 on b1 over a1"]);
@@ -915,9 +924,10 @@ mod tests {
         let played_on = Local { there: there.clone(), ..watched(&l, "b2", "x") };
         assert_eq!(pushed(&l, "b", decide(&played_on, &l)).0, ["x"]);
         // A new game after the saves were gone, or a memory card with older
-        // ones, which the line has or not: they look the same.
-        for here in ["x", "b1", "a1"] {
-            let here = Local { there: there.clone(), ..at(&l, "b2", here) };
+        // ones, which the line has or not: they look the same. Also where b looked
+        // at the line since, before its saves were gone, and knows of c1.
+        for (here, there) in ["x", "b1", "a1"].into_iter().flat_map(|here| [(here, there.clone()), (here, l.there())]) {
+            let here = Local { there, ..at(&l, "b2", here) };
             assert_eq!((decide(&here, &l), mine(&here, &l)), (ask.clone(), None), "{here:?}");
             // The user keeps them: that ends it.
             assert_eq!(pushed(&l, "b", over(&here, &l, "c1")).0, ["x"]);

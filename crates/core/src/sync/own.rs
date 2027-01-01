@@ -309,7 +309,7 @@ mod tests {
 
     /// What a session found, and left where that is noted.
     fn session(before: Option<&str>, after: Option<&str>) -> Watched {
-        Watched { since: Utc::now(), before: before.map(Into::into), kept: None, after: after.map(Into::into), slept: false }
+        Watched { since: Utc::now(), before: before.map(Into::into), missing: Vec::new(), kept: None, after: after.map(Into::into), slept: false }
     }
 
     /// Whether the saves `here` have to be asked about once this device knows `came` of

@@ -1097,7 +1097,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut env = crate::paths::TestEnv::new();
         env.set("LUDONIMBUS_HOME", tmp.path());
-        let session = |after: Option<&str>| Watched { since: Utc::now(), before: Some("a1".into()), kept: None, after: after.map(Into::into), slept: false };
+        let session = |after: Option<&str>| Watched {
+            since: Utc::now(),
+            before: Some("a1".into()),
+            missing: Vec::new(),
+            kept: None,
+            after: after.map(Into::into),
+            slept: false,
+        };
         let over = session(Some("a2"));
         let was = There { line: Vv::next([], "d", 1), ..There::default() };
         let st = GameState {
@@ -1171,7 +1178,7 @@ mod tests {
         for (starts_over, stays) in [(savelines::start_over as fn(&str) -> Result<()>, 0), (play_without, 7)] {
             state::update_game("g", |g| {
                 note_synced(g, &at, "B", "a", &[], Came::default());
-                g.watched = Some(Watched { since: Utc::now(), before: Some("b1".into()), kept: None, after: None, slept: false });
+                g.watched = Some(Watched { since: Utc::now(), before: Some("b1".into()), missing: Vec::new(), kept: None, after: None, slept: false });
                 g.was_steams = true;
                 g.past = g.there.clone();
                 g.left_at = Some(lineage::LeftAt { id: "a1".into(), there: g.there.clone() });
@@ -1202,14 +1209,14 @@ mod tests {
         for (left, own) in [(None, None), (Some("b1"), None), (Some(snapshot::EMPTY_HASH), None), (Some("played"), Some(decide::Own::Played))] {
             state::update_game("g", |g| {
                 note_synced(g, &at, "B", "a", &[], Came::default());
-                g.watched = Some(Watched { since: Utc::now(), before: None, kept: None, after: left.map(Into::into), slept: false });
+                g.watched = Some(Watched { since: Utc::now(), before: None, missing: Vec::new(), kept: None, after: left.map(Into::into), slept: false });
             })
             .unwrap();
             savelines::start_over("g").unwrap();
             assert_eq!(state::game("g").came.own(), own, "{left:?}");
         }
         // At no version that was told as the session ended: this one changed nothing.
-        let looked_at = Watched { since: Utc::now(), before: Some("b1".into()), kept: None, after: Some("b1".into()), slept: false };
+        let looked_at = Watched { since: Utc::now(), before: Some("b1".into()), missing: Vec::new(), kept: None, after: Some("b1".into()), slept: false };
         state::update_game("g", |g| *g = GameState { watched: Some(looked_at), ..GameState::default() }).unwrap();
         savelines::start_over("g").unwrap();
         assert_eq!(state::game("g").came, Came::default());

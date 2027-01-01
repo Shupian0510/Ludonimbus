@@ -1264,3 +1264,51 @@ fn a_game_added_again_knows_its_own_version_by_the_folders_of_that_one() {
         assert_eq!(a.read("save/slot1.sav").as_deref(), chosen);
     }
 }
+
+/// B keeps only `save`; A and C keep both folders. C played while apart, before A, and left
+/// `profile` as it was, or changed it, too (`both`); A played and has newer saves in both
+/// folders. B, asked about the two of them, one after the other, keeps A's progress (`takes`)
+/// or its own: A's `profile` is the newest there is either way, and nobody was asked about it.
+#[test]
+fn what_is_not_here_stays_the_newest_however_many_are_asked_about() {
+    let _turn = take_turn();
+    let mut wrong = Vec::new();
+    for (takes, both) in [(true, false), (false, false), (true, true), (false, true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let (a, b, _first) = two_devices(tmp.path(), &store);
+        let c = Device::new(tmp.path(), &store, "C", &BOTH);
+        pulled(c.sync());
+
+        store.down(true);
+        c.write("save/slot1.sav", "c2");
+        if both {
+            c.write("profile/user.dat", "c's p2");
+        }
+        assert!(matches!(c.background(), Outcome::Queued { .. }));
+        store.down(false);
+        a.write("save/slot1.sav", "a2");
+        a.write("profile/user.dat", "p2");
+        uploaded(a.sync());
+        assert!(matches!(c.background(), Outcome::Conflict { .. }));
+        b.write("save/slot1.sav", "b2");
+
+        if takes {
+            pulled(b.take().unwrap());
+        }
+        for _ in 0..3 {
+            if matches!(b.background(), Outcome::Conflict { .. }) {
+                b.keep();
+            }
+        }
+        let right = (Some(if takes { "a2" } else { "b2" }.to_string()), Some("p2".to_string()));
+        for (name, d) in [("A", &a), ("C", &c)] {
+            d.sync();
+            let has = (d.read("save/slot1.sav"), d.read("profile/user.dat"));
+            if has != right {
+                wrong.push(format!("takes A's first: {takes}, both changed it: {both}: {name} has {has:?}, not {right:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

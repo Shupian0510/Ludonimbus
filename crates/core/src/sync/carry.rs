@@ -21,16 +21,17 @@
 //! (`run`).
 
 use super::{base_file, log, remember_base};
+use crate::bind::is_within;
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
 use crate::cloud::v2::{self, FileRef, IndexEntry, Manifest};
 use crate::cloud::{packs, Cloud, OpenLine};
 use crate::config::GameEntry;
-use crate::snapshot::{self, LocalState};
+use crate::snapshot::{self, literal, LocalState};
 use crate::state::{self, GameState};
 use crate::{converted, moment, paths};
 use anyhow::{bail, Result};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 
 /// The manifest of the version this device is at on the game's line, when
@@ -71,6 +72,61 @@ fn is_here(game: &GameEntry, m: &Manifest, local: &LocalState) -> bool {
     theirs == local.entries.iter().map(|e| (e.path.to_lowercase(), e.hash.as_str())).collect()
 }
 
+/// Whether the file `path` of the line is one of those that [`carry`] takes.
+fn along<'a>(game: &'a GameEntry, not_here: &[String]) -> impl Fn(&str) -> bool + 'a {
+    let (by_rule, named) = (crate::join::by_rule(game).is_some(), lowercase(not_here));
+    move |path| (by_rule && crate::bind::to_local(&game.bind, path).is_none()) || named.contains(&path.to_lowercase())
+}
+
+/// Version `shown`, which its user passes over for the saves here, with the files that
+/// this device doesn't hold ([`carry`], `not_here`) as they are to be from then on.
+/// Nobody asks about those. What counts is what became of them since `both`, the last
+/// version that `shown` and the one this device is `at` went on from. In a question
+/// before this, that one may have taken them from a newer version than `shown` is.
+/// Folder by folder:
+///
+/// - where only one of the two changed it, as that one has it;
+/// - where both did, as the one has it with the file that was written last. Of the same
+///   time it is the one this device is at: of several, the newest version is asked about
+///   first.
+///
+/// What is in a folder belongs together: it is never mixed. That is where any of the
+/// three versions says that saves were looked for ([`snapshot::Scanned`]), with all
+/// that is below. Files that none of them says that of go by their root.
+pub(super) fn what_is_not_here(game: &GameEntry, at: &Manifest, mut shown: Manifest, both: Option<&Manifest>, not_here: &[String]) -> Manifest {
+    let goes_along = along(game, not_here);
+    let looked_in = |m: &Manifest| -> Option<Vec<String>> {
+        let start = |pattern: &String| literal(pattern).collect::<Vec<_>>().join("/").to_lowercase();
+        Some(snapshot::scanned_for(m)?.saves.iter().map(start).collect())
+    };
+    let starts: Vec<String> = [Some(at), Some(&shown), both].into_iter().flatten().filter_map(looked_in).flatten().collect();
+    let folder_of = |path: &str| {
+        let path = path.to_lowercase();
+        let outermost = starts.iter().filter(|start| is_within(start, &path)).min_by_key(|start| start.len()).cloned();
+        outermost.unwrap_or_else(|| path.split('/').next().unwrap_or_default().to_string())
+    };
+    let in_it =
+        |m: &Manifest, folder: &str| -> Vec<FileRef> { m.files.iter().filter(|f| goes_along(&f.path) && folder_of(&f.path) == folder).cloned().collect() };
+    // `None`: its device didn't look there, and says nothing of it.
+    let has = |m: &Manifest, folder: &str| -> Option<BTreeMap<String, String>> {
+        let files: BTreeMap<String, String> = in_it(m, folder).into_iter().map(|f| (f.path.to_lowercase(), f.hash)).collect();
+        let looked = || looked_in(m).is_none_or(|starts| starts.iter().any(|start| is_within(folder, start)));
+        (!files.is_empty() || looked()).then_some(files)
+    };
+    let written = |m: &Manifest, folder: &str| in_it(m, folder).iter().map(|f| f.mtime).max();
+    let stays = |folder: &String| {
+        let (mine, theirs, before) = (has(at, folder), has(&shown, folder), both.and_then(|m| has(m, folder)));
+        let changed = |now: &Option<_>| now.is_some() && *now != before;
+        theirs.is_none() || (changed(&mine) && (!changed(&theirs) || written(at, folder) >= written(&shown, folder)))
+    };
+    let all = at.files.iter().chain(&shown.files).filter(|f| goes_along(&f.path));
+    let stay: BTreeSet<String> = all.map(|f| folder_of(&f.path)).collect::<BTreeSet<_>>().into_iter().filter(stays).collect();
+    let kept: Vec<FileRef> = stay.iter().flat_map(|folder| in_it(at, folder)).collect();
+    shown.files.retain(|f| !(goes_along(&f.path) && stay.contains(&folder_of(&f.path))));
+    shown.files.extend(kept.into_iter().map(|f| FileRef { pack: Some(f.pack.clone().unwrap_or_else(|| at.id.clone())), ..f }));
+    shown
+}
+
 fn carried_dir(key: &str) -> PathBuf {
     paths::data_dir().join("carried").join(key)
 }
@@ -97,10 +153,8 @@ pub(super) fn carry(
     not_here: &[String],
     fetch: bool,
 ) -> Result<(Vec<FileRef>, Vec<packs::LocalFile>)> {
-    let by_rule = crate::join::by_rule(game).is_some();
-    let named = lowercase(not_here);
-    let theirs: Vec<&FileRef> =
-        from.files.iter().filter(|f| (by_rule && crate::bind::to_local(&game.bind, &f.path).is_none()) || named.contains(&f.path.to_lowercase())).collect();
+    let goes_along = along(game, not_here);
+    let theirs: Vec<&FileRef> = from.files.iter().filter(|f| goes_along(&f.path)).collect();
     if theirs.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
