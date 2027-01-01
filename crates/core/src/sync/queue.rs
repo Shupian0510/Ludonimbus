@@ -6,12 +6,12 @@
 //! the queue on top ([`with_queue`]). Uploading what waits is the next part,
 //! `publish`.
 
-use super::watched::{base_unread, left_unseen, note_beside, seen_before, Seen};
-use super::{base_vv, begin_anew, log, note_synced, own, platform, remember_base, there_before, Ctx, COMMENT};
+use super::carry::known_base;
+use super::watched::{base_unread, left_unseen, seen_before, Seen};
+use super::{base_vv, log, note_synced, platform, remember_base, Ctx, COMMENT};
 use crate::cloud::decide;
 use crate::cloud::known::Known;
 use crate::cloud::line::LineView;
-use crate::cloud::lineage::{There, STEAM};
 use crate::cloud::saves::{self, Draft, Place};
 use crate::cloud::v2::{self, FileRef, IndexEntry, Manifest, Origin};
 use crate::cloud::{self, library, line, packs, OpenLine};
@@ -48,14 +48,11 @@ const NO_BASE: &str = "noBase";
 /// had): where it is again then ([`back_from`]). Never goes up either.
 const WAS_AT: &str = "wasAt";
 
-/// What this device knew of the saves a version was made of, besides what they
-/// were seen to go on from ([`Manifest::saw`]). It is for this device to settle
-/// where the version goes, however long it waits, and never goes up:
-///
-/// - [`decide::Local::slept`]. Its value is [`GameState::past`] as it was made;
-/// - [`decide::Local::there`].
+/// Steam Cloud keeps the saves a version was made of, and the device slept in the
+/// session that made them ([`decide::Local::slept`]). Whether Steam may have brought
+/// another device's then is settled once the line is at hand, however long the version
+/// waits. Never goes up.
 const SLEPT: &str = "slept";
-const THERE: &str = "there";
 
 /// A version 0.6 left in the queue, as a manifest of layout 2. Its zip is
 /// the snapshot's own pack as it is; the vector is given when it is
@@ -293,11 +290,15 @@ pub(super) fn add_to_view(view: &mut LineView, entries: impl IntoIterator<Item =
 /// - What it knows ([`Info::knows`](crate::cloud::v2::Info::knows)) is
 ///   completed ([`know_the_line`]).
 ///
-/// `went_up`: [`GameState::went_up`]. `left`: [`left_since`].
-pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView, device: &str, went_up: u64, left: Left) -> bool {
+/// `went_up`: [`GameState::went_up`]. `left`: [`left_since`]. `brings`:
+/// [`steam_brings`](super::watched::steam_brings).
+pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView, device: &str, went_up: u64, left: Left, brings: &dyn Fn() -> bool) -> bool {
     let before = m.clone();
     m.game = place.game.clone();
     m.line = place.line.clone();
+    if m.extra.contains_key(SLEPT) && !brings() {
+        m.extra.remove(SLEPT);
+    }
     let is_older = is_an_older_one(m, view, device);
     find_what_it_saw(m, view, left);
     let no_base = m.extra.remove(NO_BASE).is_some() || counted_blind(m, view, device);
@@ -305,7 +306,6 @@ pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView, de
         m.side = true;
         m.vv = Vv::new();
         m.set_knows(None);
-        m.set_before(None, false);
     }
     let parent = m.parent.as_deref().and_then(|p| view.get(p)).map(|s| s.vv.clone()).filter(|vv| !vv.is_empty());
     if m.is_side() {
@@ -330,42 +330,23 @@ pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView, de
 /// [`super::watched::local_in`] says it of the saves here.
 fn as_local(m: &Manifest, base: Option<decide::Base>) -> decide::Local {
     let watched = base.as_ref().is_some_and(|b| m.saw() == Some(b.content_hash.as_str()));
-    let there = what_there_was(m, THERE).unwrap_or_default();
-    decide::Local {
-        content_hash: Some(m.content_hash.clone()),
-        base,
-        watched,
-        slept: m.extra.contains_key(SLEPT),
-        there,
-        waited: true,
-        ..decide::Local::default()
-    }
-}
-
-/// What there was, by the note `when` ([`SLEPT`]) of a version that waits.
-fn what_there_was(m: &Manifest, when: &str) -> Option<There> {
-    m.extra.get(when).and_then(|v| serde_json::from_value(v.clone()).ok())
+    decide::Local { content_hash: Some(m.content_hash.clone()), base, watched, slept: m.extra.contains_key(SLEPT), ..decide::Local::default() }
 }
 
 /// `m` names none it went on from, but says what its saves were seen to go
-/// on from ([`Manifest::saw`]): the version of the line that has exactly that,
-/// now that there is one, is the one it went on from. Not found by the time it
-/// goes up, that goes up too, for a later version to go by.
+/// on from ([`Manifest::saw`]): the newest version, where it is the only one and has
+/// exactly that, is the one it went on from ([`decide::seen_as`]). Not found by the time
+/// it goes up, that goes up too, for a later version to go by.
 ///
 /// Not when what this device has by now may have been put back by hand, or given
 /// up for that very version (`left`, [`left_since`]): it would go over that one
 /// with `m`. All that waits is one chain. `m` becomes one more newest version then,
-/// next to that one, and somebody chooses.
+/// next to that one, and somebody chooses. Nor when Steam may have brought others
+/// meanwhile ([`SLEPT`]).
 fn find_what_it_saw(m: &mut Manifest, view: &LineView, left: Left) {
-    let saw = m.saw().filter(|_| m.parent.is_none());
-    let past = what_there_was(m, SLEPT).unwrap_or_default();
-    let Some(s) = saw.and_then(|hash| decide::seen_as(hash, &as_local(m, None), &past, view)) else { return };
-    let base = decide::Base::of(s, view);
-    let given_up = |later: &decide::Local| {
-        let others = later.content_hash.as_ref() != Some(&s.content_hash);
-        others && (view.had_before(later, &base) || view.may_be_passed_over(s, &base, later))
-    };
-    if !left(m, &given_up) {
+    let saw = m.saw().filter(|_| m.parent.is_none() && !m.extra.contains_key(SLEPT));
+    let Some(s) = saw.and_then(|hash| decide::seen_as(hash, &m.content_hash, view)) else { return };
+    if !left(m) {
         m.parent = Some(s.id.clone());
     }
 }
@@ -380,10 +361,24 @@ pub(super) fn as_it_goes_up(m: &Manifest) -> Manifest {
     if m.parent.is_some() || m.extra.contains_key(SLEPT) {
         m.set_saw(None);
     }
-    for only_here in [SLEPT, THERE, WAS_AT] {
+    for only_here in [SLEPT, WAS_AT] {
         m.extra.remove(only_here);
     }
     m
+}
+
+/// Whether the user had begun the game `key` anew when the version was made that this
+/// device (`st`) is at, or the first that waits, and nobody has chosen between that and
+/// the others of the line `view`. The state says so no more ([`GameState::anew`]), until
+/// that one goes beside the history ([`back_from`]). It is made with no base
+/// ([`NO_BASE`]), and waits, or has a place in the line ([`placed`]) as one of several
+/// newest ones: what is kept here of it says it then ([`known_base`]).
+pub(super) fn made_anew(key: &str, st: &GameState, view: &LineView) -> bool {
+    let no_base = |m: &Manifest| m.extra.contains_key(NO_BASE);
+    let waits = listed(key).into_iter().map(|(m, _)| m).find(no_base);
+    let is_one_of_several = || view.heads.len() > 1 && view.head_entries().any(|h| Some(&h.id) == st.last_synced_id.as_ref());
+    let went_up = || known_base(key, st).filter(no_base);
+    waits.or_else(|| is_one_of_several().then(went_up).flatten()).is_some_and(|m| was_at(&m).anew)
 }
 
 /// What the device that made `m` was at ([`WAS_AT`]).
@@ -394,20 +389,14 @@ fn was_at(m: &Manifest) -> Synced {
 /// What `m` knows, with the line at hand, as it may not have been when it was
 /// made: also what the version it went on from has in it by the line's own
 /// word, and all of this device's up to itself where it has the last of those
-/// that went up. Another device may have made the one it went on from current
-/// again meanwhile, or two have: `m` takes the place of those copies too, by
-/// the same rule as the saves here at any sync ([`decide::went_on_from`], with
-/// what was noted when it was made, [`as_local`]), so that it makes no
-/// difference to have waited.
+/// that went up. Another device may have made the one it went on from newest
+/// again meanwhile: `m` takes the place of that copy too, by the same rule as the
+/// saves here at any sync ([`decide::goes_on_from_a_copy`], with what was noted when
+/// it was made, [`as_local`]), so that it makes no difference to have waited.
 ///
 /// Not when this device is somewhere else by now, and nobody saw how it got
-/// there or that may have been given up for one of those copies (`left`,
-/// [`left_since`]): that goes over whatever `m` goes over.
-///
-/// And how its saves came to be: whether a program saw them played on from the
-/// one it names ([`v2::Info::played`]), and what of all it takes the place of
-/// there was before them ([`v2::Info::before`]). That isn't what the user gave up
-/// for them, and nothing where nobody can tell how old they are.
+/// there or the cloud had that before (`left`, [`left_since`]): that goes over
+/// whatever `m` goes over.
 fn know_the_line(m: &mut Manifest, view: &LineView, went_up: u64, left: Left) {
     let Some(mut knows) = m.knows().cloned() else { return };
     let others = view.snapshots.iter().filter(|s| s.id != m.id).map(|s| &s.vv);
@@ -415,78 +404,42 @@ fn know_the_line(m: &mut Manifest, view: &LineView, went_up: u64, left: Left) {
     let n = m.vv.get(&m.device_id);
     // Of one that names none nobody can tell, and the name alone says that. The
     // one it names may be gone.
-    let (mut there, mut played) = (Vv::new(), false);
     if let Some(on) = m.parent.as_deref().and_then(|p| view.get(p)) {
         let base = decide::Base::of(on, view);
         knows.join(&base.knows);
-        let these = as_local(m, Some(base));
-        let mut over = decide::went_on_from(&these, view).map(|h| decide::one_head(&h.id, view)).unwrap_or_default();
-        let copies: Vec<&IndexEntry> = over.iter().copied().filter(|h| h.id != on.id).collect();
-        // Later saves that go up on top of `m` have to go on from there, too.
-        // With the very saves of that one they bring nothing else in its place.
-        let given_up = |later: &decide::Local| {
-            let others = later.content_hash.as_ref() != Some(&on.content_hash);
-            let over_it = |h: &&IndexEntry| these.base.as_ref().is_some_and(|base| view.may_be_passed_over(h, base, later));
-            let put_back = these.base.as_ref().is_some_and(|base| view.had_before(later, base));
-            (others && put_back) || copies.iter().any(over_it)
-        };
-        if !copies.is_empty() && left(m, &given_up) {
-            over.retain(|h| h.id == on.id);
+        let view = view.usable();
+        if decide::goes_on_from_a_copy(&as_local(m, Some(base)), &view) && !left(m) {
+            for copy in view.head_entries() {
+                m.vv.join(&copy.vv);
+                knows.join(&view.known(&copy.id));
+            }
         }
-        there = on.vv.clone();
-        for newest in over {
-            m.vv.join(&newest.vv);
-            there.join(&newest.vv);
-            knows.join(&view.known(&newest.id));
-        }
-        there = there.and(&m.device_id, n - 1);
-        // That is so where a program saw them played here: a copy of them can go
-        // up first, from where Steam Cloud brought it. But Steam may as well have
-        // put that one here while the device slept. Else they are as old as the
-        // line's that are the same. And nobody knows how old others are: from a file
-        // or another line, copied in by hand, or brought by Steam Cloud.
-        let same = view.others_with(&m.content_hash, &m.id);
-        let from_there = these.slept && !same.is_empty();
-        let new_here = these.base.as_ref().is_some_and(|base| view.were_played(&these, base)) && !from_there && Trigger::parse(&m.trigger) != Trigger::Restore;
-        if !new_here {
-            there = same.iter().fold(Vv::new(), |mut all, s| {
-                all.join(&view.there_before(s));
-                all
-            });
-        }
-        // What Steam put here may also be as old as a version nobody has any more.
-        played = new_here && !these.slept;
     }
-    let all_there = m.vv.iter().all(|(device, last)| there.get(device) >= if device == m.device_id { last - 1 } else { last });
-    m.set_before((m.parent.is_some() && !all_there).then_some(there), played);
     m.set_knows(Some(knows.go_on(&m.device_id, n, last)));
 }
 
-/// [`left_since`] of a waiting version, for what the second one says.
-pub(super) type Left<'a> = &'a dyn Fn(&Manifest, &dyn Fn(&decide::Local) -> bool) -> bool;
+/// [`left_since`] of a waiting version.
+pub(super) type Left<'a> = &'a dyn Fn(&Manifest) -> bool;
 
 /// Whether this device left the waiting version `m` of `key` in a way that
 /// keeps `m` from going over a copy of what it went on from. A later one of
 /// the queue, or the saves here now ([`left_unseen`]), are on top of it, or on
-/// top of one that is, and
-///
-/// - only because that is likely: nobody saw it;
-/// - or its progress may have been `given_up` for that copy, as it got to
-///   another device without Ludonimbus.
+/// top of one that is, and nobody saw that, or the cloud (`view`) had those before
+/// ([`LineView::ever_had`]; what waits here is not what the cloud had).
 ///
 /// Reads both, so it is for who has to know. What can't be read now counts as
 /// that.
-pub(super) fn left_since(key: &str, game: Option<&GameEntry>, m: &Manifest, given_up: &dyn Fn(&decide::Local) -> bool) -> bool {
+pub(super) fn left_since(key: &str, game: Option<&GameEntry>, m: &Manifest, view: &LineView, brings: &dyn Fn() -> bool) -> bool {
     let Ok(queue) = queued(key) else { return true };
-    let made: Vec<String> = queue.iter().map(|(m, _)| m.content_hash.clone()).collect();
-    let given_up = |later: &decide::Local| given_up(&decide::Local { made: made.clone(), ..later.clone() });
-    let mut left: Vec<String> = left_unseen(key, game, &given_up).into_iter().collect();
+    let waiting: Vec<&str> = queue.iter().map(|(m, _)| m.id.as_str()).collect();
+    let had = |content_hash: &str| view.ever_had_besides(content_hash, &waiting);
+    let mut left: Vec<String> = left_unseen(key, game, &had, brings).into_iter().collect();
     // From the last one back, as each comes after the one it is on.
     for (next, _) in queue.iter().rev().filter(|(next, _)| !next.is_side()) {
         let Some((on, _)) = queue.iter().find(|(on, _)| Some(&on.id) == next.parent.as_ref()) else { continue };
         let same = next.content_hash == on.content_hash;
-        let seen = same || next.saw() == Some(on.content_hash.as_str());
-        if !seen || left.contains(&next.id) || (!same && given_up(&as_local(next, None))) {
+        let seen = next.saw() == Some(on.content_hash.as_str()) && !(next.extra.contains_key(SLEPT) && brings());
+        if left.contains(&next.id) || (!same && (!seen || had(&next.content_hash))) {
             left.push(on.id.clone());
         }
     }
@@ -495,19 +448,23 @@ pub(super) fn left_since(key: &str, game: Option<&GameEntry>, m: &Manifest, give
 
 /// Whether `m`, a version of this device (`device`) that names none it went on
 /// from, holds the very saves of a version of the line `view` that has newer
-/// ones after it. They are that version, here since before this device synced
-/// or put back by Steam, also when they were seen to go on from others
-/// ([`Manifest::saw`]): as another newest one they would be asked about on
-/// every device. Such a version was made without the line. Made with it at
-/// hand, because the user wants these saves to be the newest again, it names
-/// the one they are ([`decide::over`], [`decide::settle`]).
+/// ones after it, or of one of several newest while another of those is this
+/// device's own, which it would take the place of by its count. They are that
+/// version, here since before this device synced or put back by Steam, also when
+/// they were seen to go on from others ([`Manifest::saw`]), and no new one, as where
+/// the line is at hand ([`decide::beside`]). Such a version was made without it. Made
+/// with it, because the user wants these saves to be the newest again, it knows the
+/// newest one they were chosen over ([`decide::over`], [`decide::settle`]).
 fn is_an_older_one(m: &Manifest, view: &LineView, device: &str) -> bool {
     if m.device_id != device || m.parent.is_some() {
         return false;
     }
     let view = view.usable();
-    let same = decide::version_of(&m.content_hash, &view);
-    same.is_some_and(|s| !view.head_entries().any(|h| h.id == s.id))
+    let Some(same) = decide::version_of(&m.content_hash, &view) else { return false };
+    let chosen_over = |h: &IndexEntry| m.knows().is_some_and(|knows| knows.has(h.own().0, h.own().1));
+    let is_newest = view.head_entries().any(|h| h.id == same.id);
+    let goes_over_own = || view.head_entries().any(|h| h.device_id == device && h.content_hash != m.content_hash);
+    !view.head_entries().any(chosen_over) && (!is_newest || goes_over_own())
 }
 
 /// Whether `m`, made with no base ([`NO_BASE`]), has a place in the line
@@ -633,8 +590,9 @@ pub(super) fn mark_built_on(key: &str, m: &Manifest) -> Result<()> {
 /// The line as it will be once what waits in the queue is uploaded. This
 /// device (`device`) is at one of those versions, so this is the line it
 /// decides by. An error when a version of the queue can't be read now
-/// ([`queued`]). `game`: the game `key` here, where the caller has it.
-pub(super) fn with_queue(view: &LineView, place: &Place, key: &str, game: Option<&GameEntry>, device: &str) -> Result<LineView> {
+/// ([`queued`]). `game`: the game `key` here, where the caller has it. `brings`:
+/// [`steam_brings`](super::watched::steam_brings).
+pub(super) fn with_queue(view: &LineView, place: &Place, key: &str, game: Option<&GameEntry>, device: &str, brings: &dyn Fn() -> bool) -> Result<LineView> {
     let queue = queued(key)?;
     let mut seen = view.clone();
     let went_up = state::game(key).went_up();
@@ -643,7 +601,8 @@ pub(super) fn with_queue(view: &LineView, place: &Place, key: &str, game: Option
         if seen.get(&m.id).is_none() {
             let mut m = m.clone();
             mark_if_on_no_base(&queue, &mut m, &seen, device);
-            settle_in_turn(&mut m, &mut aside, |m| settle_queued(m, place, &seen, device, went_up, &|m, given_up| left_since(key, game, m, given_up)));
+            let left = |m: &Manifest| left_since(key, game, m, &seen, brings);
+            settle_in_turn(&mut m, &mut aside, |m| settle_queued(m, place, &seen, device, went_up, &left, brings));
             add_to_view(&mut seen, [m.summary()]);
         }
     }
@@ -704,42 +663,22 @@ fn made_here(key: &str, m: &Manifest, left_out: &[String]) -> Result<()> {
 }
 
 /// This device is at `m`, a version of its own.
-///
-/// If it was played here, and is no copy of the one this device was at, that is
-/// when what there had been is noted, with `m` ([`GameState::past`]). Not what
-/// the line has by now: `m` may go up late, and somebody have gone on from it
-/// before that, whom Steam Cloud brought it. Nothing of that counts any more
-/// when the user restored `m` or took it from elsewhere.
 fn note_made(g: &mut GameState, m: &Manifest, left_out: &[String]) {
-    let was_brought = Trigger::parse(&m.trigger) == Trigger::Restore;
-    let was = g.base().unwrap_or_default();
-    let was_played = m.platform == STEAM && !was_brought && was.content_hash != m.content_hash;
-    let past = was_played.then(|| {
-        let there = there_before(g);
-        There { line: there.line.and(&m.device_id, m.vv.get(&m.device_id)), beside: there.beside, ..There::default() }
-    });
-    let is_over_others = m.vv.iter().any(|(device, n)| device != m.device_id && n > was.vv.get(device));
-    let came = own::once_made(g, m, m.extra.contains_key(NO_BASE), is_over_others, was_brought);
-    note_synced(g, &at(m), &m.device_name, &m.device_id, left_out, came);
-    if let Some(past) = past {
-        g.past = past;
-        g.there.over_news = (!is_over_others).then_some(false);
-    } else if was_brought {
-        g.past = There::default();
-    }
+    note_synced(g, &at(m), &m.device_name, &m.device_id, left_out);
 }
 
 /// Version `m`, which this device is at, went beside the history for want of a base:
 /// it is at what it was at before ([`WAS_AT`]), and the saves here don't go on from that.
 /// One that was at none compares them with the line as on a first sync.
 pub(super) fn back_from(g: &mut GameState, m: &Manifest) {
-    // The user may have begun once more since.
-    let came = if g.anew { g.came.clone() } else { g.came.made_into(&m.id) };
     let to = was_at(m);
     // What `m` took along from there isn't here either way.
     g.left_out = g.left_out.take().zip(to.id.clone()).map(|(l, of)| state::LeftOut { of, ..l });
+    let begun = g.anew;
     g.set_synced(to);
-    begin_anew(g, came);
+    g.anew |= begun || g.last_synced_id.is_some();
+    g.watched = None;
+    g.was_steams = false;
 }
 
 /// The version of the queue the saves here went on from, while the state
@@ -802,7 +741,7 @@ pub(super) fn catch_up(key: &str) -> Result<()> {
 /// went on meanwhile.
 pub(super) fn sent_from_here(key: &str, m: &Manifest, left_out: &[String]) -> Result<()> {
     if m.is_side() {
-        return state::update_game(key, |g| note_beside(g, m));
+        return Ok(());
     }
     remember_base(key, Some(m));
     state::update_game(key, |g| note_made(g, m, left_out))
@@ -826,10 +765,7 @@ pub(super) fn queue_aside(key: &str, dir: &Path, m: &Manifest, left_out: &[Strin
     }
     moment::rename(dir.join(&manifest), queue.join(&manifest))?;
     match m.is_side() {
-        true => state::update_game(key, |g| {
-            waits(g, &m.id);
-            note_beside(g, m);
-        }),
+        true => state::update_game(key, |g| waits(g, &m.id)),
         false => made_here(key, m, left_out),
     }
 }
@@ -899,10 +835,6 @@ fn playtime_now(ctx: &Ctx, key: &str) -> Option<u64> {
 struct Noted {
     /// [`Manifest::saw`].
     saw: Option<Seen>,
-    /// [`SLEPT`], where it did.
-    before: There,
-    /// [`THERE`].
-    there: There,
     /// [`WAS_AT`], where that is asked for.
     was_at: Option<Synced>,
 }
@@ -943,12 +875,8 @@ fn enqueue(
         manifest.extra.insert(COMMENT.to_string(), comment.into());
     }
     manifest.set_saw(noted.saw.as_ref().map(|saw| saw.before.as_str()));
-    let slept = noted.saw.is_some_and(|saw| saw.slept).then_some(noted.before);
-    let there = Some(noted.there).filter(|there| !there.is_unknown());
-    for (when, there) in [(SLEPT, slept), (THERE, there)] {
-        if let Some(there) = there {
-            manifest.extra.insert(when.to_string(), serde_json::to_value(there)?);
-        }
+    if noted.saw.is_some_and(|saw| saw.slept) {
+        manifest.extra.insert(SLEPT.to_string(), true.into());
     }
     saves::stage(&manifest, files, dir)?;
     Ok(manifest)
@@ -989,12 +917,7 @@ pub(super) fn stage_local(ctx: &Ctx, game: &GameEntry, place: &Place, view: &Lin
     }
     let manifest = make_in(ctx, game, place, view, local, shot, &st, &queue_dir(&game.key))?;
     match shot.side {
-        true => state::update_game(&game.key, |g| {
-            waits(g, &manifest.id);
-            note_beside(g, &manifest);
-            // Put there by this device: no news of another.
-            g.there.beside.iter_mut().for_each(|there| there.extend([manifest.id.clone()]));
-        })?,
+        true => state::update_game(&game.key, |g| waits(g, &manifest.id))?,
         // What went along because it is not among the saves here still
         // isn't, in the version just made.
         false => made_here(&game.key, &manifest, &local.left_out)?,
@@ -1050,7 +973,7 @@ fn make_in(ctx: &Ctx, game: &GameEntry, place: &Place, view: &LineView, local: &
         };
     let beside = || queue.iter().find(|(m, _)| m.is_side() && Some(&m.id) == st.last_synced_id.as_ref());
     let was_at = (!shot.side && (no_base || parent.is_none())).then(|| beside().map_or_else(|| st.synced(), |(m, _)| was_at(m)));
-    let view = &with_queue(view, place, &game.key, Some(game), device.0)?;
+    let view = &with_queue(view, place, &game.key, Some(game), device.0, &|| true)?;
     let vv = if shot.side { base_vv(st, view) } else { decide::next_vv(&bases, view, device.0, st.counter) };
     if !shot.side && parent.is_none() && st.base().is_some() {
         log(format!("{}: nobody can tell what these saves went on from", game.key));
@@ -1075,7 +998,7 @@ fn make_in(ctx: &Ctx, game: &GameEntry, place: &Place, view: &LineView, local: &
         },
     };
     let (scanned, roots) = (snapshot::scanned(game, local), local.used_roots());
-    let noted = Noted { saw: seen_before(game, st, local, draft.parent.is_some()), before: st.past.clone(), there: there_before(st), was_at };
+    let noted = Noted { saw: seen_before(game, st, local, draft.parent.is_some()), was_at };
     enqueue(dir, place, &draft, &local.pack_files(), &local.carried, &roots, Some(&scanned), &shot.comment, noted, shot.base.as_ref(), no_base)
 }
 
@@ -1124,7 +1047,7 @@ pub fn queue_files_carrying(line: &OpenLine, f: &Foreign, carried: &[FileRef]) -
             files.push(packs::LocalFile::from_disk(path.clone(), dest)?);
         }
         // Not this device's saves: none of its versions is told apart here.
-        let view = with_queue(&line.view, &line.place, f.key, None, "")?;
+        let view = with_queue(&line.view, &line.place, f.key, None, "", &|| true)?;
         let side = !f.trigger.is_mainline();
         let parent = f.parent.as_deref().and_then(|p| view.get(p)).map(|s| s.vv.clone()).filter(|vv| !vv.is_empty());
         let vv = if side {
@@ -1168,7 +1091,6 @@ pub fn queue_files_carrying(line: &OpenLine, f: &Foreign, carried: &[FileRef]) -
 mod tests {
     use super::*;
     use crate::cloud::lineage;
-    use crate::sync::Came;
 
     /// A version made aside waits nowhere and isn't noted. Once it went
     /// up this device is at it; when it waits after all, it is in the queue
@@ -1218,15 +1140,6 @@ mod tests {
         wanted.pending.push(beside.id.clone());
         assert_eq!(said(&state::game("g")), said(&wanted));
         assert_eq!(queued("g").unwrap().len(), 2);
-        // At no version it knows by those which ones are of its own progress.
-        state::update_game("g", |g| *g = GameState { came: Came::begun(), ..GameState::default() }).unwrap();
-        let (sent, waits) = (Manifest { side: true, ..version(5) }, Manifest { side: true, ..version(5) });
-        sent_from_here("g", &sent, &[]).unwrap();
-        saves::stage(&waits, &[], &dir).unwrap();
-        queue_aside("g", &dir, &waits, &[]).unwrap();
-        assert_eq!(state::game("g").came.kept(), [sent.id, waits.id]);
-        state::update_game("g", |g| *g = wanted.clone()).unwrap();
-
         // One whose manifest can't get into the queue (a folder has its name
         // there) isn't noted either: the saves here are still to be uploaded.
         let stuck = version(6);
@@ -1234,47 +1147,6 @@ mod tests {
         std::fs::create_dir(queue_dir("g").join(format!("{}.json", stuck.id))).unwrap();
         assert!(queue_aside("g", &dir, &stuck, &[]).is_err());
         assert_eq!(said(&state::game("g")), said(&wanted));
-    }
-
-    /// With each version of progress made here it is noted what there had been
-    /// before that: what this device knew as it was played, not what the line has
-    /// as it goes up. That is over once the user goes back to other saves.
-    #[test]
-    fn what_there_had_been_before_the_last_progress() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut env = paths::TestEnv::new();
-        env.set("LUDONIMBUS_HOME", tmp.path());
-        let view = lineage::tests::line(&["a1", "e1 on a1 beside", "b1 on a1"]);
-        let base = view.at("a1");
-        let before = There { line: Vv::next([], "c", 0), ..There::default() };
-        let was = GameState {
-            last_synced_id: Some(base.id.clone()),
-            last_synced_hash: Some(base.content_hash.clone()),
-            last_synced_vv: base.vv.clone(),
-            there: view.there_at("e1"),
-            past: before.clone(),
-            ..GameState::default()
-        };
-        let next = |over: &[&str]| Vv::next(over.iter().map(|id| &view.get(id).unwrap().vv).chain([&base.vv]), "c", 0);
-        let played = Manifest { device_id: "c".into(), platform: STEAM.into(), content_hash: "c1".into(), vv: next(&[]), ..Manifest::default() };
-        let noted = |m: Manifest| {
-            state::update_game("g", |g| *g = was.clone()).unwrap();
-            sent_from_here("g", &m, &[]).unwrap();
-            let st = state::game("g");
-            (st.past, st.there.over_news)
-        };
-        let past = There { line: base.vv.clone().and("c", 1), beside: was.there.beside.clone(), ..There::default() };
-        assert_eq!(noted(played.clone()), (past.clone(), Some(false)));
-        // The user chose it over b1: whether that was news is for the line.
-        assert_eq!(noted(Manifest { vv: next(&["b1"]), ..played.clone() }), (past, None));
-        // The saves were there already, or Steam Cloud can't keep them.
-        let as_before = (before, None);
-        assert_eq!(noted(Manifest { content_hash: base.content_hash.clone(), ..played.clone() }), as_before);
-        assert_eq!(noted(Manifest { platform: "pc".into(), ..played.clone() }), as_before);
-        // The user went back to these: Steam may have had them here last.
-        let restored = Manifest { trigger: Trigger::Restore.as_str().into(), ..played };
-        assert_eq!(noted(restored.clone()), (There::default(), None));
-        assert_eq!(noted(Manifest { content_hash: base.content_hash.clone(), ..restored }), (There::default(), None));
     }
 
     /// What a version that waits says of what is in it, and what it takes the place of,
@@ -1290,12 +1162,15 @@ mod tests {
         // takes the place of.
         let made = |n: u64, on: &str, view: &LineView| {
             let base = view.at(on);
-            let mut m =
-                Manifest { id: format!("a{n}"), device_id: "a".into(), parent: Some(base.id), vv: Vv::next([&base.vv], "a", n - 1), ..Manifest::default() };
+            let mut m = Manifest {
+                id: format!("a{n}"),
+                device_id: "a".into(),
+                parent: Some(base.id),
+                vv: Vv::next([&base.vv], "a", n - 1),
+                content_hash: "x".into(),
+                ..Manifest::default()
+            };
             m.set_knows(Some(base.knows));
-            let mut line = base.vv;
-            line.join(&Vv::next([], "a", n.saturating_sub(2)));
-            m.extra.insert(THERE.to_string(), serde_json::to_value(There { line, ..There::default() }).unwrap());
             m
         };
         // The same, of a session that a program watched from `on`'s saves on.
@@ -1309,7 +1184,7 @@ mod tests {
             over.join(" ")
         };
         let settled = |mut m: Manifest, view: &LineView, went_up: u64| {
-            settle_queued(&mut m, &place, view, "a", went_up, &|_, _| false);
+            settle_queued(&mut m, &place, view, "a", went_up, &|_| false, &|| true);
             (serde_json::to_string(&m.knows()).unwrap(), over(&m, view))
         };
         let said = |knows: &str, over: &str| (knows.to_string(), over.to_string());
@@ -1327,73 +1202,38 @@ mod tests {
         let line = lineage::tests::line(&["a1", "a2 on a1", "b1 on a1 over a2 like a1 restored"]);
         assert_eq!(settled(watched(3, "a1", &line), &line, 2), said(r#"{"a":[[1,3]],"b":[[1,1]]}"#, "a1 a2 b1"));
         assert_eq!(settled(made(3, "a1", &line), &line, 2), said(r#"{"a":[[1,1],[3,3]]}"#, "a1 a2"));
-        // Not where what is on top of it by now was put back: a2's saves. To have
-        // a1's again brings nothing else.
-        for (on_top, goes_over) in [("a1", "a1 a2 b1"), ("a2", "a1 a2")] {
-            let later = decide::Local { content_hash: Some(on_top.into()), there: line.there_at("a2"), ..decide::Local::default() };
-            let mut m = watched(3, "a1", &line);
-            settle_queued(&mut m, &place, &line, "a", 2, &|_, given_up| given_up(&later));
-            assert_eq!(over(&m, &line), goes_over, "{on_top} on top");
-        }
+        // Not where this device left it since.
+        let mut left = watched(3, "a1", &line);
+        settle_queued(&mut left, &place, &line, "a", 2, &|_| true, &|| true);
+        assert_eq!(over(&left, &line), "a1 a2");
+        // Nor where the cloud had these saves.
+        assert_eq!(settled(Manifest { content_hash: "a2".into(), ..watched(3, "a1", &line) }, &line, 2).1, "a1 a2");
         // So did c, at the same time.
         let line = lineage::tests::line(&["a1", "a2 on a1", "b1 on a1 over a2 like a1 restored", "c1 on a1 over a2 like a1 restored"]);
         assert_eq!(settled(watched(3, "a1", &line), &line, 2), said(r#"{"a":[[1,3]],"b":[[1,1]],"c":[[1,1]]}"#, "a1 a2 b1 c1"));
-        // Made on one of the two, it goes over the other by the same rule, as it
-        // does when it goes up at once.
-        assert_eq!(settled(watched(3, "b1", &line), &line, 2).1, "a1 a2 b1 c1");
-        assert_eq!(settled(made(3, "b1", &line), &line, 2).1, "a1 a2 b1");
-
-        // c chose a2, over its own. That one came up since, and may be what waits
-        // here, under another name.
-        let line = lineage::tests::line(&["a1", "a2 on a1", "c1 on a1", "c2 on a2 over c1 like a2"]);
-        assert_eq!(settled(watched(3, "a2", &line), &line, 2).1, "a1 a2");
-        // Nor does it go over c2 while it has a2's very saves still, where what
-        // was played on them since, here or waiting as well, may be c1.
-        let still_a2 = |there: There| {
-            let mut m = Manifest { content_hash: "a2".into(), ..watched(3, "a2", &line) };
-            let later = decide::Local { content_hash: Some("x".into()), there, ..decide::Local::default() };
-            settle_queued(&mut m, &place, &line, "a", 2, &|_, given_up| given_up(&later));
-            over(&m, &line)
-        };
-        assert_eq!(still_a2(line.there_at("a2")), "a1 a2");
-        // It was there already when they were made.
-        let mut knew = watched(3, "a2", &line);
-        knew.extra.insert(THERE.to_string(), serde_json::to_value(line.there_at("c1")).unwrap());
-        assert_eq!(settled(knew, &line, 2).1, "a1 a2 c1 c2");
-        assert_eq!(still_a2(line.there_at("c1")), "a1 a2 c1 c2");
         // The session went on from other saves than those it names.
-        let mut other = made(3, "a2", &line);
-        other.set_saw(Some("a1"));
+        let mut other = made(3, "a1", &line);
+        other.set_saw(Some("a2"));
         assert_eq!(settled(other, &line, 2).1, "a1 a2");
-
-        // d2's very saves wait here: they were copied in while the game was open,
-        // before d uploaded them. Somebody saw d play them, so nobody did here, and
-        // they don't go over b1, for which d1 was given up. A version that doesn't
-        // say so may be a copy of these, unless it has something in it that wasn't
-        // here: d1's saves.
-        for (d1, d2, goes_over) in [("d1", "d2 on d1", "a1"), ("d1", "d2 on d1 unseen", "a1"), ("d1 like a1", "d2 on d1 unseen", "a1 d1 b1")] {
-            let line = lineage::tests::line(&["a1", &format!("{d1} on a1"), "b1 on a1 over d1 like a1 restored", d2]);
-            let mut copied = Manifest { content_hash: "d2".into(), ..watched(2, "a1", &line) };
-            copied.extra.insert(THERE.to_string(), serde_json::to_value(line.there_at("d1")).unwrap());
-            assert_eq!(settled(copied, &line, 1).1, goes_over);
-        }
 
         // Made without the line and on nothing: its count means nothing where
         // a has versions already. It goes beside them and says nothing.
-        // What it said while it waited, before a had made those, is gone.
         let mut m = Manifest { parent: None, ..made(3, "a2", &line) };
-        m.set_before(Some(Vv::new()), true);
         m.extra.insert(NO_BASE.to_string(), true.into());
-        assert!(settle_queued(&mut m, &place, &line, "a", 2, &|_, _| false));
+        assert!(settle_queued(&mut m, &place, &line, "a", 2, &|_| false, &|| true));
         assert_eq!((m.side, m.vv.is_empty(), m.info), (true, true, None));
 
         // Nobody can tell what it went on from, and the line has its very
         // saves: an older version is no newest one again. Beside a newest one
         // of them it stays another of its names, and other saves are a fork.
         let line = lineage::tests::line(&["b1", "b2 on b1"]);
-        let first = |content: &str| Manifest { parent: None, vv: Vv::next([], "a", 0), content_hash: content.into(), ..made(1, "b2", &line) };
+        let first = |content: &str| {
+            let mut m = Manifest { parent: None, vv: Vv::next([], "a", 0), content_hash: content.into(), ..made(1, "b2", &line) };
+            m.set_knows(Some(Known::default()));
+            m
+        };
         let goes = |mut m: Manifest, view: &LineView| {
-            settle_queued(&mut m, &place, view, "a", 0, &|_, _| false);
+            settle_queued(&mut m, &place, view, "a", 0, &|_| false, &|| true);
             (m.side, m.knows().is_some())
         };
         let said_of = |content: &str| {
@@ -1406,10 +1246,10 @@ mod tests {
         assert_eq!(said_of("b1"), [(true, false); 3]);
         assert_eq!(said_of("b2"), [(false, true); 3]);
         assert_eq!(said_of("other"), [(false, true); 3]);
-        // The user keeps such saves: made with the line at hand, it names the
-        // version they are. A Switch's is one more newest version, as it was
+        // The user keeps such saves over b2: made with the line at hand, it says so. A Switch's is one more newest version, as it was
         // told when it handed it over. And nobody can take b1 any more.
-        let kept = Manifest { parent: Some("b1".into()), ..first("b1") };
+        let mut kept = first("b1");
+        kept.set_knows(Some(line.known("b2")));
         let of_a_switch = Manifest { device_id: "nx-1".into(), vv: Vv::next([], "nx-1", 0), ..first("b1") };
         let mut lost = line.clone();
         lost.snapshots[0].incomplete = Some(Default::default());
@@ -1421,40 +1261,24 @@ mod tests {
         m.set_knows(Some(Default::default()));
         assert_eq!(settled(m, &line, 2), said(r#"{"a":[[1,3]],"b":[[1,1]]}"#, "a1 b1 a2"));
 
-        // It names none, but says what it was seen to go on from.
-        let mut m = Manifest { parent: None, ..made(3, "a2", &line) };
-        m.set_saw(Some("b1"));
-        assert!(settle_queued(&mut m, &place, &line, "a", 2, &|_, _| false));
-        assert_eq!(m.parent.as_deref(), Some("b1"));
-
-        // The device slept in the middle, and b1 was chosen over c1: that may be what
-        // these went on from. Not where c1 was there before what was played here last.
-        let line = lineage::tests::line(&["a1", "c1 on a1", "b1 on a1 over c1"]);
-        let slept = |past: There| {
-            let mut m = Manifest { parent: None, ..made(2, "c1", &line) };
-            m.set_saw(Some("b1"));
-            m.extra.insert(SLEPT.to_string(), serde_json::to_value(past).unwrap());
-            settle_queued(&mut m, &place, &line, "a", 1, &|_, _| false);
-            m.parent
+        // It names none, but says what it was seen to go on from. That is the newest,
+        // or nobody can tell. And where the device slept, only if Steam brings nothing.
+        let found = |saw: &str, saves: &str, slept: bool, left: bool, brings: bool| {
+            let mut m = Manifest { parent: None, content_hash: saves.into(), ..made(3, "a2", &line) };
+            m.set_saw(Some(saw));
+            if slept {
+                m.extra.insert(SLEPT.to_string(), true.into());
+            }
+            settle_queued(&mut m, &place, &line, "a", 2, &|_| left, &|| brings);
+            m.parent.unwrap_or_default()
         };
-        assert_eq!([slept(line.there_at("a1")), slept(line.there_at("c1"))], [None, Some("b1".to_string())]);
-
-        // Nor does it go on from b1 where that wouldn't do for what is on top of it
-        // by now: an older save that was put back, or one that may have been given up
-        // for b1, as somebody put e1 beside the history since. b1's very saves bring
-        // nothing else.
-        let line = lineage::tests::line(&["a1", "b1 on a1", "a2 on b1", "e1 on b1 beside"]);
-        for (saves, last, goes_on) in [("x", "e1", true), ("a1", "e1", false), ("x", "a2", false), ("b1", "a2", true)] {
-            let mut m = Manifest { parent: None, ..made(3, "a2", &line) };
-            m.set_saw(Some("b1"));
-            let later = decide::Local { content_hash: Some(saves.into()), there: line.there_at(last), ..decide::Local::default() };
-            settle_queued(&mut m, &place, &line, "a", 2, &|_, given_up| given_up(&later));
-            assert_eq!(m.parent.is_some(), goes_on, "{saves} on top, {last} seen");
-        }
+        assert_eq!(found("a2", "x", false, false, true), "a2");
+        assert_eq!(found("a2", "x", true, false, false), "a2");
+        let none = [("b1", "x", false, false, true), ("a2", "b1", false, false, true), ("a2", "x", false, true, true), ("a2", "x", true, false, true)];
+        assert_eq!(none.map(|(saw, saves, slept, left, brings)| found(saw, saves, slept, left, brings)), [""; 4]);
 
         // What waits is one chain: a device left each version of it that has a later one
-        // on top of which nobody saw that it goes on from there, or which may have been
-        // given up.
+        // on top of which nobody saw that it goes on from there, or which the cloud had.
         let mut chain: Vec<Manifest> = Vec::new();
         for saves in ["x", "y", "z"] {
             let on = chain.last();
@@ -1470,24 +1294,24 @@ mod tests {
             m.set_saw(on.map(|on| on.content_hash.as_str()));
             chain.push(m);
         }
-        // Which of the three were left, once the last is `last`, where the saves of
-        // these were given up.
-        let left_out = |last: &dyn Fn(&mut Manifest), gave_up: &[&str]| {
+        // Which of the three were left, once the last is `last`, where the cloud had
+        // these saves.
+        let left_out = |last: &dyn Fn(&mut Manifest), had: &[&str]| {
             let mut now = chain.clone();
             last(&mut now[2]);
             now.iter().for_each(|m| saves::stage(m, &[], &queue_dir("g")).unwrap());
-            let given_up = |later: &decide::Local| {
-                assert_eq!(later.made, now.iter().map(|m| m.content_hash.clone()).collect::<Vec<_>>());
-                gave_up.contains(&later.content_hash.as_deref().unwrap())
-            };
-            now.iter().filter(|m| left_since("g", None, m, &given_up)).map(|m| m.content_hash.clone()).collect::<Vec<_>>().join(" ")
+            let version = |hash: &&str| IndexEntry { id: "other".into(), content_hash: hash.to_string(), ..IndexEntry::default() };
+            // What waits may be in there already: that says nothing.
+            let view = LineView { trashed: had.iter().map(version).collect(), snapshots: now.iter().map(Manifest::summary).collect(), ..LineView::default() };
+            now.iter().filter(|m| left_since("g", None, m, &view, &|| true)).map(|m| m.content_hash.clone()).collect::<Vec<_>>().join(" ")
         };
         let as_it_is = |_: &mut Manifest| {};
-        assert_eq!(["", "x", "z", "y"].map(|gave_up| left_out(&as_it_is, &[gave_up])), ["", "", "x y", "x"]);
+        assert_eq!(["", "x", "z", "y"].map(|had| left_out(&as_it_is, &[had])), ["", "", "x y", "x"]);
         // Nobody saw what the last goes on from, or it was something else. With the
         // very saves of the one before that is no matter.
         assert_eq!(left_out(&|m| m.set_saw(None), &[]), "x y");
         assert_eq!(left_out(&|m| m.set_saw(Some("w")), &[]), "x y");
+        assert_eq!(left_out(&|m| drop(m.extra.insert(SLEPT.to_string(), true.into())), &[]), "x y");
         let the_same = |m: &mut Manifest| {
             m.content_hash = "y".into();
             m.set_saw(None);
@@ -1501,165 +1325,23 @@ mod tests {
         assert_eq!(left_out(&aside, &["z"]), "");
     }
 
-    /// What a version takes the place of was there before its saves, but for
-    /// what its user gave up for it. And it says whether a program saw them come
-    /// to be.
+    /// What this device noted of the saves is for itself to settle where the version goes,
+    /// and nobody else reads it. One that names none says what it went on from, for a later
+    /// version to go by, but not where the device slept: nobody else knows what came in then.
     #[test]
-    fn what_a_version_says_of_how_its_saves_came_to_be() {
-        let place = Place { game: "g".into(), line: "main".into(), folders: Vec::new(), dirs: Vec::new() };
-        // The version a makes next, over those of `over`, of what a program saw
-        // played on from `on`.
-        let next = |view: &LineView, on: &str, over: &[&str]| {
-            let base = view.at(on);
-            let vvs = over.iter().map(|id| &view.get(id).unwrap().vv).chain([&base.vv]);
-            let vv = Vv::next(vvs, "a", 3);
-            let mut m =
-                Manifest { device_id: "a".into(), parent: Some(base.id), vv, content_hash: "x".into(), trigger: "auto-exit".into(), ..Manifest::default() };
-            m.set_knows(Some(base.knows));
-            m.set_saw(Some(&base.content_hash));
-            m
-        };
-        let unseen = |mut m: Manifest| {
-            m.set_saw(None);
-            m
-        };
-        let info = |view: &LineView, mut m: Manifest| {
-            settle_queued(&mut m, &place, view, "a", 3, &|_, _| false);
-            m.info.unwrap()
-        };
-        let says = |view: &LineView, m: Manifest| {
-            info(view, m).before.map(|before| before.iter().map(|(device, n)| format!("{device}{n}")).collect::<Vec<_>>().join(" "))
-        };
-        let played = |view: &LineView, m: Manifest| info(view, m).played;
-        let some = |said: &str| Some(said.to_string());
-        let view = &lineage::tests::line(&["a1", "a2 on a1", "b1 on a1", "a3 on a2", "c1 on a1"]);
-        assert_eq!(says(view, next(view, "a3", &[])), None);
-        // Chosen over b1. What was played here before was there before, too.
-        assert_eq!(says(view, next(view, "a3", &["b1"])), some("a3"));
-        assert_eq!(says(view, next(view, "a2", &["b1"])), some("a3"));
-        assert!(played(view, next(view, "a3", &[])) && played(view, next(view, "a2", &["b1"])));
-        // Kept in a question as it was: it is as old as a2.
-        let kept = Manifest { content_hash: "a2".into(), ..next(view, "a2", &["b1"]) };
-        assert_eq!((says(view, kept.clone()), played(view, kept)), (some("a2"), false));
-        // Went back to a2 or b1.
-        let restored = |of: &str, over: &[&str]| Manifest { content_hash: of.into(), trigger: "restore".into(), ..next(view, of, over) };
-        assert_eq!([says(view, restored("a2", &["a3"])), says(view, restored("b1", &["a3"]))], [some("a2"), some("a1 b1")]);
-        assert!(!played(view, restored("a2", &["a3"])));
-        // Nobody saw them played, or not from a3 on, or they are from a file: they
-        // may be older than all of these, from elsewhere. That isn't the same as to
-        // say nothing.
-        let mut from_a2 = next(view, "a3", &[]);
-        from_a2.set_saw(Some("a2"));
-        let of_a_file = Manifest { trigger: "restore".into(), ..next(view, "a3", &["b1"]) };
-        for m in [unseen(next(view, "a3", &[])), unseen(next(view, "a3", &["b1"])), from_a2, of_a_file] {
-            assert_eq!((says(view, m.clone()), played(view, m)), (some(""), false));
-        }
-        // But they are as old as the line says, where it has the same.
-        assert_eq!(says(view, unseen(Manifest { content_hash: "a2".into(), ..next(view, "a3", &["b1"]) })), some("a2"));
-        // So they are where a program watched the session: a2 is in the place of a3,
-        // somebody put it back while the game was open. Also where a2 is cleaned up.
-        let put_back = Manifest { content_hash: "a2".into(), ..next(view, "a3", &[]) };
-        for view in [view.clone(), view.let_go(&["a2"])] {
-            assert_eq!((says(&view, put_back.clone()), played(&view, put_back.clone())), (some("a2"), false));
-        }
-        // Or what lies beside the history, where somebody gave it up. How old that is
-        // nobody knows.
-        let with_side = &lineage::tests::line(&["a1", "a2 on a1", "a3 on a2", "e1 on a1 beside"]);
-        let from_beside = Manifest { content_hash: "e1".into(), ..next(with_side, "a3", &[]) };
-        assert_eq!((says(with_side, from_beside.clone()), played(with_side, from_beside)), (some(""), false));
-        // Steam Cloud took them to b, and b's went up before these. Here they were
-        // seen as they were new.
-        let brought = &lineage::tests::line(&["a1", "a2 on a1", "a3 on a2", "b1"]);
-        let first = Manifest { content_hash: "b1".into(), ..next(brought, "a3", &[]) };
-        assert_eq!([says(brought, first.clone()), says(brought, unseen(first.clone()))], [None, some("")]);
-        assert!(played(brought, first.clone()) && !played(brought, unseen(first.clone())));
-        // The device slept in the middle of that session: Steam may have put b's
-        // here. No others, so new ones were played here all the same, as far as the
-        // line goes. It doesn't say so: they may be as old as one that nobody
-        // remembers.
-        let asleep = |mut m: Manifest| {
-            m.extra.insert(SLEPT.to_string(), serde_json::json!({}));
-            m
-        };
-        let slept = [asleep(first.clone()), asleep(next(brought, "a3", &[]))];
-        assert_eq!(slept.map(|m| (says(brought, m.clone()), played(brought, m))), [(some(""), false), (None, false)]);
-        // b1 was there already when a was last at a3 with nothing new: it was copied
-        // in by hand. Not where that is noted from before b1.
-        let noted = |mut m: Manifest, at: &str| {
-            m.extra.insert(THERE.to_string(), serde_json::to_value(brought.there_at(at)).unwrap());
-            m
-        };
-        assert_eq!(["a3", "b1"].map(|at| played(brought, noted(first.clone(), at))), [true, false]);
-        // Nobody can tell where the one it names is gone, nor of one that names
-        // none: its name says so.
-        assert_eq!(says(&view.forget(&["a3"]), next(view, "a3", &[])), some(""));
-        assert_eq!(says(view, Manifest { parent: None, ..unseen(next(view, "a3", &["b1"])) }), None);
-
-        // The same saves once more: what was given up for them before that still
-        // was. Also where they name another one (a memory card came back).
-        let view = &lineage::tests::line(&["a1", "a2 on a1", "c1 on a1", "b1 on a2 over c1 like a2 restored", "c2 on b1"]);
-        let again = |on: &str, over: &[&str]| Manifest { content_hash: "a2".into(), ..next(view, on, over) };
-        assert_eq!([says(view, again("b1", &["c2"])), says(view, again("c2", &[]))], [some("a2"), some("a2")]);
-        assert_eq!(says(&view.forget(&["a2"]), again("b1", &["c2"])), some("a2"));
-        assert!(!played(view, again("c2", &[])));
-
-        // b's came from Steam Cloud, c saw them played on a1 and here they were put
-        // in by hand: all this one takes the place of was there before them, as c
-        // says. It says that, and not that anybody saw them come to be here.
-        let view = &lineage::tests::line(&["a3", "b1", "c1 on a3 like b1"]);
-        let like_b1 = Manifest { content_hash: "b1".into(), ..next(view, "a3", &[]) };
-        let by_hand = unseen(like_b1.clone());
-        assert_eq!((says(view, by_hand.clone()), played(view, by_hand)), (None, false));
-        // Nor does it where they were put in while the game was played here: c saw
-        // them come to be, so they are from there. Also where c1 is cleaned up.
-        for view in [view.clone(), view.let_go(&["c1"])] {
-            assert!(!played(&view, like_b1.clone()));
-        }
-        assert!(played(&view.forget(&["c1"]), like_b1));
-
-        // It was in the cloud for a moment, before all of it was, and left again. Since
-        // then c uploaded the same saves, and was seen to play them on from a1. These
-        // are from there, so they are as old as c says, whatever this one said then.
-        let view = &lineage::tests::line(&["a1", "b1 on a1", "a2 on b1 like x", "c1 on a1 like x"]).let_go(&["a2"]);
-        let again = Manifest { id: "a2".into(), ..next(view, "b1", &[]) };
-        assert_eq!((says(view, again.clone()), played(view, again)), (some("a1 c1"), false));
-
-        // Another device made a copy of what it went on from meanwhile, over c1.
-        // It goes on from that as well, so the user gave nothing up for it.
-        let view = &lineage::tests::line(&["a1", "a2 on a1", "a3 on a2", "c1 on a1", "b1 on a3 over c1 like a3 restored"]);
-        let mut m = next(view, "a3", &[]);
-        m.extra.insert(THERE.to_string(), serde_json::to_value(view.there_at("c1")).unwrap());
-        let mut settled = m.clone();
-        settle_queued(&mut settled, &place, view, "a", 3, &|_, _| false);
-        assert!(settled.vv.contains(&view.get("b1").unwrap().vv));
-        assert_eq!(says(view, m), None);
-
-        // What this device noted of the saves is for itself to settle where the version
-        // goes, and nobody else reads it. Played on from a1, beside which b1 was newest then.
-        let view = lineage::tests::line(&["a1", "b1 on a1", "c1 on a1 over b1 like a1 restored"]);
-        let made = |slept: bool| {
-            let base = view.at("a1");
-            let mut m =
-                Manifest { device_id: "a".into(), parent: Some(base.id), vv: Vv::next([&base.vv], "a", 1), content_hash: "x".into(), ..Manifest::default() };
-            m.set_knows(Some(base.knows));
-            m.set_saw(Some("a1"));
-            m.extra.insert(THERE.to_string(), serde_json::to_value(view.there_with("a1", "b1")).unwrap());
+    fn what_goes_up_says_nothing_that_is_only_for_here() {
+        let says = |parent: Option<&str>, slept: bool| {
+            let mut m = Manifest { parent: parent.map(Into::into), ..Manifest::default() };
+            m.set_saw(Some("s"));
+            m.extra.insert(WAS_AT.to_string(), serde_json::json!({}));
             if slept {
-                m.extra.insert(SLEPT.to_string(), serde_json::json!({}));
+                m.extra.insert(SLEPT.to_string(), true.into());
             }
-            settle_queued(&mut m, &place, &view, "a", 1, &|_, _| false);
-            m
-        };
-        let of_c = [false, true].map(|slept| made(slept).vv.get("c"));
-        assert_eq!(of_c, [1, 0], "b1 may have come while the device slept");
-        for m in [made(false), made(true)] {
             let up = as_it_goes_up(&m);
-            assert!(!m.extra.is_empty() && m.saw().is_some() && up.extra.is_empty() && up.saw().is_none());
-        }
-        // One that names none says what it went on from, for a later version to go
-        // by. Not where the device slept: nobody else knows what came in meanwhile.
-        let up = [false, true].map(|slept| as_it_goes_up(&Manifest { parent: None, ..made(slept) }));
-        assert_eq!([up[0].saw(), up[1].saw()], [Some("a1"), None]);
+            assert!(up.extra.is_empty());
+            up.saw().map(str::to_string)
+        };
+        assert_eq!([says(Some("a1"), false), says(None, true), says(None, false)], [None, None, Some("s".to_string())]);
     }
 
     /// What decides by the queue reads it whole: a file it can't read now

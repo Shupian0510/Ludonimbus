@@ -1328,22 +1328,20 @@ impl Cloud {
 
     /// The line at `place` as it is in the cloud right now, for the game `key`.
     ///
-    /// Since this device was in step with it, somebody may have made the very
-    /// saves current again that it went on from. What was put beside the history
-    /// meanwhile can be what they gave up for those
-    /// ([`LineView::may_be_passed_over`]), also when they deleted it afterwards.
-    /// So it is looked up then, for as long as "recently deleted" has it.
+    /// Where the newest version may be the one that the saves here went on from,
+    /// made newest again, it matters whether the cloud ever had what is here
+    /// ([`LineView::ever_had`]). So "recently deleted" is looked up then, and
+    /// at no other time: not where what waits here went on from the newest version
+    /// itself.
     fn view_of(&self, key: &str, place: &Place, cache: &mut LineCache) -> Result<LineView> {
         let mut view = saves::open(&self.store, place, cache)?;
         let st = state::game(key);
         let went_on_from = [st.last_synced_hash.as_ref(), st.watched.as_ref().and_then(|w| w.before.as_ref())];
-        let is_news = |h: &v2::IndexEntry| st.last_synced_id.as_ref() != Some(&h.id) && !st.there.has(h);
-        let may_be_it = |h: &v2::IndexEntry| is_news(h) && (!st.pending.is_empty() || went_on_from.contains(&Some(&h.content_hash)));
+        let waits = if st.pending.is_empty() { Vec::new() } else { crate::sync::pending_metas(key) };
+        let is_other = |h: &v2::IndexEntry| st.last_synced_id.as_ref() != Some(&h.id) && !waits.iter().any(|m| m.parent.as_ref() == Some(&h.id));
+        let may_be_it = |h: &v2::IndexEntry| is_other(h) && (!st.pending.is_empty() || went_on_from.contains(&Some(&h.content_hash)));
         if view.head_entries().any(may_be_it) {
-            let known = |id: &str| view.entry(id).is_some() || st.there.was_beside(id);
-            let deleted = saves::trashed_sides(&self.store, place, known)?;
-            view.gone.extend(deleted.sides.into_iter().map(|s| (s.id.clone(), s)));
-            view.deleted = Some(deleted.all);
+            view.trashed = saves::trashed_besides(&self.store, place, |id| view.entry(id).is_some())?;
         }
         Ok(view)
     }

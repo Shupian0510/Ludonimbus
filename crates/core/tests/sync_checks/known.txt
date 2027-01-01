@@ -70,23 +70,6 @@ Bob: Pc sky-9
   Bob syncs
   Bob plays b1
 
-#367 归 Steam 的设备玩到一半睡着，Steam 放进来的恰好和历史里旧的一份一样：当成这台接着玩出来的，不问就盖过别的设备刚留下的
-breaks: GoneOver
-Ann: Steam sky
-Bob: Steam sky
-  Ann plays a1
-  Ann exits
-  Bob plays b2
-  Bob exits
-  Bob launches
-  Ann launches
-  Bob plays b3=a1
-  Bob exits
-  Bob restores b2
-  Ann syncs
-* Ann sleeps
-  Ann exits
-
 #369 模拟器版和 PC 版编号相同时共用一条存档线，存档会原样写进对方的存档文件夹
 breaks: Foreign
 Ann: Pc sky
@@ -332,40 +315,6 @@ Bob: Steam sky
   Bob exits
   Ann launches, takes the cloud's
 
-#377 恢复旧存档，文件换好以后程序被结束，恢复的那一份没有成为最新，下次启动又被换掉
-breaks: Replaced
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-  Ann exits
-  Ann plays a3
-  Ann exits
-  Bob plays b2
-* Bob restores a1; at remove a.sav.lnold #?: the program ends
-  Bob launches
-
-#377 恢复旧存档，文件换好以后同步记录正被占着，记不下来，报了错，恢复的那一份也没有成为最新，下次启动又被换掉
-breaks: Replaced
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-  Ann exits
-  Ann plays a3
-  Ann exits
-* Bob restores a1; at lock state.lock: held
-  Bob launches
-
-#377 这时同步记录恰好读不出一次，也一样
-breaks: Replaced
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-  Ann exits
-  Ann plays a3
-  Ann exits
-* Bob restores a1; at read state.json #?: held
-  Bob launches
-
 #377 存档归 Steam 的，恢复到这一步被结束，页面也说云端的较新
 breaks: Page
 Ann: Steam sky
@@ -500,18 +449,6 @@ Bob: Pc sky
   Bob launches
   Bob plays b2
 * Bob exits; at read state.json #?: fails
-
-#384 同步记录恰好有一会读不出，玩出来的又恰好和历史里更早的一份一样：当成没有同步过，不问就换成最新的
-breaks: Replaced
-Ann: Pc sky
-Bob: Pc sky
-  Ann plays a1
-  Ann exits
-  Ann plays a2
-  Ann exits
-  Bob launches
-  Bob plays b3=a1
-* Bob exits; at read state.json #?: held
 
 #385 上传没有做完，存档还在等，页面却说已同步
 breaks: Page
@@ -850,3 +787,47 @@ Cat: Pc sky
   Cat comes online
   Cat exits
   Bob launches, takes the cloud's
+
+#待开 Steam 先把没传过的进度带到了别处，那里接着玩、传了，用户没有要：原来那台后来才传，不问就又成了最新（云端看不出它在别的设备上被放弃过）
+breaks: GoneOver
+Ann: Steam sky
+Bob: Steam sky
+Cat: Steam sky, synced
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Cat launches
+* Ann pauses auto-sync
+  Ann launches
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob plays b3
+  Bob exits
+* Cat launches, keeps its own
+  Ann resumes auto-sync
+  Ann works in the background
+
+// 归 Steam 的那台自己恢复过旧的一份，又睡过，也是这样。这里的检查看不出那种：在它看来，是用户自己在那台上接着玩的。
+#待开 归 Steam 的设备玩到一半睡着，Steam 放进来的正是别的设备刚放弃的那份，带来它的那台又还没有写上设备记录：当成没有别的设备归 Steam 管，不问就盖过恢复的那份
+breaks: GoneOver
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Bob goes to backup
+  Bob launches
+* Cat pauses auto-sync
+  Cat launches
+  Cat plays c2
+  Cat exits
+  Ann brings c2 by hand
+  Ann exits
+  Ann restores a1
+* Bob sleeps
+  Bob plays b3
+  Bob exits

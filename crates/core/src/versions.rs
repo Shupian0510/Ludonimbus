@@ -38,8 +38,9 @@
 //! ([`SyncChoice::from`]) takes what the line has; one that played on since
 //! is asked. Turned off, a version goes back to the line of its own. A device
 //! that was on it before continues it with the saves it has, while the line
-//! still is as that device left it ([`LeftAt`]); any other one compares its
-//! saves with what the line has, as on every line it comes to.
+//! still is as that device left it ([`LeftAt`]) and these saves are just a
+//! version of the shared line, with nothing left to choose there; any other one
+//! compares its saves with what the line has, as on every line it comes to.
 
 use crate::bind::{self, Bind};
 use crate::cloud::lineage::LeftAt;
@@ -134,6 +135,18 @@ impl<'a> Here<'a> {
         Some(LineAt { path, id: base.id, vv: base.vv })
     }
 
+    /// Whether the saves here are just a version of the line this device is on, with
+    /// nothing that waits or is still to be chosen there. Not when that can't be told.
+    fn is_settled(&self) -> bool {
+        let is_one = |line: &LineSpot| Ok(!self.cloud.peek(&line.place)?.usable().is_forked() && sync::is_settled(self.game)?);
+        self.line.as_ref().is_some_and(|line| {
+            is_one(line).unwrap_or_else(|e: anyhow::Error| {
+                log(format!("{}: can't tell whether its saves are a version of the line it leaves: {e:#}", self.key()));
+                false
+            })
+        })
+    }
+
     /// The choice on the card this device hasn't gone by yet.
     fn waiting(&self, st: &GameState) -> Option<&SyncChoice> {
         self.me().and_then(|v| v.choice.as_ref()).filter(|c| st.choice_at != Some(c.at))
@@ -218,7 +231,7 @@ fn go(h: &Here, way: Way, at: Option<DateTime<Utc>>, declined: impl FnOnce(&mut 
     let (cloud, key, line) = (h.cloud, h.key(), way.line.clone());
     let was = state::game(key);
     let owned = h.me().zip(h.line.as_ref()).is_some_and(|(v, at)| v.owns(at));
-    let left_at = was.base().filter(|_| owned).map(|b| LeftAt { id: b.id, there: was.there });
+    let left_at = was.base().filter(|_| owned).map(|b| LeftAt { id: b.id });
     let entry = sync::start_over_at(key, |g| {
         g.record = way.record;
         g.bind = way.bind;
@@ -242,9 +255,9 @@ fn go(h: &Here, way: Way, at: Option<DateTime<Utc>>, declined: impl FnOnce(&mut 
 /// [`go`] to the line of its own, and on from where this device was when it left
 /// that ([`sync::resume`]). One that never was there can't tell whether what it has
 /// came after what the line has: it may be from before the two were turned on, or
-/// nobody has said yet which of the two is to stay.
+/// nobody has said yet which of the two is to stay ([`Here::is_settled`]).
 fn go_back(h: &Here, at: Option<DateTime<Utc>>, def: Option<String>) -> Result<GameEntry> {
-    let left = state::game(h.key()).left_at;
+    let left = state::game(h.key()).left_at.filter(|_| h.is_settled());
     let entry = go(h, h.own_way()?, at, |declined| decline(declined, def))?;
     if let Some(left) = left {
         sync::resume(h.cloud, h.key(), &left)?;
@@ -395,7 +408,7 @@ fn part(ctx: &Ctx, h: &Here, line: Option<&LineSpot>, with: &[CardVersion]) -> R
     // when the line has saves from before that this device is asked about.
     let goes_on = match (h.me().and_then(|v| v.own.as_ref()), state::game(key).left_at) {
         (None, _) => true,
-        (Some(own), Some(left)) => left.is_newest(&cloud.peek(&own.place)?),
+        (Some(own), Some(left)) => left.is_newest(&cloud.peek(&own.place)?) && h.is_settled(),
         (Some(_), None) => false,
     };
     let from = from.filter(|_| goes_on);

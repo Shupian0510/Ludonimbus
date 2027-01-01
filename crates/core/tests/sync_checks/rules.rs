@@ -845,7 +845,7 @@ impl Model {
         let same = |node: &str| contents(node) == contents(older);
         let is_in = |node: &str, from: &str| self.was_made_of(node, from);
         let went_over = |node: &str| {
-            let is_it = |one: &str| save_of(one) == save_of(node);
+            let is_it = |one: &str| contents(one) == contents(node);
             self.comes_to(older, is_it, &known) && !self.comes_to(older, is_it, |node, from| known(node, from) && is_in(node, from))
         };
         let may = |node: &str| same(node) || !went_over(node);
@@ -1238,6 +1238,22 @@ impl Model {
         self.cloud.values().any(|v| !v.broken && !v.entry.is_side() && v.here == Here::One(contents(node).to_string()))
     }
 
+    /// Whether the cloud has these very saves, and only beside the history.
+    fn is_only_beside(&self, node: &str) -> bool {
+        let is_beside = |v: &Version| !v.broken && v.entry.is_side() && v.here == Here::One(contents(node).to_string());
+        !self.is_in_history(node) && self.cloud.values().any(is_beside)
+    }
+
+    /// The version that device `n` synced last, when what it has is just that again,
+    /// whatever it was in between. Rule 3: that counts as not played, so what goes on
+    /// from the version takes its place unasked. It is in the history, and nothing of the
+    /// device waits for the cloud, so nothing is lost.
+    fn as_it_synced(&self, n: usize, mine: &str) -> Option<&Node> {
+        let on = &self.on[n];
+        let at = on.at.as_ref().and_then(|at| self.versions.get(at));
+        at.filter(|at| contents(at) == contents(mine) && on.waiting.is_empty() && self.is_in_history(mine))
+    }
+
     /// Whether the game wrote these saves on device `n` just as its start or its end
     /// was being noted. Nobody can tell then whether it went back to what it began
     /// with, or left something else and wrote that after its end.
@@ -1249,8 +1265,33 @@ impl Model {
     /// saves goes on from the other. It may when its user hasn't said yet what
     /// they want with what it has: that stays open, also when somebody took it
     /// for the newest elsewhere and played on. So it does with progress of its own.
-    fn may_ask(&self, n: usize, version: &str, mine_is_newer: bool) -> bool {
+    fn may_ask(&self, n: usize, version: &str, (newer, older): (&Node, &Node), mine_is_newer: bool) -> bool {
         let on = &self.on[n];
+        // Rule 10: what it was at is only beside the history. Nothing of that says what
+        // goes on from it.
+        if !mine_is_newer && self.is_only_beside(older) {
+            return true;
+        }
+        // Rule 10 as well, and agreed on: once for each time that a device slept in the
+        // middle of a session, where Steam brings the saves of another one.
+        let steams = self.on.iter().filter(|on| on.mode == Some(StoreMode::Backup)).count();
+        if steams > 1 && !self.comes_to(newer, |node| node == older, |node, _| !self.may_be_steams(node)) {
+            return true;
+        }
+        // Rule 6, the last of its three: somebody had put a copy of these there by hand, and
+        // that waited for the cloud, which had them already.
+        let is_put = |node: &str| contents(node) == contents(older) && self.by_hand.contains_key(node);
+        if !self.comes_to(newer, |node| node == older, |node, _| !is_put(node)) {
+            return true;
+        }
+        // Rule 2, its second half: what it was played on from was newest next to another
+        // version that looks the same and was made without it. One that waited for the
+        // cloud says what it goes on from, which isn't that other one.
+        let are_like_it = self.newest.iter().filter_map(|id| self.versions.get(id)).filter(|node| contents(node) == contents(older)).count();
+        let has_waited = || self.versions.iter().any(|(id, node)| node == newer && self.by.get(id) == Some(&n));
+        if mine_is_newer && are_like_it > 1 && has_waited() {
+            return true;
+        }
         // Nobody saw these being played on another version, and they look like one of
         // several that were the newest then: they are taken for that one, whatever they
         // go on from, and it stays open all the same.
@@ -1969,7 +2010,6 @@ impl Model {
             }
         }
         let old = std::mem::replace(&mut self.cloud, cloud);
-        self.are_in_step(&old);
         for (id, n) in came {
             if let Some(node) = self.is_taken_for_played(&id, &old) {
                 self.by_hand.remove(&node);
@@ -1978,24 +2018,6 @@ impl Model {
             self.came_to_the_cloud(&old, &id, n);
         }
         (old, new)
-    }
-
-    /// What comes to the cloud with the saves of a version that is newest is in step
-    /// with that one, whoever played it: all that is in the one is in the other. It
-    /// goes on from that then, and so does what is played on from it.
-    fn are_in_step(&mut self, old: &BTreeMap<String, Version>) {
-        let mut there = old.clone();
-        let mut came: Vec<(&String, &Version)> = self.cloud.iter().filter(|(path, v)| !old.contains_key(*path) && !v.entry.is_side()).collect();
-        came.sort_by_key(|(_, v)| &v.entry.id);
-        let mut like: Vec<(Node, Node)> = Vec::new();
-        for (path, v) in came {
-            let lines = lines_in(&there);
-            let newest = lines.iter().flat_map(|(all, heads)| heads.iter().map(|&h| all[h])).filter(|newest| newest.line == v.line && newest.here == v.here);
-            let both = newest.filter_map(|newest| Some((self.versions.get(&v.entry.id)?.clone(), self.versions.get(&newest.entry.id)?.clone())));
-            like.extend(both.filter(|(node, newest)| !self.goes_on(newest, node)));
-            there.insert(path.clone(), v.clone());
-        }
-        like.into_iter().for_each(|(node, newest)| self.note(&node, [newest]));
     }
 
     /// To Ludonimbus a save that is made again is the same save: what was
@@ -2161,7 +2183,7 @@ impl Model {
             if contents(&mine) == contents(&theirs) && !before && had.len() == 1 {
                 return wrong(Rule::Question, format!("{name} is asked to choose between {mine} and {theirs}, which are the same"));
             }
-            if let Some((newer, older)) = self.one_way(n, &mine, at.as_ref(), shown).filter(|(newer, _)| !self.may_ask(n, shown, **newer == mine) && !before) {
+            if let Some((newer, older)) = self.one_way(n, &mine, at.as_ref(), shown).filter(|both| !self.may_ask(n, shown, *both, *both.0 == mine) && !before) {
                 return wrong(Rule::Question, format!("{name} is asked to choose between {mine} and {theirs}, and {newer} goes on from {older}"));
             }
             // They are told when nothing came of it: the cloud's can't come
@@ -2362,7 +2384,8 @@ impl Model {
                     back |= contents(theirs) == save || self.goes_on(&self.newest_of(save), theirs);
                     chosen.push(Here::One(contents(theirs).to_string()));
                 }
-                let newer = |of: &str| self.from.keys().chain([save]).filter(|k| contents(k) == save).any(|s| self.may_replace(n, s, of));
+                let goes_on = |s: &str, of: &str| self.may_replace(n, s, of) || self.as_it_synced(n, of).is_some_and(|at| self.goes_on(s, at));
+                let newer = |of: &str| self.from.keys().chain([save]).filter(|k| contents(k) == save).any(|s| goes_on(s, of));
                 if let Some(mine) = mine.iter().find(|m| !back && !newer(m)) {
                     let rule = self.broken(&self.on[n].at, &[save], Rule::Replaced);
                     return wrong(rule, format!("{name} had {mine} and has {now}, which doesn't go on from it"));
@@ -2835,7 +2858,7 @@ impl Model {
         let page_says = |what: String| format!("{name}'s page says {:?} and shows {}: {what}", page.status, shown.map_or("nothing", |s| s));
         let says = |what: String| wrong(Rule::Page, page_says(what));
         let in_cloud = |id: &String| self.cloud.values().any(|v| v.entry.id == *id);
-        let may_ask = |newer: &Node| page.head.as_ref().is_some_and(|h| self.may_ask(n, &h.id, Some(newer) == mine));
+        let may_ask = |both: (&Node, &Node)| page.head.as_ref().is_some_and(|h| self.may_ask(n, &h.id, both, Some(both.0) == mine));
         if let Some(who) = &page.older_app {
             return says(format!("{who} has an older Ludonimbus, and they all have the same"));
         }
@@ -2860,7 +2883,9 @@ impl Model {
             {
                 Ok(())
             }
-            (Status::CloudNewer, Some(mine), Some(shown)) if !self.goes_on(shown, mine) && !self.may_replace(n, shown, mine) => {
+            (Status::CloudNewer, Some(mine), Some(shown))
+                if !self.goes_on(shown, mine) && !self.may_replace(n, shown, mine) && !self.as_it_synced(n, mine).is_some_and(|at| self.goes_on(shown, at)) =>
+            {
                 says(format!("it has {mine}, which that doesn't go on from"))
             }
             // Of a game Steam keeps it only says what isn't in the cloud yet:
@@ -2889,7 +2914,7 @@ impl Model {
             }
             (Status::Conflict, ..) => {
                 let id = page.head.as_ref().map(|h| h.id.as_str()).unwrap_or_default();
-                match mine.and_then(|mine| self.one_way(n, mine, on.at.as_ref(), id)).filter(|(newer, _)| !may_ask(newer)) {
+                match mine.and_then(|mine| self.one_way(n, mine, on.at.as_ref(), id)).filter(|both| !may_ask(*both)) {
                     Some((newer, older)) => wrong(Rule::Question, format!("{name}'s page sets {newer} against {older}, which it goes on from")),
                     None => self.look_at_what_it_says(n, &on.here, mine, id, page.who_changed),
                 }

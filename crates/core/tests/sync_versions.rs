@@ -15,6 +15,7 @@ use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::v2::GameRecord;
 use ludonimbus_core::cloud::Cloud;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry, StoreLink, StoreMode};
+use ludonimbus_core::played::Sitting;
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::state;
 use ludonimbus_core::switch::{self, SaveKind};
@@ -384,6 +385,7 @@ fn versions_sync_with_each_other() {
     before_the_first_sync(&tmp.path().join("4"));
     stores(&tmp.path().join("5"));
     beside_steam_cloud(&tmp.path().join("6"));
+    slept_beside_another_version(&tmp.path().join("6b"));
     one_name_for_two_versions(&tmp.path().join("7"));
     held_back_on_the_way(&tmp.path().join("8"));
     played_on_the_way(&tmp.path().join("9"));
@@ -481,13 +483,15 @@ fn emulators(root: &Path) {
     assert!(matches!(out, Outcome::Conflict { .. }), "{out:?}");
     uploaded(r1.sync_as(Resolution::UseLocal(None), Trigger::SyncNow));
 
-    // On again: the save here is one that line already had, so the newest
-    // one is simply taken. Off with nobody else on its own line in between:
-    // it goes on there from what it has, and nothing is asked.
+    // On again: it comes to that line anew, and its save isn't the newest there, so
+    // it is asked. Off with nobody else on its own line in between: it goes on there
+    // from what it has, and nothing is asked.
     pulled(e1.sync());
     e1.play("eden 6");
     uploaded(e1.sync());
-    pulled(r1.turn("emu:eden", true).unwrap());
+    asked(r1.turn("emu:eden", true).unwrap());
+    assert_eq!(r1.read(), "ryujinx 5");
+    pulled(r1.sync_as(Resolution::UseCloud(None), Trigger::SyncNow));
     assert_eq!(r1.read(), "eden 6");
     r1.play("ryujinx 7");
     uploaded(r1.sync());
@@ -607,9 +611,9 @@ fn a_player_of_a_switch(root: &Path) {
     assert_eq!([&e2, &r1].map(|d| d.read()), ["switch 4"; 2]);
     assert_eq!((r1.line(), r1.line() == ann.line()), (e2.line(), false));
 
-    // Back on its own line Ryujinx goes on from there: it was at the newest version
-    // when it left, and what it has came after that, over two other lines.
-    uploaded(r1.turn("emu:eden", false).unwrap());
+    // Back on its own line Ryujinx is asked again: nobody has chosen yet whether what it
+    // has is to stay.
+    asked(r1.turn("emu:eden", false).unwrap());
     assert!(![ann.line(), e2.line()].contains(&r1.line()));
     assert_eq!(r1.read(), "switch 4");
 }
@@ -785,6 +789,53 @@ fn beside_steam_cloud(root: &Path) {
     in_step(g1.sync());
 }
 
+/// S1 was given back to Steam Cloud while it is on one line with Epic's version. The user
+/// of that goes back to what S1 is at, which makes it the newest again, and S1 is played on
+/// from there. No other device leaves its saves to Steam. Where S1 slept in the middle of
+/// it, somebody is asked all the same: Steam knows nothing of what was chosen on G1.
+fn slept_beside_another_version(root: &Path) {
+    for (slept, waits) in [(true, false), (true, true), (false, false), (false, true)] {
+        println!("--- slept {slept}, waits {waits}");
+        let (root, store) = (root.join(format!("{slept} {waits}")), Logged::default());
+        let s1 = Device::new(&root, &store, "S1", "tale", In::Steam);
+        s1.play("1");
+        uploaded(s1.sync());
+        let g1 = Device::new(&root, &store, "G1", "tale-epic", In::Epic);
+        g1.play("epic 1");
+        uploaded(g1.sync());
+        asked(s1.turn("pc:epic", true).unwrap());
+        let first = uploaded(s1.sync_as(Resolution::UseLocal(None), Trigger::SyncNow));
+        pulled(g1.sync());
+        s1.change(|c| c.games[0].store = Some(StoreLink { account: "1".into(), appid: 4_000_000_009, mode: StoreMode::Backup, ..Default::default() }));
+        g1.play("2");
+        uploaded(g1.sync());
+        uploaded(sync::restore(&g1.ctx(), &g1.entry(), &first).unwrap());
+
+        let mut sitting = Sitting::new(chrono::Utc::now());
+        s1.activate();
+        sync::note_start(&s1.entry(), sitting.since);
+        s1.play("3");
+        sitting.slept(std::time::Duration::from_secs(if slept { 3600 } else { 0 }));
+        sync::note_end(&s1.entry(), &sitting);
+        if waits {
+            pause::pause().unwrap();
+            assert!(matches!(s1.sync_as(Resolution::Auto, Trigger::AutoExit), Outcome::Queued { .. }));
+            pause::resume().unwrap();
+            in_step(s1.sync());
+        } else {
+            uploaded(s1.sync());
+        }
+        if slept {
+            asked(g1.launch());
+            assert_eq!(g1.read(), "1");
+            pulled(g1.sync_as(Resolution::UseCloud(None), Trigger::PreLaunch));
+        } else {
+            pulled(g1.launch());
+        }
+        assert_eq!(g1.read(), "3");
+    }
+}
+
 /// Two devices named theirs the same before either saw the cloud: still two
 /// versions, and each has a line of its own when that is wanted.
 fn one_name_for_two_versions(root: &Path) {
@@ -949,12 +1000,12 @@ fn back_on_one_line(root: &Path) -> (Device, Device, Device, Device) {
 }
 
 /// Off on a device of which nothing says that what it has came after the newest
-/// version of the line it goes back to: the user began the game anew there, it first
-/// synced when the two were on, or somebody went on there since. So they are asked
-/// there as well, and until they answer the other devices keep what they have: R3,
-/// still on that line, and R4, on the line this one leaves. What did come after it
-/// goes up there without a question: R1 was at that version when the two were turned
-/// on.
+/// version of the line it goes back to: the user began the game anew there or only
+/// played on, it first synced when the two were on, or somebody went on there since. So
+/// they are asked there as well, and until they answer the other devices keep what they
+/// have: R3, still on that line, and R4, on the line this one leaves. A version of the
+/// line they leave, with nothing left to choose, goes up there without a question: R1 was
+/// at the newest version there when the two were turned on.
 fn off_before_the_answer(root: &Path) {
     let begun = ["begun anew", "begun anew, waits"];
     let on_r1 = ["took it", "played on", "took it, R3 played on"];
@@ -997,7 +1048,7 @@ fn off_before_the_answer(root: &Path) {
         let (has, there) = (here.read(), r3.read());
         let out = here.turn("emu:eden", false).unwrap();
         assert_eq!((here.line(), here.read()), (r3.line(), has.clone()), "{before}");
-        if ["took it", "played on"].contains(&before) {
+        if before == "took it" {
             assert!(matches!(out, Outcome::Uploaded { .. }), "{before}: {out:?}");
             // R4 was no further than R1 on the line they leave.
             assert!(matches!(r4.later(), Outcome::UpToDate | Outcome::Pulled { .. }), "{before}");
@@ -1032,18 +1083,26 @@ fn off_for_the_first_time(root: &Path) {
     assert_eq!(e1.read(), "day 1");
 }
 
-/// R2 turned the two off, was asked and kept what the line has. That is the version
-/// R1 was at when it left the line, and still the newest one. But R2 gave up for it
-/// what R1 has, so R1 is asked when it comes back too, instead of putting that over it.
+/// R2 turned the two off, was asked and took what the line has. That is the very version
+/// R1 was at when it left the line, and nothing else is newest there: R1 goes on from it
+/// when it comes back, and is not asked. What R2 took stays in the history.
 fn chosen_there_since(root: &Path) {
     let (_, r1, r2, r3) = back_on_one_line(root);
     pulled(r2.launch());
     asked(r2.turn("emu:eden", false).unwrap());
+    let newest = || {
+        let all = r3.ctx().cloud().unwrap().list_snapshots(&r3.key).unwrap();
+        all.into_iter().filter(|v| v.head).map(|v| v.id).collect::<Vec<_>>()
+    };
+    let left_at = newest();
     pulled(r2.sync_as(Resolution::UseCloud(None), Trigger::SyncNow));
-    asked(r1.later());
+    assert_eq!((newest(), left_at.len()), (left_at.clone(), 1), "nothing new came to the cloud");
+    uploaded(r1.later());
     assert_eq!([&r1, &r2, &r3].map(|d| d.read()), ["eden 2", "ryujinx 2", "ryujinx 2"]);
-    in_step(r3.sync());
-    uploaded(r1.sync_as(Resolution::UseLocal(None), Trigger::SyncNow));
-    pulled(r2.sync());
-    assert_eq!((r2.line(), r2.read()), (r1.line(), "eden 2".to_string()));
+    for other in [&r2, &r3] {
+        pulled(other.sync());
+        assert_eq!((other.line(), other.read()), (r1.line(), "eden 2".to_string()));
+    }
+    let there = r3.ctx().cloud().unwrap().list_snapshots(&r3.key).unwrap();
+    assert!(there.iter().any(|v| v.id == left_at[0] && !v.head));
 }

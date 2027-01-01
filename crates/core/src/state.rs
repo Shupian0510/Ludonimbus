@@ -2,8 +2,7 @@
 
 use crate::cloud::decide::{Base, WhoChanged};
 use crate::cloud::known::Known;
-use crate::cloud::lineage::{LeftAt, There};
-use crate::sync::Came;
+use crate::cloud::lineage::LeftAt;
 use crate::vv::Vv;
 use crate::{lockfile::FileLock, moment, paths, util};
 use anyhow::Result;
@@ -143,20 +142,6 @@ pub struct GameState {
     pub last_synced_by: String,
     #[serde(skip_serializing_if = "Known::is_empty")]
     pub last_synced_knows: Known,
-    /// What there was in the line when the saves here were last what this device
-    /// synced last. None of that can be what is played here from then on, brought
-    /// to another device without Ludonimbus (`cloud::lineage`).
-    #[serde(skip_serializing_if = "There::is_unknown")]
-    pub there: There,
-    /// What there had been before the last progress this device made a version of,
-    /// and that version, where the game is from Steam. Steam Cloud doesn't bring
-    /// any of that here by itself any more: what was played here is newer to it
-    /// ([`LineView::is_over_news`](crate::cloud::line::LineView::is_over_news)).
-    /// Empty once other saves took the place of that progress (the user went
-    /// back, or took the cloud's): those may be what Steam had here before, and
-    /// it brings the newer ones again.
-    #[serde(skip_serializing_if = "There::is_unknown")]
-    pub past: There,
     /// What all the newest versions together had in them when the user last answered
     /// here whose saves are to stay, and there were several. They are asked about one
     /// after the other: what came of that answer was made after every one of them,
@@ -166,10 +151,6 @@ pub struct GameState {
     /// What was seen of the last session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watched: Option<Watched>,
-    /// What is known of how the saves here came to be, until nobody has to be asked
-    /// any more whose are to stay, these or the line's (`sync::own`).
-    #[serde(skip_serializing_if = "Came::is_unknown")]
-    pub came: Came,
     /// What is saved here since begins anew: it doesn't go on from the version this
     /// device synced last ([`GameState::base`]), and nobody has chosen yet. This device
     /// has synced that one all the same, and every other question about it is answered
@@ -313,10 +294,6 @@ pub struct Watched {
     /// ([`crate::snapshot::LocalState::unseen`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<String>,
-    /// The content of the last version of its progress that this device put beside
-    /// the history since (`sync::own`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kept: Option<String>,
     /// The content it left. `None` while it goes on, and for good when nobody
     /// saw it end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -359,8 +336,8 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-/// What a device synced last, for a version it makes that doesn't go on from that
-/// ([`GameState::synced`]).
+/// What the saves here stand to, as far as this device noted it, for a version it makes
+/// that doesn't go on from that ([`GameState::synced`]).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Synced {
@@ -369,15 +346,15 @@ pub struct Synced {
     pub vv: Vv,
     pub device: Option<String>,
     pub at: Option<DateTime<Utc>>,
+    /// [`GameState::anew`].
+    pub anew: bool,
 }
 
 impl GameState {
     /// What stays of a game that leaves the library, for when it is added again: how
-    /// far this device counted its own versions of it, and what is known of the saves
-    /// that stay where they are.
+    /// far this device counted its own versions of it.
     pub fn once_removed(self) -> Option<GameState> {
-        let (counter, came) = (self.counter, self.came);
-        (counter > 0 || !came.is_unknown()).then(|| GameState { counter, came, ..GameState::default() })
+        (self.counter > 0).then(|| GameState { counter: self.counter, ..GameState::default() })
     }
 
     /// What this device synced last.
@@ -388,6 +365,7 @@ impl GameState {
             vv: self.last_synced_vv.clone(),
             device: self.last_synced_device.clone(),
             at: self.last_sync_at,
+            anew: self.anew,
         }
     }
 
@@ -396,6 +374,7 @@ impl GameState {
         (self.last_synced_by, self.last_synced_knows) = Default::default();
         (self.last_synced_id, self.last_synced_hash, self.last_synced_vv) = (to.id, to.hash, to.vv);
         (self.last_synced_device, self.last_sync_at) = (to.device, to.at);
+        self.anew = to.anew;
     }
 
     /// What the saves here go on from, for all that is known: what this device synced
@@ -421,9 +400,8 @@ impl GameState {
         self.counter = self.counter.max(n);
     }
 
-    /// The highest count of this device whose version went up, or that stands
-    /// for saves given up here ([`GameState::count_given_up`]). The others may
-    /// be nobody's: a version can be put aside before it goes up. 1.1.1 and
+    /// The highest count of this device whose version went up, if any. The
+    /// others may be nobody's: a version can be put aside before it goes up. 1.1.1 and
     /// older didn't tell the two apart; from a state of theirs every one used
     /// so far counts as gone up, so that a new version doesn't claim to have
     /// more of this device's in it than it does.
@@ -434,18 +412,6 @@ impl GameState {
     /// The version with the count `n` went up.
     pub fn note_went_up(&mut self, n: u64) {
         self.published = Some(self.went_up().max(n));
-    }
-
-    /// The user gives up saves here that no version has, and nobody can tell
-    /// whose they were: they take this device's next count, after `last`, the
-    /// highest in the line. The versions made here from now on take the place of
-    /// that one, too, so that whoever played those saves and hasn't uploaded them
-    /// is asked (`cloud::lineage`). Returns it.
-    pub fn count_given_up(&mut self, last: u64) -> u64 {
-        let n = self.counter.max(last) + 1;
-        self.use_count(n);
-        self.note_went_up(n);
-        n
     }
 
     /// The files of the version this device is at that are not among the
@@ -579,28 +545,15 @@ mod tests {
         assert_eq!((new.published, new.went_up()), (Some(0), 0));
         let read: GameState = serde_json::from_value(serde_json::to_value(&new).unwrap()).unwrap();
         assert_eq!((read.counter, read.published), (1, Some(0)));
-
-        // Saves that are given up here and in no version take the next count after this
-        // device's own and after what the line has of it. It never goes up again for
-        // anything else.
-        let mut g = GameState { counter: 3, published: Some(2), ..GameState::default() };
-        assert_eq!((g.count_given_up(1), g.counter, g.went_up()), (4, 4, 4));
-        assert_eq!((g.count_given_up(9), g.counter, g.went_up()), (10, 10, 10));
     }
 
-    /// A game is taken out of the library while nobody has settled whose saves are to
-    /// stay, and added again. Its saves are where they were.
+    /// A game is taken out of the library, and added again.
     #[test]
     fn what_stays_of_a_game_that_leaves_the_library() {
         let at_one = GameState { last_synced_id: Some("a1".into()), last_synced_hash: Some("a1".into()), ..GameState::default() };
         assert!(at_one.clone().once_removed().is_none());
         let counted = GameState { counter: 3, ..at_one }.once_removed().unwrap();
-        assert_eq!((counted.counter, counted.last_synced_id, counted.came), (3, None, Came::default()));
-
-        let begun: Came = serde_json::from_value(serde_json::json!({ "own": "begun", "kept": ["a2"] })).unwrap();
-        let own = GameState { came: begun.clone(), last_synced_id: Some("a2".into()), ..GameState::default() };
-        let left = own.once_removed().unwrap();
-        assert_eq!((left.last_synced_id, left.came), (None, begun));
+        assert_eq!((counted.counter, counted.last_synced_id), (3, None));
     }
 
     #[test]

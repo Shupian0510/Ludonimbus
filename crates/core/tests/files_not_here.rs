@@ -1530,3 +1530,66 @@ fn what_is_not_here_never_goes_back_to_before_a_change() {
         assert_eq!(a.read("profile/user.dat").as_deref(), Some("new"), "{case}");
     }
 }
+
+/// Offline and watched, this device writes `saves` where it is at.
+fn played_offline(store: &Shared, on: &Device, saves: &str) {
+    store.down(true);
+    let (entry, since) = (on.ctx().game(KEY).unwrap(), chrono::Utc::now());
+    sync::note_start(&entry, since);
+    on.write("save/slot1.sav", saves);
+    sync::note_end(&entry, &ludonimbus_core::played::Sitting::new(since));
+    assert!(matches!(on.background(), Outcome::Queued { .. }));
+    store.down(false);
+}
+
+/// What was played on from a version goes up over the same saves chosen elsewhere, without a
+/// question. Not when D's other folder went along with the version H made of them: nobody asked
+/// L's user about that one. Nor when what was played has been in the cloud and was given up there.
+#[test]
+fn only_the_very_version_chosen_is_gone_on_from() {
+    let _turn = take_turn();
+    for swapped in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let (d, h, _first) = two_devices(tmp.path(), &store);
+        h.write("save/slot1.sav", "h2");
+        let h2 = uploaded(h.sync());
+        let l = Device::new(tmp.path(), &store, "L", &BOTH);
+        assert_eq!(pulled(l.sync()), h2);
+
+        // H keeps one of the two save folders. Its user kept what is there over D's.
+        store.down(true);
+        d.write("save/slot1.sav", "d2");
+        if swapped {
+            d.write("profile/user.dat", "p2");
+        }
+        assert!(matches!(d.background(), Outcome::Queued { .. }));
+        store.down(false);
+        d.background();
+        assert!(matches!(h.before_launch(), Outcome::Conflict { .. }));
+        uploaded(h.keep());
+
+        played_offline(&store, &l, "l3");
+        let out = l.background();
+        assert_eq!(matches!(out, Outcome::Conflict { .. }), swapped, "{out:?}");
+    }
+    for deleted in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let (d, _, first) = two_devices(tmp.path(), &store);
+        let l = Device::new(tmp.path(), &store, "L", &BOTH);
+        assert_eq!(pulled(l.sync()), first);
+        played_offline(&store, &l, "l2");
+
+        // The same saves, brought to D by hand. Its user went back, and deleted them.
+        d.write("save/slot1.sav", "l2");
+        let unwanted = uploaded(d.sync());
+        let (ctx, entry) = (d.ctx(), d.ctx().game(KEY).unwrap());
+        uploaded(sync::restore(&ctx, &entry, &first).unwrap());
+        if deleted {
+            sync::delete_snapshot(&ctx, &entry, &unwanted).unwrap();
+        }
+        let out = l.background();
+        assert!(matches!(out, Outcome::Conflict { .. }), "deleted={deleted}: {out:?}");
+    }
+}

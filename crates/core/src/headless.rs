@@ -525,7 +525,7 @@ mod tests {
     }
 
     /// Steam starts a game without the launch wrapper. What the saves were then and what
-    /// the game left is noted here, and what others had made by then: the version made
+    /// the game left is noted here: the version made
     /// after it names the one before, and only what was seen to go on from that takes the
     /// place of another device's copy of it unasked. Not when the end wasn't seen as it
     /// came: Steam may have brought other saves since. It may have brought some for the
@@ -609,26 +609,6 @@ mod tests {
             let made = made();
             assert_eq!(named_by(&made), (slept != Slept::UntilItWasOver).then_some(last), "{slept:?}");
             last = made;
-        }
-
-        // Another device has moved on: that is noted as the game starts, not only at the
-        // sync after it. What is played now is nothing anybody gave up before that.
-        let (b, others) = device(tmp.path(), &mut env, "b", false);
-        assert!(matches!(sync(&b), Outcome::Pulled { .. }));
-        std::fs::write(others.join("slot1.sav"), "2").unwrap();
-        assert!(matches!(sync(&b), Outcome::Uploaded { .. }));
-
-        env.set("LUDONIMBUS_HOME", tmp.path().join("a"));
-        let heard_of = || state::game("g").there.line.get(&b.cfg.device.id);
-        assert_eq!(heard_of(), 0);
-        let mut played = Played::default();
-        for _ in 0..2 {
-            follow(&mut played, &ctx.cfg, &Running::said("1", &[7]), false);
-        }
-        let began = Instant::now();
-        while heard_of() == 0 {
-            assert!(began.elapsed() < Duration::from_secs(20), "not noted what the cloud has");
-            std::thread::sleep(Duration::from_millis(10));
         }
     }
 }

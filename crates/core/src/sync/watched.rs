@@ -10,8 +10,9 @@
 //! - **A copy of what was synced last is the newest version.** The user of
 //!   another device went back to those saves, or chose them between two. What
 //!   is here takes the place of that copy unasked only when it is known to go
-//!   on from the same saves ([`decide::went_on_from`]): they may have vanished
-//!   here and the game begun anew, or others may have come (a memory card).
+//!   on from the same saves ([`decide::goes_on_from_a_copy`]): they may have
+//!   vanished here and the game begun anew, or others may have come (a memory
+//!   card).
 //! - **Steam Cloud keeps the saves.** Steam changes them whenever it likes
 //!   between two sessions, and doesn't say so. The last sync proves nothing
 //!   then, and a version that names it may replace progress it never had
@@ -28,8 +29,10 @@
 //!   since. One in which the device slept, as a handheld does in nearly every
 //!   one, and that went on after it was seen to its end all the same. But
 //!   Steam Cloud can bring what was played on another device meanwhile
-//!   (Dynamic Cloud Sync), so for a game whose saves it keeps that is noted
-//!   ([`Watched::slept`]).
+//!   (Dynamic Cloud Sync). So for a game whose saves it keeps here, and on
+//!   another device too, such a session counts as one that nobody watched
+//!   ([`Watched::slept`]). Without another device too, where the newest version
+//!   is another version's of the game ([`steam_brings`]).
 //!
 //! When it ends, what the game left is noted once, as soon as the game has
 //! finished writing ([`note_end`], [`note_end_soon`]): not at the next sync,
@@ -39,35 +42,26 @@
 //! program does. A version that has to wait for the cloud takes it along
 //! ([`Manifest::saw`]), so that it goes up as it would have at once.
 //!
-//! And what the cloud had while the saves here were nothing new ([`note_there`],
-//! and every sync): what others put there later may stand for what is played
-//! here, given up on another device ([`crate::cloud::lineage`]).
-//!
-//! What was seen says one thing more. Saves that a session left, other than it
-//! found them, are progress of this device's own from then on, whatever they
-//! equal ([`super::own`]). So are saves that are others than when the last session
-//! began, whose end nobody saw. Those that nobody saw come go by what they equal.
-//!
 //! Without all of that nobody can tell. A version of a game that Steam Cloud
 //! keeps names none it went on from then and goes up beside the newest one;
 //! any other goes on top of what was synced last, as ever, and beside a copy
 //! of that. The devices that Ludonimbus syncs ask.
 
-use super::gate::Gate;
-use super::own::{self, Came};
-use super::run::note_there;
-use super::{carry, local_of, log, Ctx};
+use super::queue::made_anew;
+use super::{carry, local_of, log};
 use crate::catchup;
 use crate::cloud::decide::{self, Base, Local};
 use crate::cloud::line::LineView;
-use crate::cloud::v2::Manifest;
+use crate::cloud::lineage::STEAM;
+use crate::cloud::{Cloud, OpenLine};
 use crate::config::{self, AppConfig, CloudConfig, GameEntry};
 use crate::played::Sitting;
-use crate::snapshot::{self, LocalState};
+use crate::snapshot::LocalState;
 use crate::state::{self, GameState, Watched};
 use crate::{paths, process};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, MutexGuard};
@@ -105,38 +99,25 @@ fn id(key: &str) -> Id {
 
 // ------------------------------------------------------------ what is seen
 
-/// What the saves of a game were as a session began ([`note_start`]), for
-/// [`note_there`].
-pub struct AtStart {
-    /// When they were about to be read, by the clock on the wall.
-    pub(super) read_at: DateTime<Utc>,
-    pub(super) saves: LocalState,
-}
-
 /// This process sees `game` run since `since`, and goes on watching it: note
 /// what its saves are. Best before the game writes any; later is no worse
 /// than not at all, as nobody but the game changes them meanwhile. Steam has
 /// finished its own sync by then. No request.
-pub fn note_start(game: &GameEntry, since: DateTime<Utc>) -> Option<AtStart> {
+pub fn note_start(game: &GameEntry, since: DateTime<Utc>) {
     if !asked_for(game) {
-        return None;
+        return;
     }
-    let read_at = Utc::now();
-    let read = || {
+    let noted = || {
         // What was seen of an earlier session says nothing about this one, not
         // even when these saves can't be read.
-        let last = began(&game.key, since, None)?;
-        let saves = snapshot::local_state(game)?;
-        let local = carry::with_carried(None, game, None, false, saves.clone())?;
+        began(&game.key, since, None)?;
+        let local = carry::local_here(None, game, None, false)?;
         if !local.is_empty() {
-            state::update_game(&game.key, |g| {
-                g.came = own::known(g, last.as_ref(), &local.hash);
-                note_before(g, since, &local);
-            })?;
+            state::update_game(&game.key, |g| note_before(g, since, &local))?;
         }
-        Ok(AtStart { read_at, saves })
+        Ok(())
     };
-    read().map_err(|e: anyhow::Error| log(format!("{}: can't note what the saves are as the game starts: {e:#}", game.key))).ok()
+    noted().unwrap_or_else(|e: anyhow::Error| log(format!("{}: can't note what the saves are as the game starts: {e:#}", game.key)));
 }
 
 /// [`note_start`] right after a sync that read them: the saves are `saves`
@@ -151,15 +132,10 @@ pub fn note_start_as(game: &GameEntry, since: DateTime<Utc>, saves: &str) {
 }
 
 /// [`note_start`] in the background, for a game that wasn't started by whoever
-/// calls this, and then what the cloud has ([`note_there`]).
-pub fn note_start_soon(cfg: &AppConfig, game: &GameEntry, since: DateTime<Utc>) {
-    let (cfg, game) = (cfg.clone(), game.clone());
-    std::thread::spawn(move || {
-        let at_start = note_start(&game, since);
-        if let Err(e) = note_there(&Ctx::from_config(cfg), &game, at_start, &Gate::default()) {
-            log(format!("{}: can't note what the cloud has as the game starts: {e:#}", game.key));
-        }
-    });
+/// calls this.
+pub fn note_start_soon(_cfg: &AppConfig, game: &GameEntry, since: DateTime<Utc>) {
+    let game = game.clone();
+    std::thread::spawn(move || note_start(&game, since));
 }
 
 /// Whether anybody will ask what a session of `game` went on from: this device
@@ -169,18 +145,10 @@ fn asked_for(game: &GameEntry) -> bool {
 }
 
 /// The session that began at `since` is watched from here on. Its saves were
-/// `before`, when that is known already. What was noted of the one before it.
-fn began(key: &str, since: DateTime<Utc>, before: Option<String>) -> Result<Option<Watched>> {
+/// `before`, when that is known already.
+fn began(key: &str, since: DateTime<Utc>, before: Option<String>) -> Result<()> {
     watching().insert(id(key), Session { since, slept: false, ended: false });
-    let mut last = None;
-    state::update_game(key, |g| {
-        last = g.watched.take();
-        if let Some(here) = &before {
-            g.came = own::known(g, last.as_ref(), here);
-        }
-        g.watched = Some(Watched { since, before, missing: Vec::new(), kept: None, after: None, slept: false });
-    })?;
-    Ok(last)
+    state::update_game(key, |g| g.watched = Some(Watched { since, before, missing: Vec::new(), after: None, slept: false }))
 }
 
 /// The saves were `local` as the session began that began at `since`. When they
@@ -258,11 +226,7 @@ impl Ended {
         }
         let noted = carry::local_here(None, &self.game, None, false).and_then(|local| {
             state::update_game(key, |g| {
-                if !is_this(g) {
-                    return;
-                }
-                g.came = own::left_by(g, &local.hash, self.slept);
-                if let Some(w) = &mut g.watched {
+                if let Some(w) = g.watched.as_mut().filter(|w| w.since == self.since && w.after.is_none()) {
                     w.after = Some(local.hash.clone());
                     w.slept = self.slept;
                 }
@@ -271,16 +235,6 @@ impl Ended {
         if let Err(e) = noted {
             log(format!("{key}: can't note what the game left: {e:#}"));
         }
-    }
-}
-
-/// This device put version `m` of the saves here beside the history. What was seen
-/// up to now of the session that made them is told with that.
-pub(super) fn note_beside(g: &mut GameState, m: &Manifest) {
-    g.came = own::known(g, g.watched.as_ref(), &m.content_hash);
-    g.came.keep(&m.id);
-    if let Some(w) = g.watched.as_mut() {
-        w.kept = Some(m.content_hash.clone());
     }
 }
 
@@ -316,7 +270,7 @@ pub(crate) fn taken_over(game: &GameEntry) -> Result<()> {
     }
     wait_for_note(game);
     let st = state::game(&game.key);
-    let as_synced = |local: LocalState| !local.is_empty() && matches!(went_on_from(game, &st, &local), From::LastSync);
+    let as_synced = |local: LocalState| !local.is_empty() && matches!(went_on_from(game, &st, &local, &|| true), From::LastSync);
     let settled = carry::local_here(None, game, None, false).is_ok_and(as_synced);
     state::update_game(&game.key, |g| g.was_steams = !settled)
 }
@@ -335,18 +289,43 @@ enum From {
 }
 
 /// What the saves here (`local`) went on from. Writes nothing: the page asks
-/// too.
-fn went_on_from(game: &GameEntry, st: &GameState, local: &LocalState) -> From {
+/// too. `brings`: [`steam_brings`].
+fn went_on_from(game: &GameEntry, st: &GameState, local: &LocalState, brings: &dyn Fn() -> bool) -> From {
     let as_synced = local_of(local, st).base.is_some_and(|b| b.content_hash == local.hash);
     if !steams(game, st) || local.is_empty() || as_synced {
         return From::LastSync;
     }
-    seen_from(game, st, local).map_or(From::Unknown, |seen| From::Seen(seen.before))
+    seen_from(game, st, local, brings).filter(|seen| !seen.slept).map_or(From::Unknown, |seen| From::Seen(seen.before))
 }
 
 /// Whether Steam Cloud keeps the saves here, or did when they were made.
-pub(super) fn steams(game: &GameEntry, st: &GameState) -> bool {
+fn steams(game: &GameEntry, st: &GameState) -> bool {
     game.backup_only() || st.was_steams
+}
+
+/// Whether a session of the game on `line` counts as one that nobody watched when this
+/// device slept in the middle of it, where Steam Cloud keeps the saves ([`Seen::slept`]).
+///
+/// It does where another version of the game made the newest one there, or nobody can tell
+/// which did: Steam knows nothing of what was chosen with that, and may put in just what
+/// was given up for it. Else only where Steam may have brought another device's: one more
+/// leaves its saves to Steam Cloud, by its record. A record of 1.1.1 or older doesn't say,
+/// and counts as that; so does what can't be read now. Asks the cloud, once, and only who
+/// needs to know.
+pub(super) fn steam_brings<'a>(cloud: &'a Cloud, line: &OpenLine) -> impl Fn() -> bool + 'a {
+    let (place, answer) = (line.place.clone(), OnceCell::new());
+    let is_another_versions = line.view.usable().head_entries().any(|h| h.platform != STEAM);
+    move || {
+        *answer.get_or_init(|| {
+            if is_another_versions {
+                return true;
+            }
+            let Ok(devices) = cloud.list_devices() else { return true };
+            let others = devices.iter().filter(|d| d.id != cloud.device_id()).flat_map(|d| &d.installs);
+            let mut of_this = others.filter(|i| i.game == place.game || place.dirs.contains(&i.dir));
+            of_this.any(|i| i.backup_only || (i.def.is_none() && ["", "pc:steam"].contains(&i.platform.as_str())))
+        })
+    }
 }
 
 /// What was seen of the session that left the saves here as they are, or that
@@ -365,17 +344,7 @@ pub(super) struct Seen {
 /// Saves of which some were missing as it began count as what this device was at:
 /// those go along with what is here ([`super::carry`]). Not once their folder is
 /// back, as the game may have begun anew in it.
-///
-/// What was seen as a session began says nothing where Steam Cloud keeps the
-/// saves, the device slept since, and it was at a version that was chosen over
-/// what others played after this device did ([`There::over_news`]): Steam may
-/// have put that very progress back meanwhile, for the game to go on with. Nor
-/// where nobody has looked whether that is so. When it began with other saves
-/// than this device was at, that is looked at once it is known which version
-/// has them ([`decide::seen_as`]).
-///
-/// [`There::over_news`]: crate::cloud::lineage::There::over_news
-fn seen_from(game: &GameEntry, st: &GameState, local: &LocalState) -> Option<Seen> {
+fn seen_from(game: &GameEntry, st: &GameState, local: &LocalState, brings: &dyn Fn() -> bool) -> Option<Seen> {
     let seen = st.watched.as_ref().filter(|w| w.missing.iter().all(|f| local.unseen.contains(f)))?;
     let slept = match &seen.after {
         // Noted once: anything else that is here now isn't from the game.
@@ -386,60 +355,38 @@ fn seen_from(game: &GameEntry, st: &GameState, local: &LocalState) -> Option<See
             here.max(there)
         }
     };
-    let (before, slept) = (seen.before.clone()?, slept? && steams(game, st));
-    let nobody_can_tell = slept && st.base().is_some_and(|b| b.content_hash == before) && st.there.over_news != Some(false);
-    (!nobody_can_tell).then_some(Seen { before, slept })
+    Some(Seen { before: seen.before.clone()?, slept: slept? && steams(game, st) && brings() })
 }
 
-/// [`local_of`] for a sync of `game` with the line in `view` on `device`: its base
-/// is what the saves here went on from, and whether that was seen.
-pub(super) fn local_in(device: &str, game: &GameEntry, local: &LocalState, st: &GameState, view: &LineView) -> Local {
+/// [`local_of`] for a sync of `game` with the line in `view`: its base is what the
+/// saves here went on from, and whether that was seen. `brings`: [`steam_brings`].
+pub(super) fn local_in(game: &GameEntry, local: &LocalState, st: &GameState, view: &LineView, brings: &dyn Fn() -> bool) -> Local {
     let mut loc = local_of(local, st);
-    // A version of 0.6 has its vector only from the line.
-    if let Some(s) = loc.base.as_ref().and_then(|b| view.get(&b.id)).filter(|_| loc.there.line.is_empty()) {
-        loc.there.line = s.vv.clone();
-    }
-    let seen = seen_from(game, st, local);
-    loc.slept = seen.as_ref().is_some_and(|seen| seen.slept);
     let was_at_one = loc.base.is_some();
-    match went_on_from(game, st, local) {
+    match went_on_from(game, st, local, brings) {
         From::LastSync => {}
         // Nothing was played: they are what Steam brought, or what was played
         // before and nobody saw.
         From::Seen(hash) if hash == local.hash => loc.base = None,
         From::Seen(hash) => {
             let last = loc.base.take().filter(|b| b.content_hash == hash);
-            loc.base = last.or_else(|| decide::seen_as(&hash, &loc, &st.past, view).map(|s| Base::of(s, view)));
+            loc.base = last.or_else(|| decide::seen_as(&hash, &local.hash, view).map(|s| Base::of(s, view)));
         }
         From::Unknown => loc.base = None,
     }
+    loc.anew &= loc.base.is_none();
+    loc.anew |= made_anew(&game.key, st, view);
     loc.maybe_steams = was_at_one && loc.base.is_none() && !game.backup_only();
-    let mut came = own::known(st, st.watched.as_ref(), &local.hash);
-    // Exactly a newest version, and not what was synced last: somebody put
-    // it here (a card that came back, files copied by hand), where nobody saw it
-    // being played. It didn't go on from the other one, and which one it is, is
-    // told by what is in it. That it is to stay, of several, nobody has said.
-    let usable = view.usable();
-    let put_here = |b: &Base| b.content_hash != local.hash && usable.head_entries().any(|h| h.content_hash == local.hash);
-    if !came.is_made_here() && loc.base.as_ref().is_some_and(put_here) {
-        loc.base = None;
-        let is_one_of_several = usable.head_entries().any(|h| h.content_hash != local.hash);
-        came = if is_one_of_several && !game.backup_only() { Came::unseen() } else { Came::default() };
-    }
-    loc.watched = loc.base.as_ref().is_some_and(|b| seen.is_some_and(|seen| seen.before == b.content_hash));
-    loc.own = came.own();
-    let is_these = |id: &&String| loc.base.as_ref().is_some_and(|b| b.id == **id) || view.get(id).is_some_and(|s| s.content_hash == local.hash);
-    loc.kept = match loc.own {
-        Some(_) => came.kept().iter().filter(is_these).cloned().collect(),
-        None => view.kept_by(device, &local.hash),
-    };
+    let seen = seen_from(game, st, local, brings);
+    loc.slept = seen.as_ref().is_some_and(|seen| seen.slept);
+    loc.watched = !loc.slept && loc.base.as_ref().is_some_and(|b| seen.is_some_and(|seen| seen.before == b.content_hash));
     loc
 }
 
 /// What the saves here went on from while the line can't be read, for a
-/// version that waits in the queue.
+/// version that waits in the queue. Nor then can anybody tell what Steam brought.
 pub(super) fn base_unread(game: &GameEntry, st: &GameState, local: &LocalState) -> Option<Base> {
-    match went_on_from(game, st, local) {
+    match went_on_from(game, st, local, &|| true) {
         From::LastSync => st.base(),
         From::Seen(hash) => st.base().filter(|b| b.content_hash == hash),
         From::Unknown => None,
@@ -448,10 +395,9 @@ pub(super) fn base_unread(game: &GameEntry, st: &GameState, local: &LocalState) 
 
 /// The version this device is at, when the saves here (of `key`, which is
 /// `game` where the caller has it) are others by now and only likely to go on
-/// from it: nobody saw that they do. Or when they do, and may be what was
-/// `given_up` elsewhere. Saves that can't be read now count as that. Reads
-/// them.
-pub(super) fn left_unseen(key: &str, game: Option<&GameEntry>, given_up: &dyn Fn(&Local) -> bool) -> Option<String> {
+/// from it: nobody saw that they do. Or when they do, and the cloud `had` saves with
+/// this content. Saves that can't be read now count as that. Reads them.
+pub(super) fn left_unseen(key: &str, game: Option<&GameEntry>, had: &dyn Fn(&str) -> bool, brings: &dyn Fn() -> bool) -> Option<String> {
     let known = match game {
         Some(_) => None,
         None => config::load().ok()?.game(key).cloned(),
@@ -464,14 +410,13 @@ pub(super) fn left_unseen(key: &str, game: Option<&GameEntry>, given_up: &dyn Fn
     let unseen = local.map_or(true, |local| {
         let at = Some(base.content_hash.as_str());
         let others = !local.is_empty() && at != Some(local.hash.as_str());
-        let seen = seen_from(game, &st, &local);
-        let on_it = match went_on_from(game, &st, &local) {
+        let on_it = match went_on_from(game, &st, &local, brings) {
             From::LastSync => true,
             From::Seen(hash) => at == Some(hash.as_str()),
             From::Unknown => false,
         };
-        let these = Local { slept: seen.as_ref().is_some_and(|seen| seen.slept), ..local_of(&local, &st) };
-        others && on_it && (seen.is_none_or(|seen| Some(seen.before.as_str()) != at) || given_up(&these))
+        let seen = || seen_from(game, &st, &local, brings).is_some_and(|seen| !seen.slept && Some(seen.before.as_str()) == at);
+        others && on_it && (!seen() || had(&local.hash))
     });
     unseen.then_some(base.id)
 }
@@ -479,22 +424,20 @@ pub(super) fn left_unseen(key: &str, game: Option<&GameEntry>, given_up: &dyn Fn
 /// What the saves here were seen to go on from, for a version made of them.
 /// One that names none it went on from, as this device never synced the game,
 /// says so only where Steam Cloud keeps the saves.
+/// Whether another device's may have come while this one slept is left to who has
+/// the line.
 pub(super) fn seen_before(game: &GameEntry, st: &GameState, local: &LocalState, names_one: bool) -> Option<Seen> {
-    match went_on_from(game, st, local) {
+    match went_on_from(game, st, local, &|| true) {
         From::LastSync if !names_one => None,
-        From::LastSync | From::Seen(_) => seen_from(game, st, local),
-        From::Unknown => None,
+        _ => seen_from(game, st, local, &|| true),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{sync, Outcome, Resolution};
     use super::*;
-    use crate::cloud::decide::Own;
-    use crate::cloud::lineage::{self, There};
-    use crate::snapshot::Trigger;
-    use std::time::Instant;
+    use crate::cloud::lineage;
+    use crate::snapshot;
 
     /// A game whose saves Steam Cloud keeps, in a data folder of its own, and
     /// what writes its save.
@@ -525,8 +468,7 @@ mod tests {
         // What was synced as it began stays what it goes on from. What was read is noted of
         // no other one, nor where they were replaced while it is played.
         let since = Utc::now();
-        let began =
-            |since, before: Option<&str>| Some(Watched { since, before: before.map(Into::into), missing: Vec::new(), kept: None, after: None, slept: false });
+        let began = |since, before: Option<&str>| Some(Watched { since, before: before.map(Into::into), missing: Vec::new(), after: None, slept: false });
         let next = since + chrono::Duration::seconds(1);
         for (watched, before) in [(began(since, None), "read"), (began(since, Some("synced")), "synced"), (began(next, None), ""), (None, "")] {
             let mut g = GameState { watched, ..GameState::default() };
@@ -563,7 +505,7 @@ mod tests {
         // Whoever wants to know whether the saves here were watched since the last sync
         // waits for that. When the device goes to sleep before it, nobody knows.
         let ours = GameEntry { store: None, ..game.clone() };
-        let of = |game: &GameEntry| left_unseen("g", Some(game), &|_| false);
+        let of = |game: &GameEntry| left_unseen("g", Some(game), &|_| false, &|| true);
         save("1");
         let synced = here(&ours).hash;
         for finished in [true, false] {
@@ -598,7 +540,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut env = paths::TestEnv::new();
         let (game, save) = kept_by_steam(&mut env, tmp.path());
-        let slept = || seen_from(&game, &state::game("g"), &here(&game)).map(|seen| seen.slept);
+        let slept = || seen_from(&game, &state::game("g"), &here(&game), &|| true).map(|seen| seen.slept);
         let mut sitting = Sitting::new(Utc::now());
         save("1");
         note_start(&game, sitting.since);
@@ -629,51 +571,6 @@ mod tests {
         assert_eq!(slept(), None);
     }
 
-    /// What the cloud has as a game starts counts with the saves it began with, as
-    /// long as nobody can have been given what it writes meanwhile. When the cloud
-    /// takes longer, the game has saved since and nothing is noted.
-    #[test]
-    fn what_the_cloud_has_counts_with_the_saves_a_game_began_with() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut env = paths::TestEnv::new();
-        let (game, save) = kept_by_steam(&mut env, tmp.path());
-        let game = GameEntry { auto_sync: true, ..game };
-        let cloud = tmp.path().join("cloud");
-        std::fs::create_dir(&cloud).unwrap();
-        config::update(|c| {
-            c.cloud = config::CloudConfig::LocalFolder { path: cloud };
-            c.games.push(game.clone());
-            Ok(())
-        })
-        .unwrap();
-        let ctx = Ctx::load().unwrap();
-        save("1");
-        assert!(matches!(sync(&ctx, &game, Resolution::Auto, Trigger::Manual).unwrap(), Outcome::Uploaded { .. }));
-        // This device has looked at nothing yet.
-        let new = || {
-            save("1");
-            state::update_game("g", |g| g.there = There::default()).unwrap();
-        };
-        let noted = || state::game("g").there != There::default();
-        for (seconds, counts) in [(0, true), (120, false)] {
-            new();
-            let at_start = note_start(&game, Utc::now()).unwrap();
-            save("2");
-            let read_at = at_start.read_at - chrono::Duration::seconds(seconds);
-            note_there(&ctx, &game, Some(AtStart { read_at, ..at_start }), &Gate::default()).unwrap();
-            assert_eq!(noted(), counts, "read {seconds} seconds ago");
-        }
-
-        // The background does both.
-        new();
-        note_start_soon(&ctx.cfg, &game, Utc::now());
-        let until = Instant::now() + Duration::from_secs(20);
-        while !noted() {
-            assert!(Instant::now() < until, "nobody looked what the cloud has");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
     /// The saves with this content.
     fn saves(hash: &str) -> LocalState {
         let file = crate::snapshot::LocalFile { logical: "data/slot1.sav".into(), abs: PathBuf::new(), size: 1, mtime: 0 };
@@ -685,140 +582,35 @@ mod tests {
         GameState { last_synced_id: Some(id.into()), last_synced_hash: Some(id.into()), ..GameState::default() }
     }
 
-    /// Of saves nobody saw coming all there is to go by is what they equal. Those a
-    /// session left, other than it found them, are progress of this device's own, also
-    /// while it goes on, whichever version it is at.
+    /// The saves came along to another line as an older version of it: they are that while
+    /// they stay the same, unless the game was begun anew since.
     #[test]
-    fn whether_what_is_here_is_progress_of_its_own() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut env = paths::TestEnv::new();
-        let (game, save) = kept_by_steam(&mut env, tmp.path());
-        let line = lineage::tests::line(&["a1", "b1 on a1"]);
-        let own = || local_in("a", &game, &here(&game), &state::game("g"), &line).own;
-        let session = |st: GameState, found: Option<&str>, left: &str| {
-            state::update_game("g", |g| *g = st).unwrap();
-            let sitting = Sitting::new(Utc::now());
-            match found {
-                Some(found) => {
-                    save(found);
-                    note_start(&game, sitting.since);
-                }
-                // It couldn't be read as it began.
-                None => drop(began("g", sitting.since, None).unwrap()),
-            }
-            save(left);
-            let while_it_goes_on = own();
-            note_end(&game, &sitting);
-            assert_eq!(own(), while_it_goes_on);
-            while_it_goes_on
-        };
-        let (at_none, begun) = (GameState::default, || GameState { came: Came::begun(), ..GameState::default() });
-        for (st, found, left, own) in [
-            (at_none(), Some("1"), "2", Some(Own::Played)),
-            (at_none(), None, "2", Some(Own::Played)),
-            (at_none(), Some("1"), "1", None), // it was only looked at
-            (begun(), Some("1"), "1", Some(Own::Begun)),
-            (begun(), Some("1"), "2", Some(Own::Begun)),
-            (at("a1"), Some("1"), "2", Some(Own::Played)),
-            (at("a1"), None, "2", Some(Own::Played)),
-        ] {
-            assert_eq!(session(st, found, left), own, "from {found:?} to {left}");
-        }
-        // Nobody saw how it ended: the next one begins with what it left.
-        assert_eq!(session(at_none(), Some("1"), "1"), None);
-        note_start(&game, Utc::now());
-        for as_read in [true, false] {
-            note_looked(std::iter::empty());
-            save("2");
-            assert_eq!(own(), Some(Own::Played));
-            let sitting = Sitting::new(Utc::now());
-            match as_read {
-                true => note_start_as(&game, sitting.since, &here(&game).hash),
-                false => drop(note_start(&game, sitting.since)),
-            }
-            note_end(&game, &sitting);
-            assert_eq!(own(), Some(Own::Played), "until somebody chose");
-        }
-        // Somebody put others here once the game had ended: that is none of what it left,
-        // also where that was nothing.
-        assert_eq!(session(at_none(), Some("1"), "1"), None);
-        save("3");
-        assert_eq!(own(), None);
-        state::update_game("g", |g| *g = at_none()).unwrap();
-        let sitting = Sitting::new(Utc::now());
-        note_start(&game, sitting.since);
-        std::fs::remove_file(tmp.path().join("slot1.sav")).unwrap();
-        note_end(&game, &sitting);
-        save("3");
-        assert_eq!(own(), None);
-
-        // What this device puts beside the history is of the saves as they are then, also
-        // in the middle of a session, or after one that nobody saw end. What comes after
-        // that is none of it, not even when it looks the same.
-        let beside = |id: &str| {
-            let m = Manifest { id: id.into(), content_hash: here(&game).hash, ..Manifest::default() };
-            state::update_game("g", |g| note_beside(g, &m)).unwrap();
-        };
-        let kept = || state::game("g").came.kept().join(" ");
-        let plays = |left: &str, seen_to_its_end: bool| {
-            let sitting = Sitting::new(Utc::now());
-            note_start(&game, sitting.since);
-            save(left);
-            match seen_to_its_end {
-                true => note_end(&game, &sitting),
-                false => note_looked(std::iter::empty()),
-            }
-        };
-        for seen in [true, false] {
-            state::update_game("g", |g| *g = GameState::default()).unwrap();
-            save("1");
-            beside("a1");
-            assert_eq!(kept(), "", "nobody knows where these are from");
-            plays("2", seen);
-            beside("a2");
-            assert_eq!(kept(), "a2", "{seen}");
-            plays("2", seen);
-            plays("2", seen);
-            beside("a3");
-            assert_eq!(kept(), "a2 a3", "{seen}");
-            plays("1", seen);
-            plays("2", true);
-            assert_eq!(kept(), "", "{seen}: it was played to that once more");
-        }
-        // While one goes on.
-        let sitting = Sitting::new(Utc::now());
-        note_start(&game, sitting.since);
-        save("3");
-        beside("a4");
-        note_end(&game, &sitting);
-        assert_eq!(kept(), "a4", "nothing was played since");
-
-        // Versions of its own count only for the saves they are of.
-        let line = lineage::tests::line(&["a1", "d1 beside", "d2 beside like d1", "d3 beside like a1"]);
-        for (here, made, counts) in [("d1", &["d1", "d9"][..], "d1"), ("x", &["d1"], ""), ("a1", &["d1"], ""), ("a1", &[], "d3")] {
-            let mut came = if made.is_empty() { Came::default() } else { Came::begun() };
-            made.iter().for_each(|id| came.keep(id));
-            let local = local_in("d", &GameEntry::default(), &saves(here), &GameState { came, ..GameState::default() }, &line);
-            assert_eq!(local.kept.join(" "), counts, "{here}, made {made:?}");
-        }
-        // Others than what was synced last, and exactly another newest version: somebody put
-        // them here. They don't go on from what was synced last, which is one more newest
-        // version, and the user is asked about that one too.
-        let line = lineage::tests::line(&["a1", "a2 on a1", "b1 on a1", "c1 on a1"]);
-        let of = |here: &str| local_in("a", &GameEntry::default(), &saves(here), &at("a2"), &line);
-        assert_eq!(["a2", "x", "a1", "b1"].map(|here| of(here).base.is_some()), [true, true, true, false]);
-        let decide::Action::Push { bases, .. } = decide::over(&of("b1"), &line, "c1") else { panic!("nothing to upload") };
-        assert_eq!(["a2", "b1", "c1"].map(|id| bases.iter().any(|vv| vv.contains(&line.at(id).vv))), [false, true, true]);
-        // They came along to another line as an older version of it: they are that while they
-        // stay the same, and nobody saw anything played since.
+    fn saves_that_came_along_from_another_line() {
         let older = saves("b1");
         let as_here = snapshot::content_hash(&older.entries);
-        for (behind, came, is_that) in
-            [(&as_here[..], Came::default(), true), (&as_here, Came::default().made_into("a1"), false), ("others", Came::default(), false)]
-        {
-            let st = GameState { behind: Some(behind.into()), came, ..GameState::default() };
+        for (behind, anew, is_that) in [(&as_here[..], false, true), (&as_here, true, false), ("others", false, false)] {
+            let st = GameState { behind: Some(behind.into()), anew, ..GameState::default() };
             assert_eq!(local_of(&older, &st).base.map(|b| (b.id, b.content_hash)), is_that.then(|| (String::new(), "b1".into())));
         }
+    }
+
+    /// Steam may have brought another device's saves while this one slept, where another
+    /// one leaves the game to it. Then nobody saw what these went on from.
+    #[test]
+    fn a_session_in_which_steam_may_have_brought_others() {
+        let line = lineage::tests::line(&["a1", "b1 on a1"]);
+        let slept = Watched { since: Utc::now(), before: Some("b1".into()), missing: Vec::new(), after: Some("x".into()), slept: true };
+        let st = GameState { watched: Some(slept), ..at("b1") };
+        let steams = GameEntry { store: Some(Default::default()), ..GameEntry::default() };
+        let of = |game: &GameEntry, brings: bool| {
+            let local = local_in(game, &saves("x"), &st, &line, &|| brings);
+            (local.base.is_some(), local.watched, local.slept)
+        };
+        assert_eq!([of(&steams, true), of(&steams, false)], [(false, false, true), (true, true, false)]);
+        assert_eq!(of(&GameEntry::default(), true), (true, true, false), "Steam keeps none of these");
+        // Without the line nobody can tell, and the version says so.
+        assert!(base_unread(&steams, &st, &saves("x")).is_none());
+        assert!(seen_before(&steams, &st, &saves("x"), false).unwrap().slept);
     }
 
     /// Ludonimbus has just taken the saves over from Steam Cloud, and they aren't
@@ -832,12 +624,11 @@ mod tests {
             since: Utc::now(),
             before: Some(before.into()),
             missing: Vec::new(),
-            kept: None,
             after: Some(after.into()),
             slept: false,
         };
         let of = |here: &str, watched: Option<Watched>, st: GameState| {
-            let of = |game: GameEntry| local_in("a", &game, &saves(here), &GameState { watched: watched.clone(), ..st.clone() }, &line);
+            let of = |game: GameEntry| local_in(&game, &saves(here), &GameState { watched: watched.clone(), ..st.clone() }, &line, &|| true);
             let still_steams = of(GameEntry { store: Some(Default::default()), ..GameEntry::default() });
             assert!(!still_steams.maybe_steams, "nobody asks here as long as Steam keeps them");
             let ours = of(GameEntry::default());
@@ -851,15 +642,13 @@ mod tests {
             assert_eq!(of("b2", watched.clone(), was_steams()), (true, ask.clone()), "{watched:?}");
         }
         assert_eq!(of("b3", None, was_steams()), (true, decide::Action::Adopt { id: "b3".into() }));
-        // It is known what they went on from.
-        for before in ["a1", "b2"] {
-            assert_eq!(of("x", Some(session(before, "x")), was_steams()), (false, ask.clone()), "{before}");
-        }
+        // It is known what they went on from: what was synced last, or the newest.
+        assert_eq!(of("x", Some(session("a1", "x")), was_steams()), (false, ask.clone()));
+        assert_eq!(of("x", Some(session("b2", "x")), was_steams()), (true, ask.clone()));
         // They are what was synced last, or nothing ever was.
         let never = || GameState { was_steams: true, ..GameState::default() };
-        for st in [GameState { was_steams: true, ..at("b2") }, never()] {
-            assert_eq!(of("b2", None, st), (false, decide::Action::Pull { id: "b3".into() }));
-        }
+        assert_eq!(of("b2", None, GameState { was_steams: true, ..at("b2") }), (false, decide::Action::Pull { id: "b3".into() }));
+        assert_eq!(of("b2", None, never()), (false, ask.clone()));
         assert!(matches!(of("x", Some(session("b3", "x")), never()), (false, decide::Action::Push { .. })), "seen to go on from it");
 
         // What was seen of a session while Steam kept them counts as it did then, until they
@@ -870,8 +659,7 @@ mod tests {
         let ours = GameEntry { store: None, ..game.clone() };
         save("1");
         let synced = here(&game).hash;
-        let there = There { over_news: Some(false), ..There::default() };
-        let at_these = GameState { there, last_synced_hash: Some(synced.clone()), ..at("a1") };
+        let at_these = GameState { last_synced_hash: Some(synced.clone()), ..at("a1") };
         let taken_over = |st: &GameState, left: &str, asleep: Duration| {
             save("1");
             state::update_game("g", |g| *g = st.clone()).unwrap();
@@ -882,7 +670,7 @@ mod tests {
             note_end(&game, &sitting);
             super::taken_over(&game).unwrap();
             let st = state::game("g");
-            (st.was_steams, seen_from(&ours, &st, &here(&ours)).map(|seen| (seen.before == synced, seen.slept)))
+            (st.was_steams, seen_from(&ours, &st, &here(&ours), &|| true).map(|seen| (seen.before == synced, seen.slept)))
         };
         let hour = Duration::from_secs(3600);
         for st in [&at_these, &GameState::default()] {
@@ -891,21 +679,5 @@ mod tests {
         }
         // Nothing is new here, whoever kept them.
         assert_eq!(taken_over(&at_these, "1", hour), (false, Some((true, false))));
-    }
-
-    /// A device that comes from 0.6 has noted no more than which version it was
-    /// at. What there was by then is told by the line: only what came later can
-    /// be what was played here since.
-    #[test]
-    fn what_there_was_as_0_6_synced_last() {
-        let line = lineage::tests::line(&["a1", "b1 on a1", "c1 on b1 like b1"]);
-        let seen = Watched { since: Utc::now(), before: Some("b1".into()), missing: Vec::new(), kept: None, after: Some("x".into()), slept: false };
-        let st = GameState { watched: Some(seen), ..at("b1") };
-        let from_0_6 = local_in("a", &GameEntry::default(), &saves("x"), &st, &line);
-        assert_eq!(from_0_6.there.line, line.at("b1").vv);
-        assert_eq!(decide::went_on_from(&from_0_6, &line).map(|h| h.id.as_str()), Some("c1"));
-        // What was noted counts.
-        let noted = GameState { last_synced_vv: line.at("a1").vv, ..st };
-        assert_eq!(local_in("a", &GameEntry::default(), &saves("x"), &noted, &line).there.line, line.at("a1").vv);
     }
 }

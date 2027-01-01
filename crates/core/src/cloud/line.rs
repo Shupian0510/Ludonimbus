@@ -26,7 +26,7 @@ use crate::vv::{self, Vv};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// What a device remembers about a line between reads.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -73,11 +73,12 @@ pub struct LineView {
     pub places: Vec<usize>,
     /// Versions that aren't among `snapshots` and that others may have gone
     /// on from ([`lineage`]): some that left the line ([`LineCache::gone`]),
-    /// and those left out of this look at it. Where it matters also those the
-    /// user deleted from beside the history ([`super::client`]).
+    /// and those left out of this look at it.
     pub gone: BTreeMap<String, IndexEntry>,
-    /// What "recently deleted" has, by id. `None`: nobody looked there.
-    pub deleted: Option<BTreeSet<String>>,
+    /// What "recently deleted" has besides, where it was looked up
+    /// ([`super::client`]). Only for whether the cloud ever had some saves
+    /// ([`LineView::ever_had`]).
+    pub trashed: Vec<IndexEntry>,
 }
 
 impl LineView {
@@ -95,13 +96,6 @@ impl LineView {
 
     pub fn is_forked(&self) -> bool {
         self.heads.len() > 1
-    }
-
-    /// How many versions of each device the line has, or had once.
-    pub fn has_of_each(&self) -> Vv {
-        let mut all = Vv::new();
-        self.snapshots.iter().filter(|s| !s.is_side()).for_each(|s| all.join(&s.vv));
-        all
     }
 
     pub fn get(&self, id: &str) -> Option<&IndexEntry> {
@@ -128,7 +122,7 @@ impl LineView {
         let heads = heads_of(&snapshots);
         let mut gone = self.gone.clone();
         gone.extend(self.snapshots.iter().filter(|s| s.is_incomplete()).map(|s| (s.id.clone(), s.clone())));
-        LineView { snapshots, heads, needs_index: self.needs_index, unreadable: self.unreadable.clone(), places, gone, deleted: self.deleted.clone() }
+        LineView { snapshots, heads, needs_index: self.needs_index, unreadable: self.unreadable.clone(), places, gone, trashed: self.trashed.clone() }
     }
 
     /// The line without the version at `at`: what it was built on is the
@@ -350,7 +344,7 @@ pub fn load_all(store: &dyn Store, dirs: &[&str], cache: &mut LineCache) -> Resu
     }
     let heads = heads_of(&snapshots);
     let places = snapshots.iter().map(|s| ids.get(&s.id).copied().unwrap_or(0)).collect();
-    Ok(LineView { snapshots, heads, needs_index, unreadable, places, gone: cache.gone.clone(), deleted: None })
+    Ok(LineView { snapshots, heads, needs_index, unreadable, places, gone: cache.gone.clone(), trashed: Vec::new() })
 }
 
 /// `None` when there is no index or it can't be understood: both mean "read

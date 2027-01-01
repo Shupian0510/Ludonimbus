@@ -372,6 +372,11 @@ impl Device {
                 let game = GameEntry { saves: vec![format!("{{steamuser}}/{APPID}/remote/**")], ..Default::default() };
                 (user.join(APPID.to_string()).join("remote"), game)
             }
+            Kind::Epic => {
+                let roots = BTreeMap::from([("steamuser".to_string(), at(dir.join("Epic")))]);
+                let game = GameEntry { saves: vec![format!("{{steamuser}}/{APPID}/remote/**")], roots, ..Default::default() };
+                (dir.join("Epic").join(APPID.to_string()).join("remote"), game)
+            }
         };
         fs::create_dir_all(&saves).unwrap();
         let mut cfg = AppConfig::default();
@@ -445,7 +450,7 @@ impl Device {
                 let found = Found { name: GAME.into(), source: "emulator".into(), exe, adapter, saves: saves.clone(), ..Default::default() };
                 games::add_found(&found, FoundChoice::default())?
             }
-            (Kind::Pc | Kind::Snes9x, None) => games::add_custom(GAME, exe, saves, None, None)?,
+            (Kind::Pc | Kind::Snes9x | Kind::Epic, None) => games::add_custom(GAME, exe, saves, None, None)?,
         };
         self.tells_of(&added.key)
     }
@@ -455,7 +460,7 @@ impl Device {
         let (saves, roots) = (self.place.lock().unwrap().patterns.clone(), self.game.roots.clone());
         games::update_game(key, |game| {
             (game.key, game.saves, game.roots) = (self.who.key.clone(), saves, roots);
-            if matches!(self.who.kind, Kind::Pc | Kind::Steam) {
+            if matches!(self.who.kind, Kind::Pc | Kind::Steam | Kind::Epic) {
                 game.ludusavi_title = Some(GAME.into());
             }
             Ok(())
@@ -653,17 +658,11 @@ impl Device {
                     let since = Utc::now();
                     *self.sitting.lock().unwrap() = Some(Sitting::new(since));
                     let read = said.borrow().outcome.as_ref().and_then(|out| out.saves_here(key));
-                    let at_start = match read {
-                        Some(saves) => {
-                            sync::note_start_as(&game, since, &saves);
-                            None
-                        }
+                    match read {
+                        Some(saves) => sync::note_start_as(&game, since, &saves),
                         None => sync::note_start(&game, since),
-                    };
+                    }
                     said.borrow_mut().starts = true;
-                    // While it runs already. That the cloud can't be reached is
-                    // no error then.
-                    let _ = sync::note_there(&ctx, &game, at_start, &Gate::new());
                 }
             }
             Act::Exit => {
@@ -716,8 +715,6 @@ impl Device {
                 if !sync::pending_metas(key).is_empty() && sync::flush_pending(cloud, key)? > 0 {
                     cloud.put_device(&cloud::device_info(&ctx.cfg))?;
                 }
-                // Where another device moved on.
-                let _ = sync::note_there(&ctx, &ctx.game(key)?, None, &Gate::new());
             }
             Act::Learn => {
                 let (ctx, _) = open()?;

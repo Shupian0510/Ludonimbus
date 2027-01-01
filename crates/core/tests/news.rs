@@ -10,7 +10,6 @@ use ludonimbus_core::localapi::Busy;
 use ludonimbus_core::news::{self, Round, Told};
 use ludonimbus_core::notices::{self, Teller};
 use ludonimbus_core::snapshot::Trigger;
-use ludonimbus_core::state;
 use ludonimbus_core::sync::auto::{self, Doorbell};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status};
 use std::cell::RefCell;
@@ -207,25 +206,6 @@ fn what_a_round_does_and_tells() {
         c.game_mut("tale").unwrap().store = Some(StoreLink { account: "1".into(), appid: 4_000_000_001, mode: StoreMode::Backup, ..Default::default() })
     });
     assert_eq!(deck.round(regular(open())).1, Vec::<String>::new());
-    // What the cloud has now is noted when it rings, whether the game is open
-    // here or not. Steam hasn't brought it yet.
-    deck.write("v6 on the PC");
-    assert!(matches!(deck.sync(Trigger::AutoExit), Outcome::UpToDate));
-    let heard_of = || {
-        deck.activate();
-        state::game("tale").there.line.get("d-pc")
-    };
-    for up in [open(), HashSet::new()] {
-        let before = heard_of();
-        pc.play(&format!("v7 on the PC, {}", up.len()));
-        assert_eq!(heard_of(), before);
-        assert_eq!(deck.round(regular(up)).1, Vec::<String>::new());
-        assert_eq!((heard_of(), deck.read()), (before + 1, "v6 on the PC".to_string()));
-    }
-    // As long as it doesn't ring nobody looks.
-    state::update_game("tale", |g| g.there = Default::default()).unwrap();
-    assert_eq!(deck.round(regular(open())).1, Vec::<String>::new());
-    assert_eq!(heard_of(), 0);
     deck.change(|c| c.game_mut("tale").unwrap().store = None);
 
     // The cloud isn't reached: to be tried again.

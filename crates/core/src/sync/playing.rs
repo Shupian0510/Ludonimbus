@@ -25,9 +25,9 @@ use super::housekeeping::{best_effort_housekeeping, ring};
 use super::lock::{lock_game, sync_running};
 use super::publish::flush;
 use super::queue::{with_queue, Played, Shot};
-use super::run::{fresh, note_in_step, steam_decided};
+use super::run::{fresh, steam_decided};
 use super::session::Session;
-use super::watched::local_in;
+use super::watched::{local_in, steam_brings};
 use super::{holding, log, must_wait, Ctx, Outcome};
 use crate::cloud;
 use crate::cloud::decide::{self, Action};
@@ -219,7 +219,6 @@ fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, fo
         Err(e) if cloud::is_unavailable(&e) => return Ok(Kept::Offline),
         Err(e) => return Err(e),
     };
-    let there = s.line.view.there();
     match cloud.has_to_be_upgraded() {
         Ok(false) => {}
         Ok(true) => return Ok(Kept::Later),
@@ -234,19 +233,20 @@ fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, fo
         true => s.local()?,
         false => with_carried(Some(cloud), game, Some((&s.line.place, &s.line.view)), true, found)?,
     };
+    let brings = steam_brings(cloud, &s.line);
     let look = crate::otherversion::look(
         &ctx.cfg,
         cloud,
         game,
         &s.line.place,
-        with_queue(&s.line.view, &s.line.place, &game.key, Some(game), ctx.device().0)?,
+        with_queue(&s.line.view, &s.line.place, &game.key, Some(game), ctx.device().0, &brings)?,
         &local,
     );
     if look.wrong.is_some() {
         return Ok(Kept::Held);
     }
     let seen = look.view;
-    let loc = local_in(ctx.device().0, game, &local, &state::game(&game.key), &seen);
+    let loc = local_in(game, &local, &state::game(&game.key), &seen, &brings);
     let mut action = holding(decide::decide(&loc, &seen), &loc, &seen);
     // Steam Cloud decided that these saves are current here; that says
     // nothing about the other devices' ([`super::run`]).
@@ -278,8 +278,6 @@ fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, fo
         Outcome::Uploaded { id } => {
             log(format!("{}: uploaded {id} while it is being played", game.key));
             state::update_game(&game.key, |g| g.made_playing = true)?;
-            // The saves were still as they went up once the line had been read.
-            note_in_step(ctx.device().0, &game.key, &s.line.view, there, None, Some(&local), &|_| true);
             // The other devices notice news by this device's record.
             ring(ctx, cloud);
             if !st.cloud_def_uploaded {

@@ -1377,22 +1377,11 @@ fn recheck_steam_cloud(ctx: &Ctx, game: &mut GameEntry) {
 /// any ([`sync::note_start`]).
 const LOOK_AT_MOST: Duration = Duration::from_secs(3);
 
-/// Note what the saves of `game` are, which starts at `since`, and then what the
-/// cloud has if Steam Cloud keeps them ([`sync::note_there`]). Only the first is
-/// waited for. The other goes on while the game runs, and once it is over the
-/// sync after playing takes its turn, whether this one is given up or not.
-fn look_as_it_starts(ctx: &Arc<Ctx>, game: &GameEntry, since: chrono::DateTime<chrono::Utc>) -> Worker<()> {
-    let (ctx, game) = (ctx.clone(), game.clone());
-    let (tx, read) = mpsc::channel();
-    let looks = Worker::start(move |gate| {
-        let at_start = sync::note_start(&game, since);
-        let _ = tx.send(());
-        if let Err(e) = sync::note_there(&ctx, &game, at_start, gate) {
-            log(format!("{}: can't note what the cloud has as the game starts: {e:#}", game.key));
-        }
-    });
-    let _ = read.recv_timeout(LOOK_AT_MOST);
-    looks
+/// Note what the saves of `game` are, which starts at `since`. It waits that long for
+/// this at most.
+fn look_as_it_starts(game: &GameEntry, since: chrono::DateTime<chrono::Utc>) {
+    let game = game.clone();
+    let _ = Worker::start(move |_| sync::note_start(&game, since)).wait(LOOK_AT_MOST);
 }
 
 fn run(args: &[String]) -> Result<i32> {
@@ -1547,19 +1536,13 @@ fn run(args: &[String]) -> Result<i32> {
     // those. The game doesn't wait long for that. What it writes while they
     // are still read is no version of anybody's, and then nobody can tell.
     // Whether they are kept by themselves or by hand is all the same.
-    let looks = match (since, read) {
-        (Some(since), Some(saves)) => {
-            sync::note_start_as(&game, since, &saves);
-            None
-        }
-        (Some(since), None) => Some(look_as_it_starts(&ctx, &game, since)),
-        (None, _) => None,
-    };
+    match (since, read) {
+        (Some(since), Some(saves)) => sync::note_start_as(&game, since, &saves),
+        (Some(since), None) => look_as_it_starts(&game, since),
+        (None, _) => {}
+    }
     let code =
         process::launch_and_wait(&launch.exe, &launch.args, &launch.envs, &launch.work_dir, &spec.wait_for, on_game_exit, &|m| log(format!("{key}: {m}")))?;
-    if let Some(looks) = looks {
-        looks.gate.give_up();
-    }
 
     let sitting = lock.sitting();
     if let Some(sitting) = &sitting {
@@ -1661,8 +1644,6 @@ fn run(args: &[String]) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ludonimbus_core::cloud::store::{Entry, Store};
-    use ludonimbus_core::cloud::{Cloud, Unavailable};
     use ludonimbus_core::state;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -2102,50 +2083,10 @@ mod tests {
         assert_eq!(end, "says broken");
     }
 
-    /// A cloud that takes its time: it answers once the other end is gone.
-    struct Slow(std::sync::Mutex<mpsc::Receiver<()>>);
-
-    impl Slow {
-        fn answer<T>(&self) -> Result<T> {
-            let _ = self.0.lock().unwrap().recv();
-            Err(Unavailable("out of reach".into()).into())
-        }
-    }
-
-    impl Store for Slow {
-        fn kind(&self) -> &'static str {
-            "slow"
-        }
-        fn label(&self) -> String {
-            "slow".into()
-        }
-        fn check(&self) -> Result<()> {
-            self.answer()
-        }
-        fn list(&self, _: &str) -> Result<Vec<Entry>> {
-            self.answer()
-        }
-        fn read(&self, _: &str) -> Result<Option<Vec<u8>>> {
-            self.answer()
-        }
-        fn download(&self, _: &str, _: &Path) -> Result<()> {
-            self.answer()
-        }
-        fn write(&self, _: &str, _: &[u8]) -> Result<()> {
-            self.answer()
-        }
-        fn upload(&self, _: &str, _: &Path) -> Result<()> {
-            self.answer()
-        }
-        fn remove(&self, _: &str) -> Result<()> {
-            self.answer()
-        }
-    }
-
     /// What the game writes isn't what it began with: it waits until its saves were
-    /// read. It doesn't wait for the cloud, which is looked at while it runs.
+    /// read.
     #[test]
-    fn a_game_waits_for_its_saves_to_be_read_but_not_for_the_cloud() {
+    fn a_game_waits_for_its_saves_to_be_read() {
         let tmp = tempfile::tempdir().unwrap();
         std::env::set_var("LUDONIMBUS_HOME", tmp.path().join("home"));
         std::fs::write(tmp.path().join("slot1.sav"), "level 1").unwrap();
@@ -2159,18 +2100,9 @@ mod tests {
         };
         // Synced before: otherwise nobody looks.
         state::update_game("tale", |g| g.last_synced_id = Some("1".into())).unwrap();
-        let (open, closed) = mpsc::channel();
-        let cloud = Cloud::new(Box::new(Slow(std::sync::Mutex::new(closed))), "a", "A");
-        let ctx = Arc::new(Ctx::with_cloud(config::AppConfig::default(), cloud));
-
-        let (since, called) = (chrono::Utc::now(), Instant::now());
-        let looks = look_as_it_starts(&ctx, &game, since);
-        let waited = called.elapsed();
+        let since = chrono::Utc::now();
+        look_as_it_starts(&game, since);
         let seen = state::game("tale").watched.unwrap();
         assert_eq!((seen.since, seen.before.is_some()), (since, true));
-        assert!(matches!(looks.wait(ms(100)), Poll::Pending), "nobody looks at the cloud");
-        assert!(waited < LOOK_AT_MOST, "waited for the cloud: {waited:?}");
-        drop(open);
-        assert!(looks.join().is_some());
     }
 }

@@ -9,12 +9,11 @@ use super::carry::with_carried;
 use super::gate::Gate;
 use super::housekeeping::{best_effort_housekeeping, ring, tell_base};
 use super::lock::lock_game;
-use super::own::Settled;
 use super::publish::{flush, flush_while, ready_to_write, May};
 use super::queue::{stage_local, Played, Shot};
 use super::run::{backup_only, fresh};
 use super::session::Session;
-use super::watched::{local_in, wait_for_note};
+use super::watched::{local_in, steam_brings, wait_for_note};
 use super::{local_of, note_replaced, Ctx, Outcome};
 use crate::cloud;
 use crate::cloud::decide::{self, Action};
@@ -99,14 +98,21 @@ fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, may: Option<May>) -> Resu
     flush_while(cloud, &mut s.line, Some(game), None, &go_on)?;
     let local = with_carried(Some(cloud), game, Some((&s.line.place, &s.line.view)), true, local)?;
     let same = s.line.view.snapshots.iter().rev().find(|x| x.content_hash == local.hash && !x.is_incomplete()).map(|x| x.id.clone());
+    let loc = local_in(game, &local, &state::game(&game.key), &s.line.view, &steam_brings(cloud, &s.line));
+    let action = decide::decide(&loc, &s.line.view);
     let outcome = if let Some(id) = same {
         ready_to_write(cloud, &mut s.line, Some(game))?;
         go_on()?;
         saves::keep(cloud.files(), &s.line.place, &s.line.view, &id, comment, cloud.device_id(), Utc::now())?;
+        // They are the newest version, and go on from that, as after any sync.
+        if let Action::Adopt { id } = &action {
+            if let Some(head) = s.line.view.get(id) {
+                s.adopt(&local, head, &s.line.view)?;
+            }
+        }
         Outcome::Uploaded { id }
     } else {
-        let loc = local_in(ctx.device().0, game, &local, &state::game(&game.key), &s.line.view);
-        let action = match decide::decide(&loc, &s.line.view) {
+        let action = match action {
             action if may.is_none() && game.backup_only() => backup_only(game, action, &loc, &s.line.view),
             action => action,
         };
@@ -133,7 +139,7 @@ pub fn restore(ctx: &Ctx, game: &GameEntry, id: &str) -> Result<Outcome> {
     flush(cloud, &mut s.line, Some(game), None)?;
     let local = s.local()?;
     let before = state::game(&game.key).last_synced_id;
-    let pulled = s.pull(&local, id, Settled::Chosen)?;
+    let pulled = s.pull(&local, id)?;
     // Make the restored content the head so the next sync keeps it.
     let outcome = s.make_current(id, Trigger::Restore, false)?.unwrap_or(pulled);
     tell_base(ctx, cloud, &game.key, before.as_deref(), &s.line.view, local.total_size);

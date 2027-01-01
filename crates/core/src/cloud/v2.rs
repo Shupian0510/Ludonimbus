@@ -491,23 +491,6 @@ pub struct Info {
     /// older, or is kept beside the history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knows: Option<Known>,
-    /// Which versions there were already when these saves came to be, where this
-    /// one takes the place of more than those: its user gave the others up for
-    /// it, in a question or by going back to an older one. Any of them may be
-    /// what another device played on from these very saves, before they had a
-    /// name ([`super::lineage`]). Saves that are older ones again were there when
-    /// those were. Empty where nobody can tell: no program saw them played, and the
-    /// line has no others like them. They may be older than any of it, from
-    /// elsewhere. Without it all it takes the place of was there.
-    #[serde(default, deserialize_with = "if_known", skip_serializing_if = "Option::is_none")]
-    pub before: Option<Vv>,
-    /// A program saw these saves being played on from the version this one names,
-    /// and they were new then. So nobody went back to them by hand, whatever they
-    /// were seen to go over ([`super::lineage`]). Nothing is said where nobody saw
-    /// it, where they are older ones again, or where Steam Cloud may have put them
-    /// there meanwhile.
-    #[serde(default, deserialize_with = "if_true", skip_serializing_if = "std::ops::Not::not")]
-    pub played: bool,
     /// [`SAW`] is here.
     #[serde(flatten)]
     pub extra: Extra,
@@ -518,17 +501,6 @@ impl Info {
     pub(crate) fn that_knows(info: Option<Info>, knows: Option<Known>) -> Option<Info> {
         Some(Info { knows, ..info.unwrap_or_default() }).filter(|info| *info != Info::default())
     }
-}
-
-/// Nothing where something else is written: that is no reason not to read the
-/// version.
-fn if_known<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
-    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
-}
-
-/// The same, for what is either said or not.
-fn if_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    Ok(serde_json::Value::deserialize(d)? == true)
 }
 
 /// In [`Info`]: the content that the saves of a version were seen to go on
@@ -607,12 +579,6 @@ impl Manifest {
 
     pub fn set_knows(&mut self, knows: Option<Known>) {
         self.info = Info::that_knows(self.info.take(), knows);
-    }
-
-    /// [`Info::before`] and [`Info::played`]: how its saves came to be.
-    pub fn set_before(&mut self, before: Option<Vv>, played: bool) {
-        let info = Info { before, played, ..self.info.take().unwrap_or_default() };
-        self.info = Some(info).filter(|info| *info != Info::default());
     }
 
     /// [`SAW`].
@@ -834,11 +800,6 @@ impl IndexEntry {
         self.info.as_ref()?.knows.as_ref()
     }
 
-    /// [`Info::played`].
-    pub fn was_played(&self) -> bool {
-        self.info.as_ref().is_some_and(|info| info.played)
-    }
-
     /// Marked as missing a pack: no device takes it until the pack is back.
     pub fn is_incomplete(&self) -> bool {
         self.incomplete.is_some()
@@ -1044,8 +1005,6 @@ mod tests {
         let knows = serde_json::from_value(json!({ "d-a": [[1, 3]], "d-b": [[7, 7]] })).unwrap();
         let mut m = Manifest { id: "01J".into(), device_id: "d-a".into(), vv: Vv::next([], "d-a", 2), content_hash: "c".into(), ..Manifest::default() };
         m.set_knows(Some(knows));
-        let before = Vv::next([], "d-b", 6);
-        m.set_before(Some(before.clone()), true);
         m.set_saw(Some("s"));
         assert_eq!(m.summary().info, m.info);
 
@@ -1055,21 +1014,15 @@ mod tests {
         entry.as_object_mut().unwrap().retain(|field, _| of_1_1_1.split(' ').any(|known| known == field));
         let entry: IndexEntry = serde_json::from_value(entry).unwrap();
         assert!(entry.knows().is_some() && entry.knows() == m.knows());
-        assert_eq!(entry.info.as_ref().map(|info| (info.before.as_ref(), info.played)), Some((Some(&before), true)));
         assert_eq!(entry.info, m.info);
-        // That nothing was there before isn't the same as not to say it.
-        let first = Info { before: Some(Vv::new()), ..Info::default() };
-        let written = serde_json::to_value(&first).unwrap();
-        assert_eq!(written, json!({ "before": {} }));
-        assert_eq!(serde_json::from_value::<Info>(written).unwrap(), first);
         // What another version wrote there keeps nobody from reading the rest.
         let mut odd = serde_json::to_value(&m).unwrap();
         odd["info"]["saw"] = json!(7);
-        odd["info"]["before"] = json!("then");
-        odd["info"]["played"] = json!("twice");
+        odd["info"]["before"] = json!({ "d-b": 7 });
+        odd["info"]["played"] = json!(true);
         let odd: Manifest = serde_json::from_value(odd).unwrap();
         assert_eq!((odd.saw(), odd.knows()), (None, m.knows()));
-        assert_eq!(odd.info.map(|info| (info.before, info.played)), Some((None, false)));
+        assert_eq!(odd.info.map(|info| info.extra.len()), Some(3), "none of it is lost");
 
         // One beside the history says nothing of it, and what the saves say
         // about themselves stays.
@@ -1078,7 +1031,6 @@ mod tests {
         let farm = Info { title: Some("Farm".into()), ..Info::default() };
         m.info.as_mut().unwrap().title = farm.title.clone();
         m.set_knows(None);
-        m.set_before(None, false);
         assert_eq!(m.info, Some(farm));
         m.info = None;
         m.set_knows(None);

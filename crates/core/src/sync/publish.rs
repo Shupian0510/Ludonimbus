@@ -14,8 +14,8 @@ use super::queue::{
     add_to_view, ahead_of_its_base, as_it_goes_up, back_from, left_since, mark_built_on, queue_dir, queued, queued_one, repair_zips, settle_in_turn,
     settle_queued, unqueue,
 };
+use super::watched::steam_brings;
 use super::{log, BASE_DAYS, COMMENT};
-use crate::cloud::decide;
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
 use crate::cloud::v2::{IndexEntry, Manifest, Pin};
@@ -154,8 +154,9 @@ fn publish_queued(
         ahead_of_its_base(&key, m, &line.view, cloud.device_id())?;
         let was_side = m.is_side();
         let went_up = state::game(&key).went_up();
-        let left = |m: &Manifest, given_up: &dyn Fn(&decide::Local) -> bool| left_since(&key, here.game, m, given_up);
-        let settled = settle_in_turn(m, aside, |m| settle_queued(m, &line.place, &line.view, cloud.device_id(), went_up, &left));
+        let brings = steam_brings(cloud, line);
+        let left = |m: &Manifest| left_since(&key, here.game, m, &line.view, &brings);
+        let settled = settle_in_turn(m, aside, |m| settle_queued(m, &line.place, &line.view, cloud.device_id(), went_up, &left, &brings));
         if settled || from_06 {
             // Those made on it follow it beside the history: marked before
             // it is, so that a program that ends in between still finds

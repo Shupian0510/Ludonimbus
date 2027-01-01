@@ -250,8 +250,6 @@ impl Device {
         uploaded(self.exits());
         pulled(other.starts());
         assert_eq!(other.saved(), "later", "{case}");
-        self.activate();
-        assert_eq!(state::game(KEY).came, Default::default(), "{case}");
     }
 }
 
@@ -462,26 +460,32 @@ fn played_up_to_one_of_two() {
         c.plays(text, saw);
         c.goes_on();
         let was_at = state::game(KEY).last_synced_id;
-        // Nobody saw it, so it may be that very version, brought here by hand.
-        let because = match (from, saw) {
+        // Unless it was seen to go on from the one before, to its end, it may be that very
+        // version, brought here by hand.
+        let mut because = match (from, saw) {
             (From::Nothing, _) => WhoChanged::Anew,
-            (_, Saw::Nothing) => WhoChanged::Unknown,
-            _ => WhoChanged::Both,
+            (From::TheOneBefore { gone: false }, Saw::All) => WhoChanged::Both,
+            _ => WhoChanged::Unknown,
         };
         assert_eq!(why(&c.exits()), because, "{case}");
         match then {
             "looked at again" => {
                 assert_eq!(why(&c.starts()), because, "{case}");
                 c.plays("", saw);
+                // Only the last session is noted, and these saves don't come from that.
+                because = if because == WhoChanged::Both { WhoChanged::Unknown } else { because };
                 assert_eq!(why(&c.exits()), because, "{case}");
             }
             "added again" => c.is_removed_and_added(),
             _ => assert_eq!(state::game(KEY).last_synced_id, was_at, "a question moves nothing: {case}"),
         }
-        // It forgot which version it went on from. Or what comes from B went on
-        // from the very same saves.
-        let told = then == "added again" || b_takes == text;
-        let because = if told && because == WhoChanged::Both { WhoChanged::Unknown } else { because };
+        // It forgot what it went on from, or that it was begun anew. Or what comes from B
+        // went on from the very same saves.
+        let because = match because {
+            _ if then == "added again" => WhoChanged::Unknown,
+            WhoChanged::Both if b_takes == text => WhoChanged::Unknown,
+            other => other,
+        };
         all.chooses(&b, b_takes);
         assert_eq!(c.page(), (Status::Conflict, Some(because)), "{case}");
         for out in [c.starts(), c.sync_with(Resolution::Auto, Trigger::Passive), c.exits()] {
@@ -515,8 +519,7 @@ enum Own {
 }
 
 /// 1.1.1 is used for a while, and writes back only what it knows of. It says no more
-/// than before that somebody chose: who was at a version is asked all the same, as by
-/// 1.1.1 itself. Who never was goes by what the saves look like, as with that.
+/// than before that somebody chose: they are asked all the same.
 #[test]
 fn to_1_1_1_and_back() {
     let rows = [
@@ -548,73 +551,12 @@ fn to_1_1_1_and_back() {
             c.uses_1_1_1();
         }
         all.chooses(&b, b_takes);
-        if was_at_none {
-            pulled(c.starts());
-        } else {
-            for out in [c.starts(), c.sync_with(Resolution::Auto, Trigger::Passive), c.exits()] {
-                assert_eq!((why(&out), c.saved().as_str()), (WhoChanged::Unknown, text), "{case}");
-            }
-            pulled(c.takes_the_clouds());
+        for out in [c.starts(), c.sync_with(Resolution::Auto, Trigger::Passive), c.exits()] {
+            assert_eq!((why(&out), c.saved().as_str()), (WhoChanged::Unknown, text), "{case}");
         }
+        pulled(c.takes_the_clouds());
         assert_eq!(c.saved(), "level 3", "{case}");
         c.is_settled(&a, &case);
-    }
-}
-
-/// Its user took the cloud's, or went back to a version from the list, also to the one
-/// that these saves look like, or to the newest, for which nothing is uploaded. Or there
-/// is nothing else to choose any more: they saved nothing, or what they have is the only
-/// one that is left, or the first of all.
-#[test]
-fn what_settles_it() {
-    for how in ["takes the cloud's", "goes back to level 1", "goes back to level 90", "goes back to the newest", "saved nothing", "the only one", "the first"] {
-        let all = Devices::new();
-        if how == "the first" {
-            let (a, c) = (all.add("A"), all.add("C"));
-            c.plays("level 1", Saw::All);
-            c.exits_paused();
-            assert!(matches!(c.starts(), Outcome::UpToDate));
-            c.is_settled(&a, how);
-            continue;
-        }
-        let (a, b, c) = all.begun_anew(true);
-        match how {
-            "saved nothing" => {
-                c.plays("", Saw::All);
-                let out = c.exits();
-                assert!(matches!(out, Outcome::Conflict { local_files: 0, who_changed: WhoChanged::Cloud, .. }), "{out:?}");
-                uploaded(b.keeps_its_own());
-                pulled(c.starts());
-            }
-            "the only one" => {
-                c.plays("level 2", Saw::All);
-                asked(&c.exits());
-                uploaded(b.keeps_its_own());
-                assert!(matches!(c.starts(), Outcome::UpToDate));
-            }
-            _ => {
-                uploaded(b.keeps_its_own());
-                c.plays("level 1", Saw::All);
-                asked(&c.exits());
-                match how {
-                    "takes the cloud's" => pulled(c.takes_the_clouds()),
-                    "goes back to the newest" => {
-                        pulled(c.goes_back_to(b.made().last().unwrap()));
-                        // What comes after it needs no question.
-                        b.plays("level 3", Saw::All);
-                        uploaded(b.exits());
-                        pulled(c.starts())
-                    }
-                    _ => uploaded(c.goes_back_to(&a.made()[usize::from(how.ends_with("90"))])),
-                };
-            }
-        }
-        let has = match how {
-            "goes back to the newest" => "level 3",
-            _ => how.strip_prefix("goes back to ").unwrap_or("level 2"),
-        };
-        assert_eq!(c.saved(), has, "{how}");
-        c.is_settled(&a, how);
     }
 }
 
@@ -651,141 +593,36 @@ fn begun_anew_with_a_second_save_folder() {
     }
 }
 
-/// How a device comes to play at no version of the line.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Began {
-    /// It never synced the game. Syncing was paused as it started without any saves.
-    Paused,
-    /// The user hasn't answered yet whether to use its saves or the cloud's.
-    Asked,
-}
-
-/// Nobody chose to begin anew, but a program saw what is here being played. That
-/// is this device's own as well, also when it didn't see the end. Where nobody saw
-/// any of it, somebody may have put it there: then it is the version it looks like,
-/// and a newer one takes its place.
-#[test]
-fn played_at_no_version() {
-    for began in [Began::Paused, Began::Asked] {
-        for text in ["level 1", "level 90"] {
-            for saw in [Saw::All, Saw::Start, Saw::Nothing] {
-                let case = format!("{began:?}, saw {saw:?}, to {text}");
-                let all = Devices::new();
-                let (a, c) = (all.at_level_91(), all.add("C"));
-                match began {
-                    Began::Paused => {
-                        c.pauses();
-                        assert!(matches!(c.starts(), Outcome::Offline { .. }));
-                        c.plays(text, saw);
-                        c.goes_on();
-                    }
-                    Began::Asked => {
-                        c.save("from before");
-                        assert_eq!(why(&c.starts()), WhoChanged::Unknown);
-                        c.plays(text, saw);
-                    }
-                }
-                if saw == Saw::Nothing {
-                    pulled(c.exits());
-                    assert_eq!(c.saved(), "level 91", "{case}");
-                } else {
-                    c.is_asked_until_they_choose(WhoChanged::Unknown, &case);
-                    uploaded(c.keeps_its_own());
-                }
-                c.is_settled(&a, &case);
-            }
-        }
-    }
-}
-
-/// What counts as played here, and what doesn't: saves that were there when Ludonimbus
-/// came, and that a session left as they were. What a game has saved while it still runs
-/// does, and so does what came out just like the version this device was at, when it had
-/// something else in between.
-#[test]
-fn what_counts_as_played() {
-    let all = Devices::new();
-    let (a, c) = (all.at_level_91(), all.add("C"));
-    c.save("level 90");
-    c.plays("", Saw::All);
-    pulled(c.exits());
-    assert_eq!(c.saved(), "level 91");
-    c.is_settled(&a, "found there");
-
-    c.plays("level 7", Saw::All);
-    c.plays("later", Saw::All);
-    a.plays("level 92", Saw::All);
-    uploaded(a.exits());
-    assert_eq!(c.page(), (Status::Conflict, Some(WhoChanged::Unknown)));
-    assert_eq!((why(&c.starts()), c.saved().as_str()), (WhoChanged::Unknown, "later"));
-    uploaded(c.keeps_its_own());
-    drop(all);
-
-    let all = Devices::new();
-    let (a, c) = (all.at_level_91(), all.add("C"));
-    c.save("from before");
-    asked(&c.starts());
-    let (game, since) = (c.game(), Utc::now());
-    sync::note_start(&game, since);
-    c.save("level 1");
-    assert_eq!(c.page(), (Status::Conflict, Some(WhoChanged::Unknown)));
-    asked(&c.sync_with(Resolution::Auto, Trigger::SyncNow));
-    assert_eq!(c.saved(), "level 1");
-    c.save("level 90");
-    sync::note_end(&game, &Sitting::new(since));
-    c.is_asked_until_they_choose(WhoChanged::Unknown, "after a sync while it was played");
-    uploaded(c.keeps_its_own());
-    c.is_settled(&a, "after a sync while it was played");
-}
-
 /// Another device settles it: its user goes on from what this one has put beside the
-/// history. That is told by which version it was, not by what it looks like. What is
-/// here by now may be older saves again, or the same ones begun anew once more.
+/// history. This one is at none of the versions that are newest since, so its user is
+/// asked once more, and what is here stays until they have chosen.
 #[test]
 fn settled_on_another_device() {
-    for (begun, saw) in [(true, Saw::All), (true, Saw::Start), (false, Saw::All), (false, Saw::Start)] {
-        for then in ["", "only looked at", "level 1", "level 5, begun anew"] {
-            let case = format!("begun anew: {begun}, saw {saw:?}, then {then}");
-            let all = Devices::new();
-            let (a, c) = match begun {
-                true => {
-                    let (a, _b, c) = all.begun_anew(true);
-                    (a, c)
-                }
-                false => {
-                    let (a, c) = (all.at_level_91(), all.add("C"));
-                    c.save("from before");
-                    asked(&c.starts());
-                    (a, c)
-                }
-            };
-            c.plays("level 5", saw);
-            asked(&c.exits());
-            let of_c = c.made().pop().unwrap();
-            match then {
-                "" => {}
-                "only looked at" => c.plays("", saw),
-                "level 1" => c.plays("level 1", Saw::Nothing),
-                _ => {
-                    c.plays("level 6", saw);
-                    c.plays("level 5", saw);
-                }
+    for begun in [true, false] {
+        let case = format!("begun anew: {begun}");
+        let all = Devices::new();
+        let (a, c) = match begun {
+            true => {
+                let (a, _b, c) = all.begun_anew(true);
+                (a, c)
             }
-            let has = c.saved();
-            uploaded(a.goes_back_to(&of_c));
-            a.plays("level 8", Saw::All);
-            uploaded(a.exits());
-            let out = c.starts();
-            if has == "level 5" && !then.contains("anew") {
-                pulled(out);
-                assert_eq!(c.saved(), "level 8", "{case}");
-            } else {
-                let because = if begun { WhoChanged::Anew } else { WhoChanged::Unknown };
-                assert_eq!((why(&out), c.saved()), (because, has), "{case}");
-                uploaded(c.keeps_its_own());
+            false => {
+                let (a, c) = (all.at_level_91(), all.add("C"));
+                c.save("from before");
+                asked(&c.starts());
+                (a, c)
             }
-            c.is_settled(&a, &case);
-        }
+        };
+        c.plays("level 5", Saw::All);
+        asked(&c.exits());
+        let of_c = c.made().pop().unwrap();
+        uploaded(a.goes_back_to(&of_c));
+        a.plays("level 8", Saw::All);
+        uploaded(a.exits());
+        let because = if begun { WhoChanged::Anew } else { WhoChanged::Unknown };
+        assert_eq!((why(&c.starts()), c.saved().as_str()), (because, "level 5"), "{case}");
+        uploaded(c.keeps_its_own());
+        c.is_settled(&a, &case);
     }
 }
 
@@ -828,10 +665,9 @@ fn its_own_version_went_beside() {
     }
 }
 
-/// The game leaves the library and is added again, or its saves are in another
-/// folder now. What this device was at is forgotten then, and not what is known of
-/// its saves. Where nobody saw them being played, or they are what was synced, they are
-/// what they look like: an older version by now.
+/// The game leaves the library and is added again. What this device was at is forgotten
+/// then, and how its saves came to be. Whatever version they look like, unless that is
+/// the newest one nobody can tell whose are to stay.
 #[test]
 fn added_again() {
     for (how, saw, text) in [
@@ -857,16 +693,11 @@ fn added_again() {
             uploaded(a.exits());
         }
         c.is_removed_and_added();
-        if how == "synced" || saw == Saw::Nothing {
-            pulled(c.starts());
-            assert_eq!(c.saved(), if how == "synced" { "level 93" } else { "level 91" }, "{case}");
-        } else {
-            let because = if how == "begun anew" { WhoChanged::Anew } else { WhoChanged::Unknown };
-            c.is_asked_until_they_choose(because, &case);
-            c.is_removed_and_added();
-            assert_eq!(why(&c.starts()), because, "{case}");
-            uploaded(c.keeps_its_own());
-        }
+        assert_eq!((why(&c.starts()), c.saved().as_str()), (WhoChanged::Unknown, text), "{case}");
+        c.is_asked_until_they_choose(WhoChanged::Unknown, &case);
+        c.is_removed_and_added();
+        assert_eq!(why(&c.starts()), WhoChanged::Unknown, "{case}");
+        uploaded(c.keeps_its_own());
         c.is_settled(&a, &case);
     }
 
@@ -890,5 +721,4 @@ fn added_again() {
     uploaded(c.goes_to(own_line()));
     assert_eq!((c.saved(), c.newest()), ("level 1".to_string(), vec!["C".to_string()]));
     assert!(matches!(c.starts(), Outcome::UpToDate));
-    assert_eq!(state::game(KEY).came, Default::default());
 }

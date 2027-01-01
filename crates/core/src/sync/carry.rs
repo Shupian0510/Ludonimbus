@@ -34,12 +34,10 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
 /// The manifest of the version this device is at on the game's line, when
-/// this device kept it ([`remember_base`]). Or of one it made of the saves here that
-/// went beside the history: that took along what isn't here.
+/// this device kept it ([`remember_base`]).
 pub(super) fn known_base(key: &str, st: &GameState) -> Option<Manifest> {
     let manifest: Manifest = serde_json::from_slice(&moment::read(base_file(key)).ok()?).ok()?;
-    let is_it = Some(&manifest.id) == st.last_synced_id.as_ref() || st.came.kept().contains(&manifest.id);
-    is_it.then_some(manifest)
+    (Some(&manifest.id) == st.last_synced_id.as_ref()).then_some(manifest)
 }
 
 /// The version of the line a new version carries over from the files this

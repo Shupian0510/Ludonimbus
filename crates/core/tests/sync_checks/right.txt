@@ -775,27 +775,6 @@ Bob: Steam sky
   Ann goes to sync
   Ann launches
 
-Steam 先把没传过的进度带到了别处，那里接着玩、传了，用户没有要：原来那台后来才传，也会让用户选
-Ann: Steam sky
-Bob: Steam sky
-Cat: Steam sky, synced
-  Ann plays a1
-  Ann exits
-  Bob launches
-  Bob exits
-  Cat launches
-  Ann pauses auto-sync
-  Ann launches
-  Ann plays a2
-  Ann exits
-  Bob launches
-  Bob plays b3
-  Bob exits
-  Cat launches, keeps its own
-  Ann resumes auto-sync
-  Ann works in the background
-  Cat launches
-
 用 U 盘拷过去的没传过的进度，在那边恢复了旧的一份：原来那台联网以后也会让用户选
 Ann: Pc sky
 Bob: Pc sky
@@ -856,7 +835,8 @@ Bob: Pc sky
   Bob exits
   Ann launches
 
-断网时用手拷进别的设备刚传的新进度，接着它玩：联网以后直接接着，不用选
+// 排着队的那份云端已经有过（第 6 条第三样）。
+断网时用手拷进别的设备刚传的新进度，接着它玩：联网以后要选一次
 Ann: Pc sky
 Bob: Pc sky
   Ann plays a1
@@ -965,7 +945,8 @@ Dan: Pc sky
   Ann comes online
   Ann exits
 
-Steam 先把断网时玩的带到另一台，那台先传了，原来那台后来才传：接着玩的第三台不用再选
+// 上次那份和别台自己传的同一份并列最新，排着队的说不清接着哪一份（第 2 条后半句）。
+Steam 先把断网时玩的带到另一台，那台先传了，原来那台后来才传：接着玩的第三台要选一次
 Ann: Steam sky
 Bob: Steam sky
 Cat: Steam sky, synced
@@ -1033,7 +1014,8 @@ Cat: Steam sky
   Cat exits
   Ann launches
 
-每一场都睡过，用户选留的正是这台自己上一场玩的：以后接着玩，不用每次都选
+// 睡过的那一局看不出接着谁（第 10 条），说好了每睡过一局问一次。
+每一场都睡过，用户选留的正是这台自己上一场玩的：睡过的那一局玩出来的，要再选一次
 Ann: Steam sky, synced
 Bob: Steam sky
 Cat: Steam sky
@@ -1086,7 +1068,8 @@ Cat: Steam sky
   Bob pauses auto-sync
   Bob exits
 
-上传的最后一步断了网，这一份后来被清理掉：联网以后照样直接拿到接着它玩的那份，不用选
+// 上次那份只剩历史旁边的一份，看不出接着谁（第 10 条）。
+上传的最后一步断了网，这一份后来被清理掉：联网以后要选一次，手上的不会不问就被换掉
 Old versions are let go soon.
 Ann: Pc sky
 Bob: Pc sky
@@ -1295,7 +1278,8 @@ Cat: Steam sky
   Bob exits
   Cat launches
 
-停在一份上，断网先玩成别的，又玩回和它一模一样的：别台这时接着玩了，要问
+// 手上的和上次那份一模一样，算没玩过（第 3 条）。
+停在一份上，断网先玩成别的，又玩回和它一模一样的：别台这时接着玩了，直接用云端的，不问
 Ann: Pc sky
 Bob: Pc sky
   Ann plays a1
@@ -1429,3 +1413,245 @@ Cat: Pc sky
   Cat plays c6
   Cat exits
   Bob launches
+
+#367 归 Steam 的设备玩到一半睡着，Steam 放进来的恰好和历史里旧的一份一样：不算这台接着玩出来的，别的设备刚留下的还是最新
+Ann: Steam sky
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob plays b2
+  Bob exits
+  Bob launches
+  Ann launches
+  Bob plays b3=a1
+  Bob exits
+  Bob restores b2
+  Ann syncs
+  Ann sleeps
+  Ann exits
+
+#377 恢复旧存档，文件换好以后程序被结束：下次启动让用户选，恢复的那一份不会不问就被换掉
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a3
+  Ann exits
+  Bob plays b2
+  Bob restores a1; at remove a.sav.lnold #2: the program ends
+  Bob launches
+
+#377 恢复旧存档，文件换好以后同步记录正被占着，记不下来：下次启动也让用户选
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a3
+  Ann exits
+  Bob restores a1; at lock state.lock: held
+  Bob launches
+
+#377 这时同步记录恰好读不出来，也一样
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a3
+  Ann exits
+  Bob restores a1; at read state.json: held
+  Bob launches
+
+#384 同步记录恰好有一会读不出，玩出来的又恰好和历史里更早的一份一样：读得出以后照样认得这台上次同步的那份
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann exits
+  Bob launches
+  Bob plays b3=a1
+  Bob exits; at read state.json: held
+
+// 上次那份和别的编号并列最新，玩出来的云端又有过（第 2 条后半句）。选好以前接着玩的，也是从那里来的（第 14 条）。
+#378 断网玩出来的正是别的设备刚放弃的那份，上次那份又和恢复出来的并列最新：要问，没选又接着玩还是问；选了自己的，再玩一场就不问
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Cat launches
+  Bob goes offline
+  Bob plays b2=a1
+  Bob exits
+  Bob plays b3
+  Cat plays c4=b3
+  Cat exits
+  Cat restores a1
+  Bob comes online
+  Bob exits
+  Cat launches
+  Bob launches
+  Bob plays b5
+  Bob exits
+  Cat launches
+  Bob launches, keeps its own
+  Bob plays b6
+  Bob exits
+  Cat launches
+
+// 同一条：和云端有过的内容一样的那份在中间，是断网时传的，联网以前又接着玩了。
+#378 断网时先玩出别的设备后来放弃的那份，退出以后又玩了一场才联网：要问；选了云端的，再玩一场就不问
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Cat launches
+  Bob goes offline
+  Bob plays b2=a1
+  Bob exits
+  Bob plays b3
+  Bob exits
+  Bob launches
+  Bob plays b5
+  Bob exits
+  Cat plays c4=b3
+  Cat exits
+  Cat restores a1
+  Bob comes online
+  Bob exits
+  Cat launches
+  Bob launches, takes the cloud's
+  Bob plays b6
+  Bob exits
+  Cat launches
+
+// 同一条：中间那场没有看到结束，后一场还在玩就联网了。
+#378 断网时那一场没有退出就又启动，再玩一场时联网：要问；选了自己的，再玩一场就不问
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Cat launches
+  Bob goes offline
+  Bob plays b2=a1
+  Bob exits
+  Bob plays b3
+  Bob launches
+  Bob plays b5
+  Cat plays c4=b3
+  Cat exits
+  Cat restores a1
+  Bob comes online
+  Bob exits
+  Cat launches
+  Bob launches, keeps its own
+  Bob plays b6
+  Bob exits
+  Cat launches
+
+// 同一条：中间那场没有看到结束，后一场排着队等联网。
+#378 断网时那一场没有退出就又启动，再玩一场退出以后才联网：要问；选了云端的，再玩一场就不问
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Cat launches
+  Bob goes offline
+  Bob plays b2=a1
+  Bob exits
+  Bob plays b3
+  Bob launches
+  Bob plays b5
+  Bob exits
+  Cat plays c4=b3
+  Cat exits
+  Cat restores a1
+  Bob comes online
+  Bob exits
+  Cat launches
+  Bob launches, takes the cloud's
+  Bob plays b6
+  Bob exits
+  Cat launches
+
+// 同一条：没有程序看到这一场是从上次那份开始玩的，谁都没放弃过也要问。
+#378 断网时传的和云端那份一模一样，不经启动器又玩了一场：要问一次；选了自己的，再玩一场就不问
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Cat launches
+  Bob goes offline
+  Bob plays b2=a1
+  Bob exits
+  Bob plays b3
+  Bob comes online
+  Bob exits
+  Cat launches
+  Bob launches, keeps its own
+  Bob plays b6
+  Bob exits
+  Cat launches
+
+// 最新那份是别的版本传的，归 Steam 的又睡过：当作没看着，不查设备记录（第 6 条第二样）。Cat 一直没连过云盘，
+// 它的设备记录里没有这款游戏。
+#367 归 Steam 的设备玩到一半睡着，Steam 放进来的正是另一个商店版的用户刚放弃的那份：要问，恢复的那份还在；选了以后再玩一场就不问
+Ann: Epic sky
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Bob goes to backup
+  Bob launches
+  Cat pauses auto-sync
+  Cat launches
+  Cat plays c2
+  Cat exits
+  Ann brings c2 by hand
+  Ann exits
+  Ann restores a1
+  Bob sleeps
+  Bob plays b3
+  Bob exits
+  Ann launches
+  Ann launches, takes the cloud's
+  Bob launches
+  Bob plays b4
+  Bob exits
+  Ann launches
+
+// 同一条：排着队补传的，和当场传的一样判。
+#367 这一份断网时先排着队，联网才传：也要问；留下自己的，再玩一场就不问
+Ann: Epic sky
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Bob goes to backup
+  Bob launches
+  Cat pauses auto-sync
+  Cat launches
+  Cat plays c2
+  Cat exits
+  Ann brings c2 by hand
+  Ann exits
+  Ann restores a1
+  Bob sleeps
+  Bob goes offline
+  Bob plays b3
+  Bob exits
+  Bob comes online
+  Bob exits
+  Ann launches
+  Ann launches, keeps its own
+  Ann plays a4
+  Ann exits
+  Ann launches

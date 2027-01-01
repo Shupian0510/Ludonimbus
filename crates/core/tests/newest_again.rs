@@ -14,13 +14,12 @@ use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::{Cloud, Unavailable};
 use ludonimbus_core::config::{self, GameEntry};
+use ludonimbus_core::pause;
 use ludonimbus_core::played::Sitting;
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::sync::{self, Ctx, Kept, LineChoice, Outcome, Resolution, Seen, Status, Terms, WhoChanged};
-use ludonimbus_core::{catchup, paths, pause, state};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -32,19 +31,11 @@ struct Shared {
     inner: Arc<Memory>,
     /// How many requests it still answers until then. `None`: all of them.
     answers: Arc<Mutex<Option<usize>>>,
-    /// It turns down a single one after those.
-    only_once: Arc<AtomicBool>,
 }
 
 impl Shared {
     fn answers_only(&self, n: usize) {
-        self.only_once.store(false, Relaxed);
         *self.answers.lock().unwrap() = Some(n);
-    }
-
-    fn answers_all_but_one(&self, after: usize) {
-        self.only_once.store(true, Relaxed);
-        *self.answers.lock().unwrap() = Some(after);
     }
 
     /// In reach again. Whether it had to turn a request down.
@@ -62,18 +53,12 @@ impl Shared {
     }
 
     fn ask(&self) -> Result<()> {
-        let mut answers = self.answers.lock().unwrap();
-        match *answers {
-            Some(0) => {
-                *answers = (!self.only_once.load(Relaxed)).then_some(0);
-                Err(Unavailable("out of reach".into()).into())
-            }
-            Some(n) => {
-                *answers = Some(n - 1);
-                Ok(())
-            }
-            None => Ok(()),
+        match self.answers.lock().unwrap().as_mut() {
+            Some(0) => return Err(Unavailable("out of reach".into()).into()),
+            Some(n) => *n -= 1,
+            None => {}
         }
+        Ok(())
     }
 }
 
@@ -249,19 +234,6 @@ impl Device {
         self.activate();
         sync::pending_metas(KEY).len()
     }
-
-    /// It was updated a moment ago: what 1.1.1 didn't note isn't known yet.
-    fn was_just_updated(&self) {
-        self.activate();
-        let file = paths::state_file();
-        let mut noted: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-        let game = noted["games"][KEY].as_object_mut().unwrap();
-        for new in ["lastSyncedBy", "lastSyncedKnows", "there", "watched", "wasSteams", "published"] {
-            game.remove(new);
-        }
-        fs::write(file, noted.to_string()).unwrap();
-        assert!(state::game(KEY).there.is_unknown());
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -289,6 +261,9 @@ enum Over {
     Cs,
     /// The same, and A knew that there is one.
     CsKnownToA,
+    /// What they had played next to it, and nobody saw how theirs came to be level 90:
+    /// they put the file back, or chose it in a question of Steam's.
+    TheirOwnByHand,
 }
 
 /// How a version gets into the cloud.
@@ -365,9 +340,9 @@ impl Devices {
         let (a, b) = (self.add("A"), self.add("B"));
         a.save("level 40");
         uploaded(a.exits());
-        let c = (over != Over::TheirOwn).then(|| self.add("C"));
-        if let Some(c) = &c {
-            pulled(c.starts());
+        let c = matches!(over, Over::Cs | Over::CsKnownToA).then(|| self.add("C"));
+        for d in c.iter().chain((over == Over::TheirOwnByHand).then_some(&b)) {
+            pulled(d.starts());
         }
         a.save("level 90");
         let first = uploaded(a.exits());
@@ -380,6 +355,13 @@ impl Devices {
                 asked(a.sync_with(Resolution::Auto, Trigger::Passive));
             }
             b.has_the_first_of_two(&first);
+        } else if over == Over::TheirOwnByHand {
+            b.plays("level 50", Saw::All);
+            b.exits_paused();
+            asked(b.exits());
+            b.save("level 90");
+            asked(b.starts());
+            uploaded(b.sync_with(Resolution::UseLocal(None), Trigger::PreLaunch));
         } else {
             pulled(b.starts());
             b.plays("level 95", Saw::All);
@@ -447,8 +429,8 @@ fn ends(a: &Device, way: Way) -> Option<Outcome> {
 }
 
 /// A plays, and what B made newest again is what it was at. Where that was seen
-/// to go on from those saves and nothing else came up since, nobody is asked and B
-/// gets it: that a device slept meanwhile changes nothing, only the game changes
+/// to go on from those saves, and the cloud never had what came of it, nobody is asked
+/// and B gets it: that a device slept meanwhile changes nothing, only the game changes
 /// these saves. Anywhere else A's user is asked, whichever way the version got into
 /// the cloud, and nothing is replaced until they chose.
 #[test]
@@ -458,13 +440,19 @@ fn played_from_saves_that_are_newest_again() {
     let anew = [(true, Saw::Nothing), (true, Saw::All)];
     let others = [Saw::Nothing, Saw::NoStart, Saw::NoEnd, Saw::OthersCameSince].map(|saw| (false, saw));
     let here = anew.into_iter().chain(others).map(|(gone, saw)| (Over::CsKnownToA, gone, saw, "level 1"));
-    // Or all was seen, and what B's user gave up may be this.
-    let given_up = [Over::TheirOwn, Over::Cs].map(|over| (over, false, Saw::All, "level 1"));
+    // Or all was seen, but not how B came to have those again.
+    let by_hand = [(Over::TheirOwnByHand, false, Saw::All, "level 92")];
     // Or somebody put A's older saves back while the game was open, or the very
     // ones of C that B's user gave up. The programs saw only the start and the end.
     let put_back = ["level 40", "level 50"].map(|text| (Over::CsKnownToA, false, Saw::All, text));
-    let goes_on = [Saw::All, Saw::Slept].map(|saw| (Over::CsKnownToA, false, saw, "level 91"));
-    for (over, gone, saw, text) in here.chain(given_up).chain(put_back).chain(goes_on) {
+    let asks = here.chain(by_hand).chain(put_back).map(|row| (row, true));
+    let goes_on = [
+        (Over::CsKnownToA, false, Saw::All, "level 91"),
+        (Over::CsKnownToA, false, Saw::Slept, "level 91"),
+        (Over::TheirOwn, false, Saw::All, "level 1"),
+        (Over::Cs, false, Saw::All, "level 1"),
+    ];
+    for ((over, gone, saw, text), is_asked) in asks.chain(goes_on.map(|row| (row, false))) {
         let ways = [Way::AtOnce, Way::Paused].into_iter().chain((0..).map(Way::Away));
         for (n, way) in ways.enumerate() {
             let devices = Devices::new();
@@ -475,14 +463,19 @@ fn played_from_saves_that_are_newest_again() {
             }
             a.plays(text, saw);
             println!("--- over {over:?}, gone {gone}, saw {saw:?}, {text}, {way:?}");
+            if (saw, way) == (Saw::NoEnd, Way::AtOnce) {
+                // Nor does it go up while the game runs, as far as anybody knows.
+                let done_writing = Terms { quiet: Duration::ZERO, largest: u64::MAX };
+                assert_eq!(sync::checkpoint(&a.ctx(), &a.game(), done_writing, None).unwrap().kept, Kept::Held);
+            }
             let page = sync::check(&a.ctx(), &a.game()).status;
             let Some(out) = ends(&a, way) else { break };
-            if text == "level 91" {
+            if !is_asked {
                 assert_eq!(page, Status::LocalChanged);
                 assert!(matches!(out, Outcome::Uploaded { .. } | Outcome::UpToDate), "{out:?}");
                 assert_eq!(a.newest().iter().map(|(by, _)| by.as_str()).collect::<Vec<_>>(), ["A"]);
                 pulled(b.starts());
-                assert_eq!(b.saved(), "level 91");
+                assert_eq!(b.saved(), text);
                 continue;
             }
 
@@ -514,8 +507,10 @@ fn played_from_saves_that_are_newest_again() {
 
 /// A's progress gets to another device without Ludonimbus before it is in the
 /// cloud (a memory card, a USB stick). The user doesn't want it there and goes
-/// back to level 90, whichever way. A doesn't bring it back to them unasked,
-/// also when it was played on since: its user has to say which one it is.
+/// back to level 90, whichever way. Where that made a version, A doesn't bring it back
+/// to them unasked, also when it was played on since: its user has to say which one it
+/// is. Where level 90 was still newest and is the very version A is at, the cloud says
+/// nothing of it, and A goes on from there as from any.
 #[test]
 fn what_was_given_up_elsewhere_isnt_brought_back() {
     /// How C's user gives it up.
@@ -560,10 +555,7 @@ fn what_was_given_up_elsewhere_isnt_brought_back() {
                 uploaded(c.restores(&again));
             }
             GivesUp::Asked => drop(pulled(c.takes_the_clouds())),
-            GivesUp::Restored | GivesUp::ItsOwn => {
-                let out = c.restores(&again);
-                assert_eq!(matches!(out, Outcome::Uploaded { .. }), gives_up == GivesUp::Restored, "{out:?}");
-            }
+            GivesUp::Restored | GivesUp::ItsOwn => drop(pulled(c.restores(&again))),
             GivesUp::Imported => c.imports("level 90"),
             GivesUp::OfAnotherLine => {
                 let d = devices.add("D");
@@ -576,14 +568,6 @@ fn what_was_given_up_elsewhere_isnt_brought_back() {
         }
         assert_eq!((c.saved().as_str(), c.newest().len()), ("level 90", 1));
         let of_c = c.newest()[0].1.clone();
-        // It has a count of what was given up for it, whether that is a version
-        // or not.
-        if gives_up != GivesUp::ItsOwn {
-            let manifest = c.store.inner.read(&format!("games/{KEY}/saves/main/{of_c}.json")).unwrap().unwrap();
-            let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
-            let device = manifest["deviceId"].as_str().unwrap();
-            assert_eq!((&manifest["vv"][device], &manifest["info"]["knows"][device]), (&2.into(), &serde_json::json!([[1, 2]])), "{manifest}");
-        }
         // C has nothing else to say or to ask about.
         assert!(matches!(c.starts(), Outcome::UpToDate));
 
@@ -591,7 +575,8 @@ fn what_was_given_up_elsewhere_isnt_brought_back() {
             a.plays("level 92", Saw::All);
         }
         let out = a.exits();
-        if gives_up == GivesUp::ItsOwn {
+        if matches!(gives_up, GivesUp::Asked | GivesUp::Restored | GivesUp::ItsOwn) {
+            assert_eq!(of_c, again, "nothing new came to the cloud");
             uploaded(out);
             pulled(c.starts());
         } else {
@@ -606,247 +591,14 @@ fn what_was_given_up_elsewhere_isnt_brought_back() {
     }
 }
 
-/// Level 90 is the newest once more, and what somebody gave up for it can't be what
-/// is played from there since. Nobody is asked, whoever brought it back.
+/// Saves are moved from one device to another by hand (a memory card, a USB stick), and
+/// back. Who was given others never has those replaced unasked by what was played on from
+/// the ones that were moved, or looks just like them, whatever a program saw: with the
+/// game open it looks as if they had been played there.
 #[test]
-fn what_was_given_up_before_isnt_what_is_played_since() {
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    enum GaveUp {
-        /// A's user themselves: what C had played, which was in the cloud.
-        CsHere,
-        /// They themselves: what was only here.
-        ItsOwnHere,
-        /// C's user, before A had level 90.
-        BeforeItWasHere,
-        /// C's user, before A looked at a copy of it.
-        BeforeACopy,
-        /// The same, and they deleted it by then.
-        AndDeleted,
-        /// Nobody anything: a device with 1.1.1 only brought the same saves
-        /// under another number.
-        Nothing,
-    }
-    use GaveUp::*;
-    for gave_up in [CsHere, ItsOwnHere, BeforeItWasHere, BeforeACopy, AndDeleted, Nothing] {
-        println!("--- {gave_up:?}");
-        let devices = Devices::new();
-        let (a, b, c) = (devices.add("A"), devices.add("B"), devices.add("C"));
-        b.save("level 90");
-        let first = uploaded(b.exits());
-        if !matches!(gave_up, BeforeItWasHere | Nothing) {
-            pulled(a.starts());
-        }
-        match gave_up {
-            CsHere => {
-                pulled(c.starts());
-                c.plays("level 91", Saw::Nothing);
-                uploaded(c.exits());
-                pulled(b.starts());
-                uploaded(a.restores(&first));
-            }
-            ItsOwnHere => {
-                a.plays("level 91", Saw::All);
-                assert!(matches!(a.restores(&first), Outcome::Pulled { .. }));
-                // Kept beside the history, by A itself.
-                assert_eq!(a.newest(), [("B".to_string(), first.clone())]);
-            }
-            BeforeItWasHere | BeforeACopy | AndDeleted => {
-                c.save("level 91");
-                pulled(c.takes_the_clouds());
-                if gave_up == AndDeleted {
-                    let list = c.ctx().cloud().unwrap().list_snapshots(KEY).unwrap();
-                    let kept = list.into_iter().find(|s| s.side).unwrap().id;
-                    sync::delete_snapshot(&c.ctx(), &c.game(), &kept).unwrap();
-                }
-                if gave_up == BeforeItWasHere {
-                    pulled(a.starts());
-                } else {
-                    b.imports("level 90");
-                    assert!(matches!(a.starts(), Outcome::UpToDate));
-                }
-            }
-            Nothing => {
-                c.save("level 90");
-                c.exits_paused();
-                c.sync_with(Resolution::Auto, Trigger::Passive);
-                c.imports("level 90");
-                for made in c.ctx().cloud().unwrap().list_snapshots(KEY).unwrap() {
-                    if made.device_name == "C" {
-                        devices.store.is_of_1_1_1(&made.id);
-                    }
-                }
-                assert!(matches!(b.starts(), Outcome::UpToDate));
-                pulled(a.starts());
-            }
-        }
-        if gave_up == CsHere {
-            uploaded(b.restores(&first));
-        } else {
-            b.imports("level 90");
-        }
-        assert_eq!((b.newest().len(), b.newest()[0].0.as_str(), b.saved().as_str()), (1, "B", "level 90"));
-
-        a.plays("level 92", Saw::All);
-        uploaded(a.exits());
-        pulled(b.starts());
-        assert_eq!((b.saved().as_str(), b.newest().len()), ("level 92", 1));
-    }
-}
-
-/// C's user has A's progress without Ludonimbus, and takes the newest version
-/// instead: the very one that A went on from, so nothing new is made of it. The
-/// cloud goes out of reach somewhere on the way, for good or for a moment, and what
-/// they gave up waits on C. B brings the same saves once more meanwhile, and A plays
-/// on: neither can know. A's progress doesn't come back to C unasked for that. Nor
-/// does it when what they gave up was deleted: as long as "recently deleted" has it,
-/// and for good where it was in the history, which has a count of it.
-#[test]
-fn what_was_given_up_waits_or_is_deleted() {
-    for for_a_moment in [false, true] {
-        for after in 0.. {
-            let devices = Devices::new();
-            let (a, b, c) = (devices.add("A"), devices.add("B"), devices.add("C"));
-            a.save("level 90");
-            uploaded(a.exits());
-            pulled(b.starts());
-            c.save("level 91");
-            let shown = asked(c.starts());
-            let (ctx, game) = (c.ctx(), c.game());
-            if for_a_moment {
-                c.store.answers_all_but_one(after);
-            } else {
-                c.store.answers_only(after);
-            }
-            let out = sync::sync(&ctx, &game, Resolution::UseCloud(Some(shown)), Trigger::PreLaunch);
-            let cut = c.store.is_back();
-            println!("--- away after {after} requests, for a moment {for_a_moment}: {out:?}");
-            if c.saved() == "level 91" {
-                // Nothing was given up yet.
-                asked(c.starts());
-                continue;
-            }
-
-            b.imports("level 90");
-            a.plays("level 92", Saw::All);
-            let asked_there = matches!(a.exits(), Outcome::Conflict { .. });
-            let out = c.starts();
-            assert!(asked_there || matches!(out, Outcome::Conflict { .. }), "brought back unasked: {out:?}");
-            assert_eq!((c.waiting(), c.saved().as_str()), (0, "level 90"));
-            if !cut {
-                break;
-            }
-        }
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    enum Now {
-        Deleted,
-        ForGood,
-    }
-    for (beside, now) in [(true, Now::Deleted), (true, Now::ForGood), (false, Now::Deleted), (false, Now::ForGood)] {
-        println!("--- beside the history {beside}, now {now:?}");
-        let devices = Devices::new();
-        let (a, b, c) = (devices.add("A"), devices.add("B"), devices.add("C"));
-        a.save("level 90");
-        let first = uploaded(a.exits());
-        pulled(b.starts());
-        let given_up = if beside {
-            // They have it without Ludonimbus, and take the cloud's, which stays
-            // the newest version.
-            c.save("level 91");
-            pulled(c.takes_the_clouds());
-            let list = c.ctx().cloud().unwrap().list_snapshots(KEY).unwrap();
-            list.into_iter().find(|s| s.side).unwrap().id
-        } else {
-            pulled(c.starts());
-            c.plays("level 91", Saw::Nothing);
-            let given_up = uploaded(c.exits());
-            uploaded(c.restores(&first));
-            given_up
-        };
-        sync::delete_snapshot(&c.ctx(), &c.game(), &given_up).unwrap();
-        if now == Now::ForGood {
-            sync::purge_deleted(&c.ctx(), &c.game(), &given_up).unwrap();
-        }
-        if beside {
-            b.imports("level 90");
-        }
-
-        a.plays("level 92", Saw::All);
-        let out = a.exits();
-        if (beside, now) == (true, Now::ForGood) {
-            // Nobody can tell any more.
-            uploaded(out);
-        } else {
-            assert!(matches!(out, Outcome::Conflict { who_changed: WhoChanged::Unknown, .. }), "{out:?}");
-        }
-        assert_eq!(a.saved(), "level 92");
-    }
-}
-
-/// The saves on C are those of level 90 again, and no program saw how: somebody
-/// put the file back, or chose it in a question of Steam's. What was there in
-/// between may have been B's progress, so B's user is asked. Not where these
-/// saves are newer than what C was at: nobody went back then.
-#[test]
-fn saves_that_went_back_by_themselves() {
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    enum C {
-        /// Played level 50 next to it, and nobody chose yet.
-        Asked,
-        /// The same, and A's user kept level 90. A runs 1.1.1, which doesn't say
-        /// that level 50 was given up for it.
-        AtAnotherOne,
-        /// Is still at level 40, from before.
-        Behind,
-    }
-    for c_is in [C::Asked, C::AtAnotherOne, C::Behind] {
-        println!("--- C {c_is:?}");
-        let devices = Devices::new();
-        let (a, b, c) = (devices.add("A"), devices.add("B"), devices.add("C"));
-        a.save("level 40");
-        uploaded(a.exits());
-        pulled(c.starts());
-        a.save("level 90");
-        uploaded(a.exits());
-        pulled(b.starts());
-        if c_is != C::Behind {
-            c.plays("level 50", Saw::All);
-            c.exits_paused();
-            asked(c.exits());
-            asked(b.starts());
-        }
-        if c_is == C::AtAnotherOne {
-            asked(a.starts());
-            a.store.is_of_1_1_1(&uploaded(a.sync_with(Resolution::UseLocal(None), Trigger::PreLaunch)));
-            assert!(matches!(b.starts(), Outcome::UpToDate));
-        }
-
-        c.save("level 91");
-        c.save("level 90");
-        if c_is == C::Asked {
-            asked(c.starts());
-            uploaded(c.sync_with(Resolution::UseLocal(None), Trigger::PreLaunch));
-        } else {
-            assert!(matches!(c.starts(), Outcome::UpToDate));
-            c.imports("level 90");
-        }
-        assert_eq!((c.newest().len(), c.newest()[0].0.as_str()), (1, "C"));
-
-        b.plays("level 92", Saw::All);
-        let out = b.exits();
-        assert_eq!(matches!(out, Outcome::Conflict { .. }), c_is != C::Behind, "{out:?}");
-        assert_eq!(matches!(c.starts(), Outcome::Pulled { .. }), c_is == C::Behind);
-    }
-}
-
-/// B's level 50 gets to A by hand while the cloud is out of reach, and then what
-/// A had comes back, by hand too: with the game open, or closed. Both wait. The
-/// first is B's version under another name, so A is at one of the newest itself
-/// then. That doesn't tell how its saves came back: its user is asked, and B keeps
-/// level 50. Only what was played on from there goes over it.
-#[test]
-fn saves_put_back_by_hand_dont_go_over_anothers() {
+fn saves_moved_by_hand_dont_go_over_what_was_chosen() {
+    // B's level 50 gets to A while the cloud is out of reach, and then what A had comes
+    // back, or A plays on from it. All of that waits. B keeps level 50.
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Back {
         ToWhatWasSynced,
@@ -866,19 +618,16 @@ fn saves_put_back_by_hand_dont_go_over_anothers() {
         b.plays("level 50", Saw::All);
         uploaded(b.exits());
 
-        a.activate();
-        pause::pause().unwrap();
-        let waits = || assert!(matches!(a.exits(), Outcome::Queued { .. }));
         let by_hand = |text: &str| {
             if !open {
                 a.save(text);
             }
             a.plays(text, Saw::All);
-            waits();
+            a.exits_paused();
         };
         if back == Back::ToItsOwn {
             a.plays("level 45", Saw::All);
-            waits();
+            a.exits_paused();
         }
         by_hand("level 50");
         match back {
@@ -886,29 +635,20 @@ fn saves_put_back_by_hand_dont_go_over_anothers() {
             Back::ToItsOwn => by_hand("level 45"),
             Back::No => {
                 a.plays("level 60", Saw::All);
-                waits();
+                a.exits_paused();
             }
         }
-        pause::resume().unwrap();
-        let out = a.exits();
+        asked(a.exits());
         assert_eq!(a.waiting(), 0);
-        if back == Back::No {
-            assert!(matches!(out, Outcome::UpToDate), "{out:?}");
-            pulled(b.starts());
-            assert_eq!((b.saved().as_str(), b.newest().len()), ("level 60", 1));
-        } else {
-            asked(out);
-            assert!(!matches!(b.starts(), Outcome::Pulled { .. }));
-            assert_eq!(b.saved(), "level 50");
-        }
+        assert!(!matches!(b.starts(), Outcome::Pulled { .. }));
+        assert_eq!(b.saved(), "level 50");
     }
-}
 
-/// Saves get to another device by hand before their own device has them in the cloud.
-/// Nobody saw either being played, so what goes up says nothing about it, and that they
-/// are the same isn't enough to go over what a user has just chosen: they are asked.
-#[test]
-fn saves_brought_by_hand_dont_go_over_what_was_chosen() {
+    // C plays on from level 90 without the cloud. That gets to B, and isn't wanted there:
+    // somebody puts level 90 on B. It is next to A's version then, with the same saves.
+    // Who was at A's goes on from that one, as the cloud never had level 91. Anywhere else
+    // nobody can tell: C knows only the saves it began with, or somebody took one of the
+    // two since.
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum B {
         /// Had nothing yet.
@@ -918,10 +658,6 @@ fn saves_brought_by_hand_dont_go_over_what_was_chosen() {
         /// Played its own, and nobody chose yet.
         Asked,
     }
-    // C plays on from level 90 without the cloud. That gets to B by hand, and isn't
-    // wanted there: somebody puts level 90 on B, by hand too. It is next to A's version
-    // then, with the same saves, and isn't what C went on from: also when C knows only
-    // the saves it began with, and when somebody took one of the two since.
     for (b_is, synced, chosen) in [(B::New, true, false), (B::New, false, true), (B::Behind, true, true), (B::Behind, false, false), (B::Asked, true, false)] {
         println!("--- B {b_is:?}, C was synced {synced}, chosen again {chosen}");
         let devices = Devices::new();
@@ -952,18 +688,24 @@ fn saves_brought_by_hand_dont_go_over_what_was_chosen() {
         if chosen {
             let d = devices.add("D");
             d.save("level 10");
+            d.exits_paused();
             pulled(d.takes_the_clouds());
             assert_eq!((c.newest().len(), c.newest()[0].0.as_str()), (1, "D"));
         }
 
-        asked(c.exits());
-        assert!(!matches!(b.starts(), Outcome::Pulled { .. }));
-        assert_eq!(b.saved(), "level 90");
+        if synced && !chosen {
+            uploaded(c.exits());
+            pulled(b.starts());
+            assert_eq!((b.saved().as_str(), b.newest().len()), ("level 91", 1));
+        } else {
+            asked(c.exits());
+            assert!(!matches!(b.starts(), Outcome::Pulled { .. }));
+            assert_eq!(b.saved(), "level 90");
+        }
     }
 
-    // D's level 60 gets to A with the game open there. A program saw it begin with
-    // level 40 and end with that, as if it had been played there. D uploads it later,
-    // and it goes on from D's level 50, which A never had and B's user gave up.
+    // D's level 60 gets to A with the game open there. D uploads it later, and it goes on
+    // from D's level 50, which A never had and B's user gave up.
     for (before, after) in [(None, None), (Some("level 45"), None), (None, Some("level 61"))] {
         println!("--- played before {before:?}, and after {after:?}");
         let devices = Devices::new();
@@ -992,79 +734,33 @@ fn saves_brought_by_hand_dont_go_over_what_was_chosen() {
         assert!(!matches!(b.starts(), Outcome::Pulled { .. }));
         assert_eq!(b.saved(), "level 40");
     }
-}
 
-/// A's level 50 gets to C by hand, which hasn't synced yet and uploads it. Then other
-/// saves are put there, by hand too, and C uploads those on top of it. A still has
-/// level 50 and is at no version: it hasn't synced either, or its user is being asked
-/// and hasn't answered. The newest version went on from the very same, and yet nobody
-/// asked A's user about them. So with one that was synced and played on without the
-/// cloud.
-#[test]
-fn what_is_here_isnt_given_up_by_who_got_a_copy() {
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    enum A {
-        /// Nobody has synced yet.
-        First,
-        Asked,
-        Synced,
-    }
-    for (a_is, saw) in [A::First, A::Asked, A::Synced].into_iter().flat_map(|a| [(a, Saw::All), (a, Saw::Nothing)]) {
-        println!("--- A {a_is:?}, seen {saw:?}");
+    // A's level 50 gets to C, which uploads it, and then others on top of that. A still has
+    // it. The newest version went on from the very same, and yet nobody asked A's user:
+    // they never synced, or played that without the cloud.
+    for synced in [false, true] {
+        println!("--- A was synced {synced}");
         let devices = Devices::new();
         let (a, b, c) = (devices.add("A"), devices.add("B"), devices.add("C"));
-        if a_is != A::First {
+        if synced {
             b.save("level 40");
             uploaded(b.exits());
-        }
-        if a_is == A::Asked {
-            pulled(c.starts());
-        }
-        if a_is == A::Synced {
             pulled(a.starts());
         }
-        if a_is != A::Asked {
-            a.activate();
-            pause::pause().unwrap();
-        }
-        a.plays("level 50", saw);
-        match (a.exits(), a_is) {
-            (Outcome::Conflict { .. }, A::Asked) | (Outcome::Queued { .. }, _) => {}
-            (other, _) => panic!("{other:?}"),
-        }
-
+        a.plays("level 50", Saw::All);
+        a.exits_paused();
         c.save("level 50");
-        match a_is {
-            A::First => {
-                uploaded(c.exits());
-            }
-            // While it can't reach the cloud, so nobody asks which of the two it is to be.
-            A::Asked => {
-                c.activate();
-                pause::pause().unwrap();
-                assert!(matches!(c.exits(), Outcome::Queued { .. }));
-            }
-            A::Synced => {
-                let shown = asked(c.exits());
-                uploaded(c.sync_with(Resolution::UseLocal(Some(shown)), Trigger::AutoExit));
-            }
+        if synced {
+            asked(c.exits());
+            uploaded(c.sync_with(Resolution::UseLocal(None), Trigger::AutoExit));
+        } else {
+            uploaded(c.exits());
         }
         c.save("level 45");
-        let out = c.exits();
-        if a_is == A::Asked {
-            assert!(matches!(out, Outcome::Queued { .. }), "{out:?}");
-            pause::resume().unwrap();
-            assert!(matches!(c.sync_with(Resolution::Auto, Trigger::Passive), Outcome::UpToDate));
-        } else {
-            uploaded(out);
-        }
-        assert_eq!(c.waiting(), 0);
+        uploaded(c.exits());
 
-        a.activate();
-        pause::resume().unwrap();
         let shown = asked(a.starts());
-        assert_eq!(sync::check(&a.ctx(), &a.game()).status, Status::Conflict);
-        assert_eq!(a.saved(), "level 50");
+        assert_eq!((sync::check(&a.ctx(), &a.game()).status, a.saved().as_str()), (Status::Conflict, "level 50"));
         // One answer ends it.
         a.sync_with(Resolution::UseCloud(Some(shown)), Trigger::PreLaunch);
         assert!(matches!(a.starts(), Outcome::UpToDate), "{:?}", a.newest());
@@ -1074,10 +770,8 @@ fn what_is_here_isnt_given_up_by_who_got_a_copy() {
 /// One question is enough, also where the same comes back day after day.
 #[test]
 fn nobody_is_asked_every_day() {
-    // A game whose saves are one of two again and again, and B still has 1.1.1. A's
-    // user took B's once, so the line has them under a name of A's as well, and no
-    // version of 1.1.1 ever says that it has that one in it. A is asked once, as B
-    // went on without having seen that, and not whenever those saves are back.
+    // A game whose saves are one of two again and again, and B still has 1.1.1. A's user
+    // took B's once, and isn't asked whenever those saves are back.
     let devices = Devices::new();
     let (a, b) = (devices.add("A"), devices.add("B"));
     let by_1_1_1 = |out: Outcome| {
@@ -1095,11 +789,9 @@ fn nobody_is_asked_every_day() {
     }
     // B is away by the time A's user takes those.
     pulled(a.takes_the_clouds());
-    assert_eq!(a.newest()[0].0, "A");
     b.plays("in a run", Saw::Nothing);
     b.exits_paused();
-    let shown = asked(b.exits());
-    by_1_1_1(b.sync_with(Resolution::UseLocal(Some(shown)), Trigger::AutoExit));
+    assert!(matches!(b.exits(), Outcome::UpToDate));
     for made in b.ctx().cloud().unwrap().list_snapshots(KEY).unwrap() {
         if made.device_name == "B" {
             devices.store.is_of_1_1_1(&made.id);
@@ -1117,7 +809,7 @@ fn nobody_is_asked_every_day() {
         b.plays(text, Saw::All);
         by_1_1_1(b.exits());
     }
-    assert_eq!(asked, 1);
+    assert_eq!(asked, 0);
     drop(devices);
 
     // A handheld is only played away from home, and sleeps in the middle of every
@@ -1147,85 +839,6 @@ fn nobody_is_asked_every_day() {
         assert_eq!((pc.saved(), pc.newest().len()), (format!("day {day}, on the way back"), 1));
     }
     assert_eq!(asked, [("Deck", 1), ("PC", 1)]);
-}
-
-/// The first day of a cloud. Nobody had written anything into it when a device looked,
-/// and it takes the cloud for one of 0.6 for some hours.
-#[test]
-fn on_the_first_day_of_a_cloud() {
-    // What waits on C goes up before the game starts all the same: until then its user
-    // can't be asked about it, nor get it back.
-    for a_uploads in [true, false] {
-        println!("--- A uploads meanwhile {a_uploads}");
-        let devices = Devices::new();
-        let (a, c) = (devices.add("A"), devices.add("C"));
-        sync::check(&c.ctx(), &c.game());
-        // As long as nothing waits it makes no difference, and nobody looks again.
-        devices.store.inner.take();
-        assert!(matches!(c.starts(), Outcome::NothingToSave));
-        assert_eq!(devices.store.inner.take().read, 0);
-        c.store.answers_only(0);
-        c.plays("level 5", Saw::All);
-        assert!(matches!(c.exits(), Outcome::Queued { .. }));
-        assert!(c.store.is_back());
-        if a_uploads {
-            a.save("level 1");
-            uploaded(a.exits());
-            // C has these by hand by now.
-            c.save("level 1");
-            let shown = asked(c.starts());
-            assert_eq!(c.newest().iter().find(|(_, id)| *id == shown.cloud).unwrap().0, "C");
-            pulled(c.sync_with(Resolution::UseCloud(Some(shown)), Trigger::PreLaunch));
-        } else {
-            c.has_no_saves();
-            pulled(c.starts());
-        }
-        assert_eq!((c.saved().as_str(), c.waiting()), ("level 5", 0));
-    }
-
-    // Three other devices have a newest version each by then. What D's user picks one
-    // after the other goes up before the next question, and each counts on the one
-    // before: nobody is asked again.
-    for (keeps_the_last, plays) in [(false, false), (true, false), (false, true)] {
-        println!("--- keeps the last {keeps_the_last}, plays {plays}");
-        let devices = Devices::new();
-        let d = devices.add("D");
-        assert!(matches!(d.starts(), Outcome::NothingToSave));
-        let others = ["A", "B", "C"].map(|name| devices.add(name));
-        others[0].save("level 1");
-        uploaded(others[0].exits());
-        others[1..].iter().for_each(|o| drop(pulled(o.starts())));
-        for (o, level) in others.iter().zip(["level 2", "level 3", "level 4"]) {
-            o.plays(level, Saw::All);
-            o.exits_paused();
-        }
-        others.iter().for_each(|o| drop(o.exits()));
-        assert_eq!(d.newest().len(), 3);
-
-        let mut questions = 0;
-        while let Outcome::Conflict { cloud, local_hash, .. } = d.starts() {
-            questions += 1;
-            let shown = Some(Seen { cloud: cloud.id, local: local_hash });
-            if questions == 3 && keeps_the_last {
-                uploaded(d.sync_with(Resolution::UseLocal(shown), Trigger::PreLaunch));
-            } else {
-                pulled(d.sync_with(Resolution::UseCloud(shown), Trigger::PreLaunch));
-            }
-        }
-        assert_eq!((questions, d.waiting(), d.newest().len()), (3, 0, 1));
-        if plays {
-            d.plays("level 5", Saw::All);
-            uploaded(d.exits());
-        } else {
-            assert!(matches!(d.exits(), Outcome::UpToDate));
-        }
-        assert_eq!((d.waiting(), d.newest().len(), d.newest()[0].0.as_str()), (0, 1, "D"));
-        for o in &others {
-            // One of them may have it already.
-            assert!(matches!(o.starts(), Outcome::Pulled { .. } | Outcome::UpToDate));
-            assert_eq!(o.saved(), d.saved());
-        }
-    }
 }
 
 /// Somebody saw A go on from those saves while the cloud was out of reach. Where
@@ -1353,135 +966,42 @@ fn what_was_played_while_the_cloud_was_out_of_reach() {
         assert!(!matches!(b.starts(), Outcome::Pulled { .. }));
         assert_eq!((a.saved().as_str(), b.saved().as_str()), (text, "level 90"));
     }
-}
 
-/// The user makes a backup while the cloud is out of reach. With the saves that
-/// were synced last it is no progress (#380): it is kept beside the history,
-/// and what B played meanwhile comes here without a question. With new ones it
-/// is, and the user is asked.
-#[test]
-fn a_backup_made_while_the_cloud_is_out_of_reach() {
-    for (played, paused) in [(false, false), (false, true), (true, false), (true, true)] {
-        println!("--- played {played}, paused {paused}");
+    // A backup of what was synced last is no progress: what B played comes here. One of
+    // new saves is, and its user is asked.
+    for played in [false, true] {
+        println!("--- a backup, played {played}");
         let devices = Devices::new();
         let (a, b) = (devices.add("A"), devices.add("B"));
         a.save("level 1");
         uploaded(a.exits());
         pulled(b.starts());
-
-        a.activate();
-        if paused {
-            pause::pause().unwrap();
-        } else {
-            a.store.answers_only(0);
-        }
+        a.store.answers_only(0);
         if played {
             a.plays("level 2", Saw::All);
         }
-        let Outcome::Queued { id, .. } = sync::backup_now(&a.ctx(), &a.game(), "mine").unwrap() else { panic!("not kept") };
-        if paused {
-            pause::resume().unwrap();
-        } else {
-            assert!(a.store.is_back());
-        }
+        assert!(matches!(sync::backup_now(&a.ctx(), &a.game(), "mine").unwrap(), Outcome::Queued { .. }));
+        assert!(a.store.is_back());
         b.plays("level 5", Saw::All);
         uploaded(b.exits());
-
         let out = a.starts();
-        if played {
-            assert!(matches!(out, Outcome::Conflict { who_changed: WhoChanged::Both, .. }), "{out:?}");
-        } else {
-            pulled(out);
-            assert_eq!((a.saved().as_str(), a.newest().len()), ("level 5", 1));
-            assert!(matches!(b.starts(), Outcome::UpToDate));
-        }
-        let list = a.ctx().cloud().unwrap().list_snapshots(KEY).unwrap();
-        let mine: Vec<_> = list.iter().filter(|s| s.comment == "mine").map(|s| (&s.id, s.trigger, s.side)).collect();
-        assert_eq!((mine, a.waiting()), (vec![(&id, Trigger::Manual, !played)], 0));
+        assert_eq!(matches!(out, Outcome::Conflict { who_changed: WhoChanged::Both, .. }), played, "{out:?}");
+        assert_eq!((a.saved().as_str(), a.waiting()), (if played { "level 2" } else { "level 5" }, 0));
     }
-}
 
-/// It is uploaded while the game runs, by another program than the one that
-/// watches it: the launch wrapper has a marker for that. Without one, nobody
-/// is known to watch.
-#[test]
-fn uploaded_by_another_program_than_the_one_that_watches() {
-    for watched in [true, false] {
-        let devices = Devices::new();
-        let (a, b) = devices.at_level_90_again(Over::CsKnownToA);
-        let (game, since) = (a.game(), Utc::now());
-        sync::note_start(&game, since);
-        sync::note_looked(std::iter::empty());
-        if watched {
-            catchup::write_marker(&catchup::marker_file(KEY), "playing", Some(&Sitting::new(since))).unwrap();
-        }
-        a.save("half way");
-        let done_writing = Terms { quiet: Duration::ZERO, largest: u64::MAX };
-        let kept = sync::checkpoint(&a.ctx(), &game, done_writing, None).unwrap().kept;
-        assert_eq!(kept, if watched { Kept::Uploaded } else { Kept::Held });
-        // It ends, and its last part goes on from the first.
-        a.save("to the end");
-        if watched {
-            sync::note_end(&game, &Sitting::new(since));
-        }
-        let asked = matches!(a.exits(), Outcome::Conflict { .. });
-        assert_eq!((asked, a.newest()[0].0.as_str()), (!watched, if watched { "A" } else { "B" }));
-        assert_eq!(matches!(b.starts(), Outcome::Pulled { .. }), watched);
-    }
-}
-
-/// A session nobody saw goes on from what was synced last, as ever: this is every
-/// session of a device that has just been updated, or on which the game isn't started
-/// through a program that watches. A was at its own version or at B's when it was
-/// updated, and what is noted since then isn't there: nobody is asked for that. Where
-/// that version was made the newest again meanwhile nothing here can tell what came up
-/// since, and the user is asked once, unless it was synced before they played.
-#[test]
-fn a_device_that_was_just_updated() {
-    let rows = [
-        (false, false, false, Saw::All),
-        (false, false, false, Saw::Nothing),
-        (true, false, false, Saw::Nothing),
-        (false, true, false, Saw::All),
-        (true, true, false, Saw::All),
-        (false, true, true, Saw::Nothing),
-    ];
-    for (at_bs, again, synced, saw) in rows {
-        println!("--- at B's {at_bs}, made newest again {again}, synced since {synced}, saw {saw:?}");
-        let devices = Devices::new();
-        let (a, b) = (devices.add("A"), devices.add("B"));
-        a.save("level 40");
-        uploaded(a.exits());
-        pulled(b.starts());
-        if at_bs {
-            b.plays("level 90", Saw::All);
-            uploaded(b.exits());
-            pulled(a.starts());
-        } else {
-            a.save("level 90");
-            uploaded(a.exits());
-            pulled(b.starts());
-        }
-        a.was_just_updated();
-        if again {
-            let level_90 = b.newest()[0].1.clone();
-            b.plays("level 95", Saw::All);
-            uploaded(b.exits());
-            uploaded(b.restores(&level_90));
-        }
-        if synced {
-            assert!(matches!(a.starts(), Outcome::UpToDate));
-        }
-        a.plays("level 91", saw);
-        if again && !synced {
-            asked(a.exits());
-            uploaded(a.sync_with(Resolution::UseLocal(None), Trigger::SyncNow));
-        } else {
-            uploaded(a.exits());
-        }
-        assert_eq!(a.newest().len(), 1);
-        pulled(b.starts());
-        assert!(matches!(a.starts(), Outcome::UpToDate));
-        assert!(!state::game(KEY).there.is_unknown());
-    }
+    // A looked at a cloud that was still empty, and takes it for one of 0.6 for some
+    // hours. What waits goes up before the game starts all the same: until then its user
+    // can't be asked about it, nor get it back.
+    let devices = Devices::new();
+    let (a, b) = (devices.add("A"), devices.add("B"));
+    sync::check(&a.ctx(), &a.game());
+    a.store.answers_only(0);
+    a.plays("level 5", Saw::All);
+    assert!(matches!(a.exits(), Outcome::Queued { .. }));
+    assert!(a.store.is_back());
+    b.save("level 1");
+    uploaded(b.exits());
+    a.save("level 1"); // by hand
+    pulled(a.takes_the_clouds());
+    assert_eq!((a.saved().as_str(), a.waiting()), ("level 5", 0));
 }

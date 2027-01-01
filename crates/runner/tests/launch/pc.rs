@@ -241,15 +241,6 @@ impl Pc {
         }
     }
 
-    /// Whether the newest version says that a program saw it being played.
-    pub fn says_it_was_played(&self, cloud: &Cloud) -> bool {
-        let newest = self.versions().into_iter().find(|v| v.head).unwrap();
-        let line = Ctx::load().unwrap().cloud().unwrap().line_path(KEY).unwrap().unwrap();
-        let version = fs::read(cloud.folder().join(v2::manifest_path(&line, &newest.id))).unwrap();
-        let version: serde_json::Value = serde_json::from_slice(&version).unwrap();
-        version["info"]["played"] == true
-    }
-
     /// Whether the cloud has a version this device made with just `text` in it.
     pub fn kept(&self, text: &str) -> bool {
         let name = self.here.file_name().unwrap().to_string_lossy();

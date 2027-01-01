@@ -1284,28 +1284,16 @@ pub fn trashed(store: &dyn Store, place: &Place) -> Result<Vec<Trashed>> {
     Ok(out)
 }
 
-/// What "recently deleted" has of a line ([`trashed_sides`]).
-#[derive(Debug, Default, PartialEq)]
-pub struct TrashedSides {
-    /// All that is in it, by id.
-    pub all: BTreeSet<String>,
-    /// Those that were kept beside the history, but for the ones the caller has.
-    pub sides: Vec<IndexEntry>,
-}
-
-/// The versions in "recently deleted" that were kept beside the history, but
+/// The versions in "recently deleted", from the history and from beside it, but
 /// for those the caller has (`known`): one listing for each folder, and one
 /// read for each version it doesn't have. Records that can't be understood are
 /// skipped, as with [`trashed`].
-pub fn trashed_sides(store: &dyn Store, place: &Place, known: impl Fn(&str) -> bool) -> Result<TrashedSides> {
-    let mut out = TrashedSides::default();
+pub fn trashed_besides(store: &dyn Store, place: &Place, known: impl Fn(&str) -> bool) -> Result<Vec<IndexEntry>> {
+    let mut out = Vec::new();
     for dir in &place.dirs {
-        for id in store.list(&v2::trash_dir(dir))?.iter().filter_map(record_id) {
-            if !known(id) {
-                let record = store.read(&v2::trash_path(dir, id))?.and_then(|bytes| parse_record(&bytes, id));
-                out.sides.extend(record.map(|r| r.meta.summary()).filter(IndexEntry::is_side));
-            }
-            out.all.insert(id.to_string());
+        for id in store.list(&v2::trash_dir(dir))?.iter().filter_map(record_id).filter(|id| !known(id)) {
+            let record = store.read(&v2::trash_path(dir, id))?.and_then(|bytes| parse_record(&bytes, id));
+            out.extend(record.map(|r| r.meta.summary()));
         }
     }
     Ok(out)

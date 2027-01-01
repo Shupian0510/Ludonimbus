@@ -37,10 +37,13 @@ pub enum Kind {
     /// Installed through Steam, whose own cloud keeps the saves until the user
     /// lets Ludonimbus ([`Act::ToSync`]).
     Steam,
+    /// Installed on a PC, from a store that Steam's own cloud knows nothing of. It keeps
+    /// the very files the one from Steam does.
+    Epic,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Switch, Kind::Eden, Kind::Ryujinx, Kind::Pc, Kind::Snes9x, Kind::Steam];
+    pub const ALL: [Kind; 7] = [Kind::Switch, Kind::Eden, Kind::Ryujinx, Kind::Pc, Kind::Snes9x, Kind::Steam, Kind::Epic];
 
     /// Who can go on from whose saves: the kinds with the same answer.
     pub fn saves(self) -> &'static str {
@@ -48,7 +51,7 @@ impl Kind {
             Kind::Switch | Kind::Eden | Kind::Ryujinx => "Switch",
             Kind::Pc => "PC",
             Kind::Snes9x => "SNES",
-            Kind::Steam => "Steam",
+            Kind::Steam | Kind::Epic => "Steam",
         }
     }
 }

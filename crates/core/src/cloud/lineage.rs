@@ -37,54 +37,16 @@
 //! were one left out, no later one could say it, and a device that is at it
 //! would ask for good.
 //!
-//! **The same saves under two names.** A version made current again is a copy of
-//! an older one, and may stand for more: a user gave up others for it. Which one a
-//! device is at is what it noted. What another version has in it is told by what
-//! that one says, never by saves that look the same ([`LineView::has`]). A device
-//! that noted none, as it hasn't synced yet or its user is being asked, may be at any
-//! that has its saves: each of them has to be in the other one, and what the device
-//! itself put beside the history has to be, too ([`LineView::has_these`]).
-//!
-//! **Under no name yet.** Saves get to other devices without Ludonimbus, too:
-//! Steam Cloud brings them, a memory card moves over, somebody copies the
-//! files. A user sees them there, doesn't want them and goes back to the saves
-//! they were played on from. Where they were played nobody hears of that, and
-//! uploading them there would bring them back. So they go on top of a copy of
-//! those saves only while nothing else came up since this device was at them
-//! ([`LineView::may_be_passed_over`]). Whoever gave them up took something else
-//! for them:
-//!
-//! - other saves: the copy takes the place of those;
-//! - these very ones: then what was given up is kept beside the history, or
-//!   takes a count of that device ([`crate::state::GameState::count_given_up`]),
-//!   which no version has;
-//! - these ones by hand, or in a question of Steam's: the files went back by
-//!   themselves then, on a device that was at another version. A copy made of
-//!   them names that one, and this version of Ludonimbus takes a count for it.
-//!
-//! What no program ever saw nobody can tell, nor what was given up for the very
-//! version that is still the newest.
-//!
-//! What there was while these saves were still here is noted each time the line
-//! is read and no progress is here that it lacks ([`There`]): none of it can be
-//! what is played from then on. A version says of its own saves what there was
-//! as they came to be ([`Info::before`](super::v2::Info::before)), and whether a
-//! program saw them played ([`Info::played`](super::v2::Info::played)). A program
-//! sees a session's start and its end. Files can be copied while the game is
-//! open, so what the line had before wasn't played ([`LineView::were_played`]).
-//!
-//! **While the device sleeps.** Steam Cloud can put another device's saves there
-//! in the middle of a session, and the game goes on with those. Nobody sees it,
-//! and those were in the line before. So which ones they may be is noted as well
-//! ([`There::near`]), and they count as new after such a session. When a user
-//! chose what the device is at over such saves ([`There::over_news`]), nobody can
-//! tell what the session went on from at all.
+//! **The same saves under two names.** That two versions look the same says neither
+//! that they are one nor that one goes on from the other. Which one a device is at is
+//! what it noted, and what another version has in it is told by what that one says
+//! ([`LineView::has`]). A version made newest again says of which one it is a copy:
+//! it names that one, and has the same saves ([`LineView::is_still`]).
 
-use super::decide::{Base, Local};
+use super::decide::Base;
 use super::known::Known;
 use super::line::{LineCache, LineView};
 use super::v2::IndexEntry;
-use crate::vv::Vv;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -92,108 +54,20 @@ use std::collections::BTreeSet;
 /// only one whose saves Steam Cloud may keep.
 pub(crate) const STEAM: &str = "pc:steam";
 
-/// What there was in the line when the saves on a device were last what it
-/// synced last. What is played there from then on is none of that, however it
-/// gets to other devices. Only Steam Cloud may put some of it here, while the
-/// device sleeps.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct There {
-    /// Of each device up to which version.
-    #[serde(skip_serializing_if = "Vv::is_empty")]
-    pub line: Vv,
-    /// Those beside the history, by id, also where a user deleted them since.
-    /// `None`: nobody noted them.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub beside: Option<BTreeSet<String>>,
-    #[serde(skip_serializing_if = "Near::is_empty")]
-    pub near: Near,
-    /// Whether the version it is at was chosen over saves that Steam Cloud may
-    /// have ([`LineView::is_over_news`]). `None`: nobody has looked since it is.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub over_news: Option<bool>,
-}
-
-/// What of a line Steam Cloud may have for a device that is at one of its
-/// versions ([`LineView::near`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Near {
-    #[serde(skip_serializing_if = "Known::is_empty")]
-    pub line: Known,
-    /// Those beside the history, by id.
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    pub beside: BTreeSet<String>,
-}
-
-impl Near {
-    pub fn is_empty(&self) -> bool {
-        self.line.is_empty() && self.beside.is_empty()
-    }
-}
-
-/// How many versions that left their place beside the history stay noted as
-/// having been there, the latest ones by id. Of an older one that is still in
-/// "recently deleted" a device may ask once more.
-const NOTED: usize = 200;
-
-impl There {
-    /// Nothing was noted.
-    pub fn is_unknown(&self) -> bool {
-        *self == There::default()
-    }
-
-    /// Whether version `s` of the history was there.
-    pub fn has(&self, s: &IndexEntry) -> bool {
-        let (device, n) = s.own();
-        self.line.get(device) >= n
-    }
-
-    /// Whether `id` was there beside the history.
-    pub fn was_beside(&self, id: &str) -> bool {
-        self.beside.as_ref().is_some_and(|ids| ids.contains(id))
-    }
-
-    /// Whether all that is there `now` was.
-    pub fn has_all(&self, now: &There) -> bool {
-        self.line.contains(&now.line) && now.beside.iter().flatten().all(|id| self.was_beside(id))
-    }
-
-    /// What was noted `before` this counts, too. Of what lay beside the history
-    /// that is what isn't there any more, for as long as "recently deleted" has it
-    /// (`deleted`; `None`: nobody looked): a device that finds it there would take
-    /// it for new otherwise.
-    pub fn and_before(&mut self, before: &There, deleted: Option<&BTreeSet<String>>) {
-        self.line.join(&before.line);
-        let beside = self.beside.get_or_insert_default();
-        let is_left = |id: &&String| !beside.contains(*id) && deleted.is_none_or(|ids| ids.contains(*id));
-        let mut left: BTreeSet<String> = before.beside.iter().flatten().filter(is_left).cloned().collect();
-        while left.len() > NOTED {
-            left.pop_first();
-        }
-        self.near.beside.extend(before.near.beside.intersection(&left).cloned());
-        beside.append(&mut left);
-    }
-}
-
 /// The version this device was at when the game left a line. What is here came after
 /// it since, or in its place.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LeftAt {
     pub id: String,
-    /// What there was in that line then.
-    pub there: There,
 }
 
 impl LeftAt {
-    /// Whether `line` is as it was left: that version is the newest one, and nobody
-    /// did anything there since. A user may have chosen it over what this device has
-    /// by now, and only the copy beside the history says so.
+    /// Whether that version still is the newest one of `line`: nobody went on there.
     pub fn is_newest(&self, line: &LineView) -> bool {
         let usable = line.usable();
         let newest: Vec<&str> = usable.head_entries().map(|h| h.id.as_str()).collect();
-        newest == [self.id.as_str()] && self.there.has_all(&line.there())
+        newest == [self.id.as_str()]
     }
 }
 
@@ -214,21 +88,6 @@ impl Inside<'_> {
     }
 }
 
-/// What a device is at ([`LineView::at_it`]).
-struct AtIt<'a> {
-    /// What it has seen: what is in it, and what it was chosen over.
-    knows: Known,
-    /// What was there when its saves came to be ([`LineView::there_before`]).
-    before: Vv,
-    /// The contents of what is in it, and its own.
-    saves: BTreeSet<&'a str>,
-}
-
-/// The counts in `all` that `old` hasn't.
-fn beyond<'a>(all: &'a Vv, old: &'a Vv) -> impl Iterator<Item = (&'a str, u64)> {
-    all.iter().flat_map(|(device, last)| (old.get(device) + 1..=last).map(move |n| (device, n)))
-}
-
 impl LineView {
     /// Whether version `id` has the saves at `base` in it, or a user passed
     /// them over for it: only then may it replace them without a question. It has
@@ -247,81 +106,25 @@ impl LineView {
         }
     }
 
-    /// The same of saves that a device has without a note of a version: the history
-    /// has them, each one that is exactly these is in `id`, and so is each of those
-    /// that it `kept` itself ([`LineView::kept_by`]).
-    pub fn has_these(&self, id: &str, content_hash: &str, kept: &[String]) -> bool {
-        let inside = self.inside([id]);
-        let mut these = self.history().filter(|s| !content_hash.is_empty() && s.content_hash == content_hash).peekable();
-        these.peek().is_some() && these.all(|s| inside.has(s)) && kept.iter().all(|id| inside.ids.contains(id.as_str()))
+    /// Whether version `s` is the one at `base`, made newest again by somebody who went
+    /// back to it or chose it: from `s` back over the version each names, every one is
+    /// known, is in the history and has the very saves of `base`, down to that itself.
+    pub fn is_still(&self, s: &IndexEntry, base: &Base) -> bool {
+        let same = |s: &&IndexEntry| !s.is_side() && !base.content_hash.is_empty() && s.content_hash == base.content_hash;
+        let back = std::iter::successors(Some(s).filter(same), |s| self.entry(s.parent.as_deref()?).filter(same));
+        // Each version once at most, whatever they name.
+        back.take(self.snapshots.len() + self.gone.len()).any(|s| s.id == base.id)
     }
 
-    /// The same of saves that a device knows to be progress of its own, whatever else
-    /// has the same contents: it `kept` versions of them itself, and those are in
-    /// `id`. Somebody saw them next to another one then, and chose.
-    pub fn has_kept(&self, id: &str, kept: &[String]) -> bool {
-        let inside = self.inside([id]);
-        let is_in = |id: &String| inside.ids.contains(id.as_str()) || self.history().any(|s| s.id == *id && inside.has(s));
-        !kept.is_empty() && kept.iter().all(is_in)
+    /// Whether any version has, or had, these saves, as far as anybody knows: one of the
+    /// history, one beside it, one that left the line, or one in "recently deleted".
+    pub fn ever_had(&self, content_hash: &str) -> bool {
+        self.ever_had_besides(content_hash, &[])
     }
 
-    /// Those with these saves that `device` put beside the history: its own progress,
-    /// whoever has a version with the same in the history. Somebody may have copied
-    /// them to another device by hand, not have wanted them there, and gone back to
-    /// older ones.
-    pub fn kept_by(&self, device: &str, content_hash: &str) -> Vec<String> {
-        self.beside().filter(|s| s.device_id == device && s.content_hash == content_hash).map(|s| s.id.clone()).collect()
-    }
-
-    /// Whether a user may have seen the progress that is `here`, played on from
-    /// `base`, under another name or none, and have given it up for `newest`,
-    /// which has the saves of `base`. Nobody can have where nothing else came up
-    /// since these were here. That is as far as this device noted it
-    /// ([`Local::there`]), and since they came to be ([`LineView::there_before`]):
-    ///
-    /// - `newest` takes the place of no other saves since: each version of those
-    ///   is known, and has these very ones;
-    /// - no others were put beside the history since, nor the ones that are here;
-    /// - each of those versions was made of these saves, by going back to them or
-    ///   by keeping them, or says that they were played on from the one it names
-    ///   ([`Info::played`](super::v2::Info::played)), and has `base` in it or is
-    ///   next to it: Steam Cloud can bring saves to a device that uploads them
-    ///   before the one they were played on. Any other may have been put there by
-    ///   hand, over what nobody saw, also one that is beside `base` and names none.
-    ///
-    /// Where this device slept ([`Local::slept`]) what Steam Cloud may have put in
-    /// ([`There::near`]) counts as new, too, although it was there.
-    pub fn may_be_passed_over(&self, newest: &IndexEntry, base: &Base, here: &Local) -> bool {
-        let is_these = |s: &IndexEntry| !base.content_hash.is_empty() && s.content_hash == base.content_hash;
-        let before = self.entry(&base.id).map_or_else(|| base.vv.clone(), |s| self.there_before(s));
-        let mut there = before.clone();
-        there.join(&here.there.line);
-        let Some(since) = self.all_these(beyond(&newest.vv, &there), is_these) else { return true };
-        let on_these = |s: &IndexEntry| s.parent.as_deref().is_some_and(|on| on == base.id || self.entry(on).is_some_and(is_these));
-        // It says that these are in it, or it is one next to them.
-        let at = self.entry(&base.id).map_or(&base.vv, |s| &s.vv);
-        let says_so = |s: &IndexEntry| !s.vv.contains(at) || self.has(&s.id, base);
-        let came_by_itself = |s: &&IndexEntry| s.id != base.id && !on_these(s) && !(s.was_played() && says_so(s));
-        if since.iter().any(came_by_itself) {
-            return true;
-        }
-        let near = &here.there.near;
-        if here.slept {
-            let in_its_place = newest.vv.iter().flat_map(|(device, last)| near.line.between(device, before.get(device) + 1, last).map(move |n| (device, n)));
-            let others = |id: &String| self.entry(id).is_none_or(|s| !is_these(s));
-            if self.all_these(in_its_place, is_these).is_none() || near.beside.iter().any(others) {
-                return true;
-            }
-        }
-        let is_here = |s: &IndexEntry| here.content_hash.as_ref() == Some(&s.content_hash);
-        self.beside().any(|s| !is_these(s) && (is_here(s) || !here.there.was_beside(&s.id)))
-    }
-
-    /// The versions of the history with these `counts`. `None` when one of them
-    /// isn't one that `is_these`, or isn't known.
-    fn all_these<'a>(&self, counts: impl Iterator<Item = (&'a str, u64)>, is_these: impl Fn(&IndexEntry) -> bool) -> Option<Vec<&IndexEntry>> {
-        let named = |own| self.history().filter(move |s| s.own() == own);
-        counts.map(|own| named(own).next().filter(|_| named(own).all(&is_these))).collect()
+    /// The same, but for the versions `ids`.
+    pub fn ever_had_besides(&self, content_hash: &str, ids: &[&str]) -> bool {
+        self.history().chain(self.beside()).chain(&self.trashed).any(|s| s.content_hash == content_hash && !ids.contains(&s.id.as_str()))
     }
 
     /// The versions in the history, and those that left it ([`LineView::gone`]).
@@ -329,178 +132,10 @@ impl LineView {
         self.snapshots.iter().chain(self.gone.values()).filter(|s| !s.is_side())
     }
 
-    /// Those of them with the same saves as version `id`, but for that one.
-    pub(crate) fn others_with(&self, content_hash: &str, id: &str) -> Vec<&IndexEntry> {
-        self.history().filter(|s| s.id != id && s.content_hash == content_hash).collect()
-    }
-
-    /// Whether the saves `here` were played on from `base`, the version this device
-    /// was at: a program saw that from start to end ([`Local::watched`]), and nobody
-    /// had what came of it before.
-    pub(crate) fn were_played(&self, here: &Local, base: &Base) -> bool {
-        here.watched && !self.had_before(here, base)
-    }
-
-    /// Whether the line had the saves `here` already when this device was last at
-    /// `base`, or read what there was ([`Local::there`]), or somebody gave them up,
-    /// and they lie beside the history. Then they were put back, also where a program
-    /// watched the session: it sees what they are at the start and at the end, and
-    /// the files may be copied while the game is open.
-    ///
-    /// Of a version with these saves that came later that is so where they aren't
-    /// from here ([`LineView::is_from_elsewhere`]): somebody brought them here before
-    /// that version was in the cloud.
-    pub(crate) fn had_before(&self, here: &Local, base: &Base) -> bool {
-        let Some(hash) = here.content_hash.as_deref().filter(|hash| !hash.is_empty()) else { return false };
-        let vv = self.entry(&base.id).filter(|s| !s.vv.is_empty()).map_or(&base.vv, |s| &s.vv);
-        let was_there = |s: &&IndexEntry| vv.get(s.own().0) >= s.own().1 || here.there.has(s) || self.is_from_elsewhere(s, here, base);
-        self.beside().any(|s| s.content_hash == hash) || self.history().filter(|s| s.content_hash == hash).any(|s| was_there(&s))
-    }
-
-    /// Whether version `s`, which has the saves `here`, didn't get them from this
-    /// device, where they are on top of `base`:
-    ///
-    /// - another device was seen to play them ([`IndexEntry::was_played`]), and that
-    ///   happens once;
-    /// - or something is in them that this device hadn't: neither what there was when
-    ///   the saves of `base` came to be ([`LineView::there_before`]), nor those, nor
-    ///   what was played here since. The first one that a device with 1.1.1 made of a
-    ///   Steam game doesn't say what is in it.
-    ///
-    /// One that says neither may be a copy of these: Steam Cloud brought them there,
-    /// and that device was faster.
-    fn is_from_elsewhere(&self, s: &IndexEntry, here: &Local, base: &Base) -> bool {
-        if s.was_played() || s.parent.as_deref().is_some_and(|on| !went_on_from(s, self.entry(on))) {
-            return true;
-        }
-        let before = self.entry(&base.id).map_or_else(|| base.vv.clone(), |s| self.there_before(s));
-        let way = self.inside([base.id.as_str()]).ids;
-        let made_since = way.iter().filter_map(|id| self.entry(id)).filter(|s| !here.there.has(s)).map(|s| s.content_hash.as_str());
-        let these: BTreeSet<&str> =
-            made_since.chain(here.made.iter().map(String::as_str)).chain([base.content_hash.as_str(), s.content_hash.as_str()]).collect();
-        let known = self.inside([s.id.as_str()]).known;
-        let news = known.devices().flat_map(|device| known.between(device, before.get(device) + 1, u64::MAX).map(move |n| (device, n)));
-        self.all_these(news, |s| these.contains(s.content_hash.as_str())).is_none()
-    }
-
     /// Those beside the history, also where they are known to be deleted
     /// ([`LineView::gone`]).
     fn beside(&self) -> impl Iterator<Item = &IndexEntry> {
         self.snapshots.iter().chain(self.gone.values()).filter(|s| s.is_side())
-    }
-
-    /// What there is in the line, for a device that looks at it now.
-    pub fn there(&self) -> There {
-        There { line: self.has_of_each(), beside: Some(self.beside().map(|s| s.id.clone()).collect()), ..There::default() }
-    }
-
-    /// What Steam Cloud may put on a device that is at `base` while that sleeps, as
-    /// far as the line tells: another device's saves, which are one of the newest
-    /// versions next to `base` or went on from it. In this order:
-    ///
-    /// 1. those newest versions, but for copies of what `base` went on from: they
-    ///    bring nobody's progress;
-    /// 2. what those have seen and `base` hasn't, again but for such copies: a user
-    ///    may have given up what one of them went on from without having seen that
-    ///    one;
-    /// 3. whatever has the same contents as any of these, also beside the history.
-    ///
-    /// What the copies left out first have seen isn't in it. Else a handheld that
-    /// sleeps in every session would be asked about after each.
-    pub fn near(&self, base: &Base) -> Near {
-        let at = self.at_it(base);
-        let is_new = |s: &&IndexEntry| !at.saves.contains(s.content_hash.as_str());
-        let mut line = Known::default();
-        for newest in self.head_entries().filter(is_new) {
-            newest.vv.iter().for_each(|(device, last)| line.add(device, 1, last));
-        }
-        let mut copies = Known::default();
-        self.history().filter(|s| !is_new(s)).for_each(|s| copies.add(s.own().0, s.own().1, s.own().1));
-        let mut line = line.without(&at.knows).without(&copies);
-        let saves = self.saves_in(&line);
-        for s in self.history().filter(|s| saves.contains(s.content_hash.as_str())) {
-            line.add(s.own().0, s.own().1, s.own().1);
-        }
-        Near { line, beside: self.beside().filter(|s| saves.contains(s.content_hash.as_str())).map(|s| s.id.clone()).collect() }
-    }
-
-    /// Whether a user chose the version a device is at (`base`) over saves that
-    /// Steam Cloud may put there while it sleeps. What is played there then may go
-    /// on from what was given up for `base`.
-    ///
-    /// Those are what others played after this device did. So nothing of what there
-    /// had been before its last progress, nor that itself (`past`), nor what `base`
-    /// went on from, nor other versions with the contents of any of these. What
-    /// nobody can look up may be such saves.
-    ///
-    /// `None` when `base` left the line: nobody can tell what it was chosen over.
-    pub fn is_over_news(&self, base: &Base, past: &There) -> Option<bool> {
-        self.entry(&base.id)?;
-        let at = self.at_it(base);
-        let mut old = at.before.clone();
-        old.join(&past.line);
-        let was_there = self.history().filter(|s| old.get(s.own().0) >= s.own().1).chain(self.beside().filter(|s| past.was_beside(&s.id)));
-        let mut saves: BTreeSet<&str> = was_there.map(|s| s.content_hash.as_str()).chain([base.content_hash.as_str()]).collect();
-        saves.remove("");
-        let since = at.knows.devices().flat_map(|device| at.knows.between(device, old.get(device) + 1, u64::MAX).map(move |n| (device, n)));
-        Some(self.all_these(since, |s| saves.contains(s.content_hash.as_str())).is_none())
-    }
-
-    /// The contents of those versions in `known` that can be looked up.
-    fn saves_in(&self, known: &Known) -> BTreeSet<&str> {
-        let these = self.history().filter(|s| known.has(s.own().0, s.own().1));
-        these.map(|s| s.content_hash.as_str()).filter(|hash| !hash.is_empty()).collect()
-    }
-
-    /// What a device that has the saves of `base` is at: that version, and each
-    /// newest one with the same contents.
-    fn at_it<'a>(&'a self, base: &'a Base) -> AtIt<'a> {
-        let same = |s: &&IndexEntry| s.id != base.id && !base.content_hash.is_empty() && s.content_hash == base.content_hash;
-        let these: Vec<&IndexEntry> = self.entry(&base.id).into_iter().chain(self.head_entries().filter(same)).collect();
-        let mut knows = self.inside(these.iter().map(|s| s.id.as_str())).known;
-        knows.join(&base.knows);
-        let mut saves = self.saves_in(&knows);
-        saves.extend(Some(base.content_hash.as_str()).filter(|hash| !hash.is_empty()));
-        let mut before = Vv::new();
-        for s in these {
-            // 1.1.1 says only what it takes the place of.
-            if s.knows().is_none() {
-                s.vv.iter().for_each(|(device, last)| knows.add(device, 1, last));
-            }
-            // And 0.6 went by time alone: nothing was given up for its versions.
-            before.join(&if s.is_legacy() { s.vv.clone() } else { self.there_before(s) });
-        }
-        AtIt { knows, before, saves }
-    }
-
-    /// What there was already when the saves of `s` came to be: all it takes the
-    /// place of, but for what its user gave up for it ([`Info::before`]). Of saves
-    /// that nobody knows what they went on from, nothing.
-    ///
-    /// 1.1.1 doesn't say what was given up. There it is what the version it names
-    /// takes the place of, or the last one before it of its device where that one
-    /// is cleaned up. All its device had made was there as well, unless it went
-    /// back to older saves. The first one of a device names what was newest then,
-    /// also when its user kept what they had over that.
-    ///
-    /// Whoever made `s` on another one looked, in the same way, whether that was
-    /// chosen over what went on from it. So only what was given up for these very
-    /// saves may be what went on from them.
-    ///
-    /// [`Info::before`]: super::v2::Info::before
-    pub(crate) fn there_before(&self, s: &IndexEntry) -> Vv {
-        let Some(on) = &s.parent else { return Vv::new() };
-        if s.knows().is_some() {
-            return s.info.as_ref().and_then(|info| info.before.clone()).unwrap_or_else(|| s.vv.clone());
-        }
-        let (named, restored) = (self.entry(on), s.trigger == "restore");
-        if !restored && !names_its_own_way(s, named) {
-            return Vv::new();
-        }
-        let all = || self.snapshots.iter().chain(self.gone.values());
-        let there = named.or_else(|| made_before(s, all())).map(|on| on.vv.clone()).unwrap_or_default();
-        let (device, n) = s.own();
-        there.and(device, if restored { 0 } else { n - 1 })
     }
 
     /// What is known to be in version `id`, also for one that doesn't say it.
@@ -638,6 +273,7 @@ pub(super) fn keep_the_way(cache: &mut LineCache) {
 pub(crate) mod tests {
     use super::super::v2::Info;
     use super::*;
+    use crate::vv::Vv;
 
     /// A save line in a few words for each version, oldest first. `b2` is
     /// the second version of device b. Before and after its name:
@@ -648,9 +284,7 @@ pub(crate) mod tests {
     ///   only what it takes the place of;
     /// - `steam`: of a game Steam installed;
     /// - `restored`: made by restoring an older one;
-    /// - `like a1`: with the very saves of `a1`. Where it went on from that one they
-    ///   came back, and are as old as that;
-    /// - `unseen`: nobody saw its saves being played on from the one it names;
+    /// - `like a1`: with the very saves of `a1`;
     /// - `beside`: kept beside the history, with the counts of the one it names;
     /// - `0.6`: a snapshot of that layout.
     pub(crate) fn line(versions: &[&str]) -> LineView {
@@ -667,33 +301,16 @@ pub(crate) mod tests {
             let last = line.snapshots.iter().map(|s| s.vv.get(device)).max().unwrap_or(0);
             let says = !is("old") && !is("0.6") && !is("beside");
             let saves = after("like").unwrap_or(name);
-            let (there, played) = match parent.and_then(|id| line.get(id)) {
-                Some(on) => {
-                    let same = line.others_with(saves, name);
-                    let came_back = same.iter().any(|s| s.was_played() || on.vv.get(s.own().0) >= s.own().1);
-                    let played = says && !came_back && !is("restored") && !is("unseen");
-                    let as_old = || {
-                        same.iter().fold(Vv::new(), |mut all, s| {
-                            all.join(&line.there_before(s));
-                            all
-                        })
-                    };
-                    (Some(if played { on.vv.clone().and(device, n - 1) } else { as_old() }), played)
-                }
-                None => (None, false),
-            };
             let info = Info::that_knows(None, says.then(|| line.known_from(None, named).go_on(device, n, last)));
             let vv = match (is("0.6"), is("beside")) {
                 (true, _) => Vv::legacy(device, n),
                 (_, true) => beside,
                 _ => Vv::next(bases, device, n - 1),
             };
-            let has_all = |there: &Vv| vv.iter().all(|(of, last)| there.get(of) >= if of == device { last - 1 } else { last });
-            let more = there.filter(|there| !has_all(there));
             line.snapshots.push(IndexEntry {
                 id: name.into(),
                 vv,
-                info: info.map(|info| Info { before: more, played, ..info }),
+                info,
                 parent: parent.map(Into::into),
                 device_id: device.into(),
                 device_name: format!("the PC of {device}"),
@@ -718,23 +335,6 @@ pub(crate) mod tests {
         /// These left the line, and nobody knows of them.
         pub(crate) fn forget(&self, ids: &[&str]) -> LineView {
             LineView { gone: self.gone.clone(), ..self.let_go(ids) }
-        }
-
-        /// As it was when `last` was the last version.
-        fn until(&self, last: &str) -> LineView {
-            let until = self.snapshots.iter().position(|s| s.id == last).unwrap();
-            let snapshots = self.snapshots[..=until].to_vec();
-            LineView { heads: super::super::line::heads_of(&snapshots), snapshots, ..LineView::default() }
-        }
-
-        /// What a device noted that was in step when `last` was the last version.
-        pub(crate) fn there_at(&self, last: &str) -> There {
-            self.until(last).there()
-        }
-
-        /// The same of one that was at version `id` then.
-        pub(crate) fn there_with(&self, id: &str, last: &str) -> There {
-            There { near: self.until(last).near(&self.at(id)), ..self.there_at(last) }
         }
 
         /// A device at version `id`, as it noted it.
@@ -837,282 +437,6 @@ pub(crate) mod tests {
         assert_eq!(l.in_it("b3", &l), "b1 b2 a2 b3");
     }
 
-    /// Which version the saves of a device are that noted none is told by what is in them,
-    /// so it may be any of those. Of what it knows to be its own, by what it made of that:
-    /// each of those, also one that has a place in the history.
-    #[test]
-    fn saves_of_a_device_that_noted_no_version() {
-        let l = line(&["a1", "b1 like a1", "c1 on a1", "c2 on c1 over b1"]);
-        let has = |l: &LineView, id: &str, saves: &str| l.has_these(id, saves, &[]);
-        assert_eq!([has(&l, "c1", "a1"), has(&l, "c2", "a1"), has(&l, "c1", "x"), has(&l, "c1", "c1")], [false, true, false, true]);
-        // One that is cleaned up counts for as long as anybody knows of it.
-        assert_eq!((has(&l.let_go(&["b1"]), "c1", "a1"), has(&l.forget(&["b1"]), "c1", "a1")), (false, true));
-        assert!(!has(&line(&["a1 like ", "b1 on a1"]), "b1", ""), "nobody can say what the saves of either are");
-
-        // d's own, which it put beside the history. c got a copy of them, and what e made
-        // goes on from d's: its user took those from there.
-        let l = line(&["a1", "d1 on a1 beside", "c1 on a1 like d1", "c2 on c1", "e1 on d1 over c2 like d1 restored", "e2 on e1"]);
-        let kept = |l: &LineView, device: &str| l.kept_by(device, "d1").concat();
-        assert_eq!([kept(&l, "d"), kept(&l, "c"), kept(&l.let_go(&["d1"]), "d"), kept(&l.forget(&["d1"]), "d")], ["d1", "", "d1", ""]);
-        let has = |id: &str, device: &str| l.until(id).has_these(id, "d1", &l.kept_by(device, "d1"));
-        assert_eq!([has("c2", "d"), has("c2", "a"), has("e2", "d")], [false, true, true]);
-
-        let l = line(&["a1", "d1 on a1 beside like a1", "d2", "a2 on a1 over d2", "e1 on d1 over a2 like a1 restored", "e2 on e1"]);
-        let has = |id: &str, kept: &[&str]| l.has_kept(id, &kept.iter().map(|id| id.to_string()).collect::<Vec<_>>());
-        assert_eq!([has("a2", &[]), has("a2", &["d1"]), has("a2", &["d2"]), has("a2", &["d1", "d2"])], [false, false, true, false]);
-        assert_eq!([has("e2", &["d1"]), has("e2", &["d1", "d2"]), has("e2", &["d9"])], [true, true, false]);
-    }
-
-    /// The saves "x" were played on a device that was in step when `there` was the
-    /// line's last version. It is at a1, and the last of `versions` has its saves:
-    /// whether its user may have passed those over.
-    fn may_have_passed(versions: &[&str], there: &str) -> bool {
-        let l = line(versions);
-        l.may_be_passed_over(l.snapshots.last().unwrap(), &l.at("a1"), &played(&l, there))
-    }
-
-    fn played(l: &LineView, there: &str) -> Local {
-        Local { content_hash: Some("x".into()), there: l.there_at(there), ..Local::default() }
-    }
-
-    /// What came up since, in the history or beside it, with other saves than a1's may be
-    /// what its user passed over, and what is here.
-    #[test]
-    fn what_came_since_may_be_what_was_passed_over() {
-        for (versions, there, may_be) in [
-            (&["a1", "b1 on a1", "z1 on a1 over b1 like a1 restored"][..], "a1", true),
-            (&["a1", "b1 on a1", "z1 on a1 over b1 like a1 restored"], "b1", false),
-            (&["a1", "old b1 on a1", "old restored z1 on a1 over b1 like a1"], "a1", true),
-            (&["a1", "b1 on a1 like a1", "z1 on b1 like a1"], "a1", false), // only the very saves of a1 came
-            (&["a1", "c1 on a1", "b1 on a1 like c1", "z1 on a1 over b1 like a1 restored"], "c1", true), // in one that was there, too
-            (&["a1", "z2 on a1 like a1"], "a1", true),                      // z1 was given up
-            (&["a1", "b1 on a1 beside", "z1 on a1 like a1"], "a1", true),
-            (&["a1", "b1 on a1 beside", "z1 on a1 like a1"], "b1", false),
-            (&["a1", "b1 on a1 beside like a1", "z1 on a1 like a1"], "a1", false),
-            (&["a1", "b1 on a1 beside like x", "z1 on a1 like a1"], "b1", true), // the very saves that are here
-        ] {
-            assert_eq!(may_have_passed(versions, there), may_be, "{versions:?}, {there} was there");
-        }
-        // One that left the line, as long as anybody knows of it, and then for good. Beside
-        // the history nobody can tell any more then.
-        let passed = |versions: &[&str], there: &str, now: fn(&LineView) -> LineView| {
-            let l = line(versions);
-            now(&l).may_be_passed_over(l.get("z1").unwrap(), &l.at("a1"), &played(&l, there))
-        };
-        let (let_go, forget): (fn(&LineView) -> LineView, fn(&LineView) -> LineView) = (|l| l.let_go(&["b1"]), |l| l.forget(&["b1"]));
-        let back = ["a1", "b1 on a1", "z1 on a1 over b1 like a1 restored"];
-        assert_eq!(
-            [passed(&back, "a1", let_go), passed(&back, "a1", forget), passed(&back, "b1", let_go), passed(&back, "b1", forget)],
-            [true, true, false, false]
-        );
-        let beside = ["a1", "b1 on a1 beside", "z1 on a1 like a1"];
-        assert_eq!([passed(&beside, "a1", let_go), passed(&beside, "a1", forget)], [true, false]);
-        let same = ["a1", "b1 on a1 like a1", "z1 on b1 like a1"];
-        assert_eq!([passed(&same, "a1", let_go), passed(&same, "a1", forget)], [false, true]);
-        // Nobody can say what the saves of either are.
-        let l = line(&["a1 like ", "b1 on a1 like ", "z1 on b1 like "]);
-        assert!(l.may_be_passed_over(l.get("z1").unwrap(), &l.at("a1"), &played(&l, "a1")));
-        // Two devices count as the same one, and one of them had others (#389).
-        let mut l = line(&same);
-        l.snapshots.push(IndexEntry { id: "b1 of the other".into(), content_hash: "other".into(), ..l.get("b1").unwrap().clone() });
-        assert!(l.may_be_passed_over(l.get("z1").unwrap(), &l.at("a1"), &played(&l, "a1")));
-        // A device that never noted what was beside the history can't say that it was there.
-        let l = line(&beside);
-        let unknown = Local { there: There { beside: None, ..l.there_at("b1") }, ..played(&l, "b1") };
-        assert!(l.may_be_passed_over(l.get("z1").unwrap(), &l.at("a1"), &unknown));
-
-        // What it notes of a line. Deleting what lies beside the history doesn't make that
-        // new: it is still there, in "recently deleted".
-        let l = line(&["a1", "a2 on a1", "a3 on a2", "c1 on a1", "d1 beside"]);
-        assert!(l.there().was_beside("d1") && !l.there().was_beside("c1") && l.let_go(&["d1"]).there().was_beside("d1"));
-        assert!(l.there().has(l.get("a3").unwrap()) && !l.there_at("a2").has(l.get("a3").unwrap()));
-        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<BTreeSet<_>>();
-        let there =
-            |beside: &[&str], near: &[&str]| There { beside: Some(ids(beside)), near: Near { beside: ids(near), ..Near::default() }, ..There::default() };
-        let before = There { line: Vv::next([], "a", 1), ..there(&["b1", "b2", "b3"], &["b1", "b3"]) };
-        for (deleted, beside, near) in [
-            (None, &["b1", "b2", "b3", "b4"][..], &["b1"][..]), // nobody looked there
-            (Some(&["b1", "c1"][..]), &["b1", "b3", "b4"], &["b1"]),
-            (Some(&[]), &["b3", "b4"], &[]),
-        ] {
-            let mut now = There { line: Vv::next([], "b", 1), ..there(&["b3", "b4"], &[]) };
-            now.and_before(&before, deleted.map(ids).as_ref());
-            assert_eq!((now.line.get("a"), now.line.get("b"), now.beside.unwrap(), now.near.beside), (2, 2, ids(beside), ids(near)), "{deleted:?}");
-        }
-        // Not for good.
-        let many: BTreeSet<String> = (0..NOTED + 5).map(|n| format!("c{n:04}")).collect();
-        let mut kept = there(&["b3"], &[]);
-        kept.and_before(&There { beside: Some(many.clone()), ..There::default() }, None);
-        assert_eq!(kept.beside.unwrap(), many.into_iter().skip(5).chain(ids(&["b3"])).collect());
-    }
-
-    #[test]
-    fn saves_put_there_by_hand_say_nothing_of_what_was_there() {
-        // z was at c1 and has a1's saves again, as nobody saw how. There may have
-        // been others in between.
-        let by_hand = ["a1", "c1 on a1", "z1 on c1 like a1"];
-        assert!(may_have_passed(&by_hand, "c1"));
-        // Those that were made of them say no more.
-        assert!(may_have_passed(&["a1", "c1 on a1", "b1 on c1 like a1", "z1 on b1 like a1"], "c1"));
-        assert!(!may_have_passed(&["a1", "c1 on a1", "b1 on c1 like a1", "z1 on b1 like a1"], "b1"));
-        // By going back to them, or by keeping them.
-        for z1 in ["z1 on a1 over c1 like a1 restored", "z1 on a1 over c1 like a1"] {
-            assert!(!may_have_passed(&["a1", "c1 on a1", z1], "c1"), "{z1}");
-        }
-        // d's were seen to be played, and are b1's. They take the place of b1 where
-        // they take that of c1: c put its own over b1, and 1.1.1 doesn't say whether
-        // anybody saw b1 then. Whoever put d's on top of b1 itself did.
-        for (d1, may_have) in [("d1 on a1 over c1 like b1", true), ("d1 on a1 like b1", false), ("d1 on a1 over b1 like b1", false)] {
-            let l = line(&["a1", "b1 on a1 unseen", "old c1 on a1 over b1", d1]);
-            let newest = l.get("d1").unwrap();
-            assert!(newest.was_played());
-            assert_eq!(l.may_be_passed_over(newest, &l.at("b1"), &played(&l, "c1")), may_have, "{d1}");
-        }
-        // Also where it takes the place of nothing else: it is beside a1 then, and
-        // doesn't say where its saves come from.
-        for z1 in ["z1 on c1 like a1", "z1 like a1"] {
-            let beside = ["c1", "a1 on c1", z1];
-            assert!(may_have_passed(&beside, "a1") && !may_have_passed(&beside, "z1"), "{z1}");
-        }
-        // Whoever takes one of the two says that it goes on from it. The other one
-        // still doesn't.
-        let taken = ["a1", "z1 like a1", "d1 on a1 over z1 like a1"];
-        assert!(may_have_passed(&taken, "a1") && !may_have_passed(&taken, "z1"));
-        // What a1 was chosen over isn't what was there.
-        assert!(may_have_passed(&["b1", "c1 on b1", "a1 on b1 over c1", "z1 on c1 like a1 unseen"], "a1"));
-        // Steam brought them to a, which uploaded them before z had: that one says
-        // that it saw them played on c1. 1.1.1 can't say it.
-        assert!(!may_have_passed(&["c1", "a1", "z1 on c1 like a1"], "a1"));
-        for z1 in ["z1 on c1 like a1 unseen", "old z1 on c1 like a1"] {
-            assert!(may_have_passed(&["c1", "a1", z1], "a1"), "{z1}");
-        }
-        // Whoever has them by hand knows from z1 that c1 was there before, and
-        // that is no word of having seen them played on it.
-        let next_to_it = ["c1", "a1", "z1 on c1 like a1", "b1 on c1 like a1 unseen"];
-        let l = line(&next_to_it);
-        assert!(l.get("b1").unwrap().info.as_ref().unwrap().before.is_none());
-        assert!(may_have_passed(&next_to_it, "a1") && may_have_passed(&next_to_it, "z1"));
-        // It chose them over d1, whether anybody still has c1 or not.
-        let l = line(&["c1", "d1", "a1", "z1 on c1 over d1 like a1"]);
-        let (at, x) = (l.at("a1"), played(&l, "a1"));
-        for l in [l.clone(), l.let_go(&["c1"]), l.forget(&["c1"])] {
-            assert!(!l.may_be_passed_over(l.get("z1").unwrap(), &at, &x));
-        }
-        // Once a1 is cleaned up nobody knows that z1 was made of it. It counts as
-        // one by hand then, and was made of what this device was at.
-        let l = line(&["a1", "c1 on a1", "z1 on a1 over c1 like a1 restored"]);
-        let (at, x) = (l.at("a1"), played(&l, "c1"));
-        for l in [l.let_go(&["a1"]), l.forget(&["a1"])] {
-            assert!(!l.may_be_passed_over(l.get("z1").unwrap(), &at, &x));
-        }
-    }
-
-    /// Steam may have brought what was newest while this device slept, whenever that came
-    /// up: what is here went on from it, and was given up for the saves this device is at.
-    #[test]
-    fn what_steam_may_have_brought_while_the_device_slept() {
-        let newest = ["a1", "b1 on a1", "c1 on a1 like a1", "z1 on a1 over b1,c1 like a1 restored"];
-        let named = ["a1", "e1 on a1", "f1 on a1 like e1", "b1 on a1 over f1 like a1 restored", "z1 on b1 like a1"];
-        for (versions, at, last, may_be) in [
-            (&newest[..], "a1", "c1", true),
-            // It is still newest itself: nobody gave it up for z1.
-            (&["a1", "b1 on a1", "c1 on a1 like a1", "z1 on a1 over c1 like a1 restored"], "a1", "c1", false),
-            // e2 went on from e1, which the user gave up without having seen e2. Not where e1
-            // was given up for what this device is at.
-            (&["a1", "e1 on a1", "e2 on e1", "z1 on a1 over e1 like a1 restored"], "a1", "e2", true),
-            (&["e1", "a1 on e1", "e2 on e1", "z1 on a1 like a1"], "a1", "e2", false),
-            // e1 has a second name, in the history or beside it.
-            (&named, "a1", "f1", true),
-            (&["a1", "e1 on a1", "f1 on a1 beside like e1", "z1 on a1 like a1"], "a1", "f1", true),
-            // w1 was there before this device played a2: 1.1.1 had put a1 on top of it.
-            (&["old w1", "old steam a1 on w1", "a2 on a1", "c1 on w1", "z1 on a2 like a2 restored"], "a2", "c1", false),
-        ] {
-            let l = line(versions);
-            let here = Local { slept: true, there: l.there_with(at, last), ..played(&l, last) };
-            assert_eq!(l.may_be_passed_over(l.snapshots.last().unwrap(), &l.at(at), &here), may_be, "{versions:?}, at {at}, up to {last}");
-        }
-        let l = line(&newest);
-        let here = |slept: bool| Local { slept, there: l.there_with("a1", "c1"), ..played(&l, "c1") };
-        let passed = |now: &LineView, slept: bool| now.may_be_passed_over(l.get("z1").unwrap(), &l.at("a1"), &here(slept));
-        assert_eq!([passed(&l, false), passed(&l.let_go(&["b1"]), true), passed(&l.forget(&["b1"]), true)], [false, true, true]);
-        // Nobody can say what was beside the history once it is cleaned up.
-        let l = line(&["a1", "e1 on a1", "f1 on a1 beside like e1", "z1 on a1 like a1"]);
-        let here = Local { slept: true, there: l.there_with("a1", "f1"), ..played(&l, "f1") };
-        assert!(l.forget(&["f1"]).may_be_passed_over(l.get("z1").unwrap(), &l.at("a1"), &here));
-        // Steam had brought e1 before the game was started this time.
-        let l = line(&["a1", "e1 on a1", "z1 on e1 like e1"]);
-        let here = Local { slept: true, there: l.there_with("a1", "e1"), ..played(&l, "e1") };
-        assert!(!l.may_be_passed_over(l.get("z1").unwrap(), &l.at("e1"), &here));
-    }
-
-    /// What is near a device at version `at`, by id. A version that nobody knows
-    /// any more counts as a number of its device.
-    fn near_to(l: &LineView, at: &Base) -> String {
-        let near = l.near(at);
-        let counts = near.line.devices().flat_map(|device| near.line.between(device, 0, 99).map(move |n| format!("{device}{n}")));
-        counts.chain(near.beside.iter().cloned()).collect::<Vec<_>>().join(" ")
-    }
-
-    /// What is noted for a sleep to come: which newest versions have other saves than the
-    /// device ever had, and whether the one it is at was chosen over what somebody played
-    /// after it had progress of its own (`past`). Steam may still have either.
-    #[test]
-    fn what_is_noted_for_when_the_device_sleeps() {
-        // b makes a1 the newest again every day, and a goes on from it.
-        let daily = ["a1", "a2 on a1", "b1 on a1 over a2 like a1 restored", "a3 on a2", "c1 on a1", "d1 beside", "d2 on a1 beside like c1"];
-        let copies = ["a1", "b1 on a1 like a1 restored", "a2 on a1", "c1 on b1"];
-        for (versions, gone, at, is_near) in [
-            (&daily[..], &[][..], "a3", "c1 d2"),
-            (&daily, &[], "c1", "a2 a3"),
-            (&daily, &["a2"], "c1", "a2 a3"),
-            (&daily, &[], "a1", "a3 c1 d2"), // a2 was given up for b1, which has the very same saves
-            // Only the newest ones bring anything: what b1 has seen besides is gone.
-            (&daily[..3], &[], "a2", ""),
-            (&["a1", "a2 on a1", "b1 on a1 over a2 like a1 restored", "c1 on a1"], &[], "c1", ""),
-            // Nor does a copy of what this device went on from, or that itself.
-            (&copies, &[], "a2", "c1"),
-            (&["a1", "a2 on a1", "c1 on a1"], &["a1"], "a2", "c1"),
-            // Of the same saves twice both are.
-            (&["a1", "e1 on a1", "b1 on a1 over e1 like a1 restored", "f1 on a1 like e1", "c1 on a1"], &[], "c1", "e1 f1"),
-        ] {
-            let l = line(versions);
-            assert_eq!(near_to(&l.forget(gone), &l.at(at)), is_near, "{versions:?} without {gone:?}, at {at}");
-        }
-        // Its user passed c1 over, and only this device still knows of that.
-        let l = line(&["a1", "b1 on a1 like a1 restored", "c1 on b1"]);
-        assert_eq!(near_to(&l, &Base { knows: l.known("c1"), ..l.at("a1") }), "");
-
-        let chosen = ["a1", "b1 on a1", "c1 on a1 over b1 like a1 restored"];
-        let kept = ["a1", "b1 on a1", "d1 on a1", "c1 on b1 over d1 like b1"];
-        for (versions, at, past, over_news) in [
-            (&chosen[..], "c1", "a1", true),
-            (&chosen, "a1", "a1", true), // c1 is the newest, and has these very saves
-            (&chosen, "c1", "b1", false),
-            (&chosen, "c1", "", true), // this device never made any
-            // Another device heard of what was played here, and its user kept theirs.
-            (&kept, "c1", "a1", true),
-            (&kept, "c1", "d1", false),
-            (&["a1", "b1 on a1", "c1 on b1"], "c1", "", false),
-            (&["a1", "b1 on a1", "c1 on a1 over b1 like a1 restored", "d1 on c1"], "d1", "a1", false),
-            // Other names for what was there already.
-            (&["a1", "b1 on a1", "d1 on a1 like b1", "c1 on a1 over b1,d1 like a1 restored"], "c1", "b1", false),
-            (&["a1", "b1 on a1 beside", "d1 on a1 like b1", "c1 on a1 over d1 like a1 restored"], "c1", "b1", false),
-            (&["a1", "b1 on a1 like a1", "c1 on a1 over b1 like a1 restored"], "c1", "a1", false),
-            (&["a1 like ", "b1 on a1 like ", "c1 on a1 over b1 like a1 restored"], "c1", "a1", true), // nobody can say
-            // 1.1.1 says only what it takes the place of, and 0.6 went by time.
-            (&["old a1", "old b1 on a1", "old c1 on a1", "old c2 on c1 over b1"], "c2", "a1", true),
-            (&["a1 0.6", "b1 0.6", "c1 on b1"], "c1", "", false),
-        ] {
-            let l = line(versions);
-            let past = if past.is_empty() { There::default() } else { l.there_at(past) };
-            assert_eq!(l.is_over_news(&l.at(at), &past), Some(over_news), "{versions:?}, at {at}, {past:?} before");
-        }
-        // What nobody can look up any more may be news.
-        let l = line(&chosen);
-        assert_eq!(l.forget(&["b1"]).is_over_news(&l.at("c1"), &l.there_at("a1")), Some(true));
-        assert_eq!(l.forget(&["c1"]).is_over_news(&l.at("c1"), &l.there_at("a1")), None);
-    }
-
     /// Of what left the line only what a way goes over is kept, and that only so far back.
     #[test]
     fn what_is_kept_of_what_left_the_line() {
@@ -1146,54 +470,5 @@ pub(crate) mod tests {
         assert_eq!((cache.gone.len(), cache.gone.keys().next()), (REMEMBERED, Some(&id(3))));
         let now = LineView { snapshots: cache.snapshots.into_values().collect(), gone: cache.gone, ..LineView::default() };
         assert_eq!([3, 2, 1].map(|n| now.has(&newest, &l.at(&id(n)))), [true, true, false]);
-    }
-
-    /// This device was at none with the saves of `base`: Steam brought them, and
-    /// that is how it is known. What they went on from was there before them,
-    /// and before anything was played on them. Not so what the user gave up for
-    /// them.
-    #[test]
-    fn what_steam_brought_was_there_before() {
-        let steams = Local { content_hash: Some("x".into()), ..Local::default() };
-        // b2 itself, or the copy z1 of it, is newest.
-        let passed = |l: &LineView, newest: &str| l.may_be_passed_over(l.get(newest).unwrap(), &l.at("b2"), &steams);
-        let went_on = line(&["a1", "b1 on a1", "b2 on b1", "z1 on b2 like b2 restored"]);
-        assert!(!passed(&went_on, "b2") && !passed(&went_on, "z1"));
-        assert!(!passed(&went_on.forget(&["b1"]), "b2"));
-        let l = line(&["b1", "b2 on b1", "d1 on b2", "z1 on b2 over d1 like b2 restored"]);
-        assert!(!passed(&l, "b2") && passed(&l, "z1"));
-        // Once b2 is cleaned up what it takes the place of is what this device noted.
-        let (at, gone) = (went_on.at("b2"), went_on.forget(&["b2"]));
-        assert!(!gone.may_be_passed_over(gone.get("z1").unwrap(), &at, &steams));
-        // Chosen over d1, which may be what somebody played on from those saves.
-        let l = line(&["b1", "d1 on b1", "b2 on b1 over d1"]);
-        assert!(passed(&l, "b2"));
-        // This device had that before Steam brought any.
-        let here = Local { there: l.there_at("d1"), ..steams.clone() };
-        assert!(!l.may_be_passed_over(l.get("b2").unwrap(), &l.at("b2"), &here));
-        // Whoever played on from b2 made sure of it, or asked.
-        let l = line(&["b1", "d1 on b1", "b2 on b1 over d1", "b3 on b2"]);
-        assert!(!l.may_be_passed_over(l.get("b3").unwrap(), &l.at("b3"), &steams));
-        // It names none: nobody knows what it went on from. Those of 0.6 never do.
-        assert!(!passed(&line(&["b1", "b2 on b1"]), "b2") && passed(&line(&["b1", "b2"]), "b2"));
-        assert!(passed(&line(&["b1 0.6", "b2 0.6"]), "b2"));
-
-        // 1.1.1 says only which one it names and what it takes the place of.
-        let of_1_1_1 = |versions: &str, forgotten: &[&str]| {
-            let l = line(&versions.split(", ").collect::<Vec<_>>()).forget(forgotten);
-            l.may_be_passed_over(l.get("b3").unwrap(), &l.at("b3"), &steams)
-        };
-        let went_on = "old b1, old b2 on b1, old d1 on b2, old b3 on d1";
-        assert!(!of_1_1_1(went_on, &[]) && of_1_1_1(went_on, &["d1"]), "nobody can tell once d1 is forgotten");
-        let chosen = "old b1, old d1 on b1, old b2 on b1, old b3 on b2 over d1";
-        assert!([&[][..], &["b2"], &["b1", "b2"]].iter().all(|forgotten| of_1_1_1(chosen, forgotten)));
-        // What it names is cleaned up: the one its device made before that says
-        // what was there.
-        assert!(!of_1_1_1("old a1, old b1 on a1, old b2 on b1, old b3 on b2", &["b2"]));
-        // Its device had made b2 before what it played then, not before b1.
-        assert!(!of_1_1_1("old b1, old b2 on b1, old b3 on b1", &[]));
-        assert!(of_1_1_1("old b1, old b2 on b1, old b3 on b1 like b1 restored", &[]));
-        // The first one of its device may have been chosen over the one it names.
-        assert!(of_1_1_1("old d1, old b3 on d1", &[]));
     }
 }

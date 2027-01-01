@@ -47,7 +47,7 @@ fn plays_another_version(pc: &Pc, text: &str, here: &Pc) {
 
 /// Choosing between two saves that went apart is enough for one start. The next one
 /// offers what the other version has, once. What the user takes from there is what the
-/// game starts with, and what is played was seen to go on from.
+/// game starts with, and what is played goes on from.
 #[test]
 fn asked_about_the_progress_of_another_version() {
     let cloud = Cloud::new();
@@ -63,7 +63,7 @@ fn asked_about_the_progress_of_another_version() {
         plays_another_version(&there, there_now, &here);
         let run = here.launch(&[answer], played);
         assert_eq!((run.started_with.as_deref(), asked(&run)), (Some(starts_with), vec![NEWER_THERE]));
-        assert_eq!((here.newest(), here.says_it_was_played(&cloud)), (vec!["here".to_string()], true));
+        assert_eq!(here.newest(), ["here"]);
         assert_eq!(asked(&here.launch(&[], played)), [""; 0]);
     }
 }

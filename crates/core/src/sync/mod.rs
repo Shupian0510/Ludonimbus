@@ -65,7 +65,6 @@ mod gate;
 mod housekeeping;
 mod incomplete;
 mod lock;
-mod own;
 mod playing;
 mod publish;
 mod queue;
@@ -80,27 +79,25 @@ pub use carry::{carried_for, saves_version, too_new};
 pub use gate::{Gate, Phase};
 pub use incomplete::{dismiss_unsent, export_unsent, unsent};
 pub use lock::{backlog, finish_owed, is_owed, lock_game, owe, owe_passive, owed_keys, sync_running, Backlog, BacklogState, GameLock};
-pub use own::Came;
 pub use playing::{checkpoint, Change, Checkpoint, Kept, Marks, Terms};
 pub use publish::{drop_pending, flush_pending, upload_pending};
 pub(crate) use queue::anything_waits;
 pub use queue::{pending_keys, pending_metas, pending_zips, queue_files, queue_files_carrying, queued_bases, Foreign};
 pub(crate) use run::fresh;
-pub use run::{check, note_there, pulls_by_itself, sync, sync_again, sync_with, upload};
-pub(crate) use savelines::{flush_queue, resume, start_over_at, tell_devices, StartOver};
+pub use run::{check, pulls_by_itself, sync, sync_again, sync_with, upload};
+pub(crate) use savelines::{flush_queue, is_settled, resume, start_over_at, tell_devices, StartOver};
 pub use savelines::{line_kind, lines, other_saves, take_from, use_line, LineChoice, LineInfo, LineKind, LineMember, OtherSave};
 pub use versions::{
     apply_external, backup_now, backup_while, delete_snapshot, delete_snapshots, deleted_snapshots, export_snapshot, keep_snapshots, purge_deleted, restore,
     restore_deleted, set_snapshot_flags, undo, undoable, CopyOf, Refused,
 };
 pub(crate) use watched::taken_over;
-pub use watched::{note_end, note_end_soon, note_looked, note_start, note_start_as, note_start_soon, AtStart};
+pub use watched::{note_end, note_end_soon, note_looked, note_start, note_start_as, note_start_soon};
 pub use withheld::{next_of, Withheld};
 
 pub use crate::cloud::decide::WhoChanged;
 use crate::cloud::decide::{self, Action, Base, Local};
 use crate::cloud::line::LineView;
-use crate::cloud::lineage::There;
 use crate::cloud::v2::{IndexEntry, Manifest};
 use crate::cloud::{self, packs, Cloud};
 use crate::config::{self, AppConfig, GameEntry};
@@ -505,19 +502,14 @@ pub(crate) fn must_wait(e: &anyhow::Error) -> bool {
 /// Remember that this device is now at version `at`, made by the device
 /// called `device_name`. `left_out`: the files of it that are not among the
 /// game's saves on this device ([`state::LeftOut`]); they are part of what
-/// the device is at, noted in the same step. `came`: what becomes of progress of
-/// this device's own ([`own`]).
-fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str, left_out: &[String], came: Came) {
+/// the device is at, noted in the same step.
+fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str, left_out: &[String]) {
     g.last_synced_id = Some(at.id.clone());
     g.anew = false;
     g.last_synced_hash = Some(at.content_hash.clone());
     g.last_synced_vv = at.vv.clone();
     g.last_synced_by = at.by.clone();
     g.last_synced_knows = at.knows.clone();
-    g.came = came;
-    g.there.line.join(&at.vv);
-    // Somebody has to look first ([`run::note_in_step`]).
-    g.there.over_news = None;
     g.was_steams = false;
     // What a session that goes on makes next went on from that ([`watched`]);
     // of one that is over nothing more has to be known.
@@ -533,26 +525,21 @@ fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str
 
 /// The saves here don't go on from what this device synced last any more
 /// ([`GameState::anew`]), and what was seen until now says nothing of them. How far the
-/// device counted its own versions stays. `came`: what is known of them.
-fn begin_anew(g: &mut GameState, came: Came) {
+/// device counted its own versions stays.
+fn begin_anew(g: &mut GameState) {
     g.anew = true;
-    g.there = There::default();
-    g.past = There::default();
     g.watched = None;
     g.was_steams = false;
-    g.came = came;
 }
 
 /// The user starts the game `key` with none of its saves here, and leaves the
 /// cloud's where they are. What it saves then begins anew: it doesn't go on
 /// from the version this device was at, on top of which it would replace that
-/// on every device. Nor is it one of the line's older versions, when it comes
-/// to look like one ([`Local::own`]). Both are there for the user to choose
-/// from, until they do.
+/// on every device. Both are there for the user to choose from, until they do.
 pub fn play_without(key: &str) -> Result<()> {
     log(format!("{key}: started without its saves, as the user chose; what it saves begins anew"));
     state::update_game(key, |g| {
-        begin_anew(g, Came::begun());
+        begin_anew(g);
         g.left_at = None;
     })
 }
@@ -624,28 +611,9 @@ fn local_of(local: &LocalState, st: &GameState) -> Local {
     // older version of it, unchanged ([`crate::versions`]).
     let behind = || {
         let same = st.behind.as_deref() == Some(snapshot::content_hash(&local.entries).as_str());
-        (st.behind.is_some() && same && st.came.own().is_none()).then(|| decide::Base { content_hash: local.hash.clone(), ..Default::default() })
+        (same && !st.anew).then(|| decide::Base { content_hash: local.hash.clone(), ..Default::default() })
     };
-    Local {
-        content_hash: (!local.is_empty()).then(|| local.hash.clone()),
-        base: st.base().or_else(behind),
-        there: there_before(st),
-        own: st.came.own(),
-        kept: st.came.kept().to_vec(),
-        ..Local::default()
-    }
-}
-
-/// [`Local::there`] of the saves here, or of a version made of them now. A
-/// state of 1.1.1 or older tells only what the version it was at took the
-/// place of. Not of a version that waited since: that is completed by what the
-/// line has when it goes up ([`queue::settle_queued`]).
-fn there_before(st: &GameState) -> There {
-    let mut there = st.there.clone();
-    if there.line.is_empty() {
-        there.line = st.base().map(|b| b.vv).unwrap_or_default();
-    }
-    there
+    Local { content_hash: (!local.is_empty()).then(|| local.hash.clone()), base: st.base().or_else(behind), anew: st.anew, ..Local::default() }
 }
 
 /// A device whose saves are still the version it synced last, while that
