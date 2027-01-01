@@ -45,22 +45,11 @@ fn plays_another_version(pc: &Pc, text: &str, here: &Pc) {
     savelib::refresh(&ctx.cfg, ctx.cloud().unwrap()).unwrap();
 }
 
-/// What the user takes from there is what the game starts with, and what is
-/// played was seen to go on from: there is one newest version after it.
+/// Choosing between two saves that went apart is enough for one start. The next one
+/// offers what the other version has, once. What the user takes from there is what the
+/// game starts with, and what is played was seen to go on from.
 #[test]
-fn goes_on_from_what_the_user_took_from_there() {
-    let cloud = Cloud::new();
-    let (here, there) = (cloud.pc("here", Kept::ByUs), cloud.pc("there", Kept::BySteam));
-    plays_another_version(&there, "newer, in another version", &here);
-    let run = here.launch(&["take"], "played on here");
-    assert_eq!((run.started_with.as_deref(), asked(&run)), (Some("newer, in another version"), vec![NEWER_THERE]));
-    assert_eq!((here.newest(), here.says_it_was_played(&cloud)), (vec!["here".to_string()], true));
-}
-
-/// Choosing between two saves that went apart is enough for one start. The next
-/// one offers what the other version has, once.
-#[test]
-fn asked_at_the_next_start_when_they_just_chose() {
+fn asked_about_the_progress_of_another_version() {
     let cloud = Cloud::new();
     let (here, there) = (cloud.pc("here", Kept::ByUs), cloud.pc("there", Kept::ByUs));
     there.plays("newer, on the other one");
@@ -68,8 +57,13 @@ fn asked_at_the_next_start_when_they_just_chose() {
     plays_another_version(&there, "newer still, in another version", &here);
     let run = here.launch(&["cloud"], "played here");
     assert_eq!((run.started_with.as_deref(), asked(&run)), (Some("newer, on the other one"), vec![BOTH_CHANGED]));
-    plays_another_version(&there, "and newer again, in another version", &here);
-    let run = here.launch(&["keep"], "played on here");
-    assert_eq!((run.started_with.as_deref(), asked(&run)), (Some("played here"), vec![NEWER_THERE]));
-    assert_eq!(asked(&here.launch(&[], "played again")), [""; 0]);
+    for (answer, there_now, starts_with, played) in
+        [("keep", "and newer again", "played here", "played on"), ("take", "the newest", "the newest", "played on from there")]
+    {
+        plays_another_version(&there, there_now, &here);
+        let run = here.launch(&[answer], played);
+        assert_eq!((run.started_with.as_deref(), asked(&run)), (Some(starts_with), vec![NEWER_THERE]));
+        assert_eq!((here.newest(), here.says_it_was_played(&cloud)), (vec!["here".to_string()], true));
+        assert_eq!(asked(&here.launch(&[], played)), [""; 0]);
+    }
 }

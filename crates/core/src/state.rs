@@ -128,6 +128,11 @@ pub struct Replaced {
 pub struct GameState {
     /// Snapshot this device last synced to (uploaded or pulled).
     pub last_synced_id: Option<String>,
+    /// It was at a version of this line, and counts as at none now: nobody has chosen
+    /// yet. The file says so as [`NOT_CHOSEN`]. Not the same as never having synced here
+    /// ([`GameState::has_synced`]).
+    #[serde(skip)]
+    pub was_at_one: bool,
     /// Content hash of the local saves at that moment.
     pub last_synced_hash: Option<String>,
     pub last_sync_at: Option<DateTime<Utc>>,
@@ -343,13 +348,43 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+/// What the file says this device synced last once it counts as at no version any more
+/// ([`GameState::was_at_one`]), and nobody has chosen yet whose saves are to stay.
+/// Ludonimbus 1.1.1 reads only that, and writes it back as it was. A device that never
+/// synced looks up what its saves equal there, and older ones are replaced unasked. To
+/// one that was at a version the line no longer has, they are changed, and it asks.
+pub(crate) const NOT_CHOSEN: &str = "00000000000000000000000000";
+
 impl GameState {
+    fn as_1_1_1_reads_it(&mut self) {
+        if self.last_synced_id.is_none() && self.was_at_one {
+            self.last_synced_id = Some(NOT_CHOSEN.to_string());
+        }
+    }
+
+    fn as_it_is(&mut self) {
+        if self.last_synced_id.as_deref() == Some(NOT_CHOSEN) {
+            self.last_synced_id = None;
+            self.was_at_one = true;
+            // 1.1.1 wrote the file since, and dropped how they came to be.
+            if self.came.own().is_none() {
+                self.came = Came::unseen();
+            }
+        }
+    }
+
     /// What stays of a game that leaves the library, for when it is added again: how
     /// far this device counted its own versions of it, and what is known of the saves
     /// that stay where they are.
     pub fn once_removed(self) -> Option<GameState> {
         let (counter, came) = (self.counter, self.came);
         (counter > 0 || !came.is_unknown()).then(|| GameState { counter, came, ..GameState::default() })
+    }
+
+    /// Whether it has synced on this line, also when it counts as at none of its
+    /// versions now.
+    pub fn has_synced(&self) -> bool {
+        self.last_synced_id.is_some() || self.was_at_one
     }
 
     /// What this device synced last, for [`crate::cloud::decide`].
@@ -401,7 +436,7 @@ impl GameState {
     /// game's saves here ([`LeftOut`]), by their paths in the save line.
     pub fn left_out_now(&self) -> &[String] {
         match &self.left_out {
-            Some(l) if Some(&l.of) == self.last_synced_id.as_ref() => &l.paths,
+            Some(l) if self.last_synced_id.as_ref().map_or(self.was_at_one, |at| *at == l.of) => &l.paths,
             _ => &[],
         }
     }
@@ -444,11 +479,15 @@ fn lock(path: &std::path::Path) -> Result<FileLock> {
 /// beside it as `state.json.broken`, and the state starts empty.
 fn try_read(path: &std::path::Path) -> Result<State> {
     match util::read_retrying(path) {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            let _ = moment::copy(path, path.with_extension("json.broken"));
-            crate::logger::log("sync", format!("{} isn't valid ({e}); kept as state.json.broken, starting empty", path.display()));
-            State::default()
-        })),
+        Ok(bytes) => {
+            let mut s: State = serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                let _ = moment::copy(path, path.with_extension("json.broken"));
+                crate::logger::log("sync", format!("{} isn't valid ({e}); kept as state.json.broken, starting empty", path.display()));
+                State::default()
+            });
+            s.games.values_mut().for_each(GameState::as_it_is);
+            Ok(s)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
         Err(e) => Err(anyhow::Error::new(e).context(crate::tr!("无法读取 {}", "Can't read {}", path.display()))),
     }
@@ -473,6 +512,7 @@ pub fn update<T>(f: impl FnOnce(&mut State) -> T) -> Result<T> {
     let _guard = lock(&path)?;
     let mut s = try_read(&path)?;
     let out = f(&mut s);
+    s.games.values_mut().for_each(GameState::as_1_1_1_reads_it);
     util::atomic_write(&path, &serde_json::to_vec_pretty(&s)?)?;
     Ok(out)
 }
@@ -528,22 +568,44 @@ mod tests {
         assert_eq!((new.published, new.went_up()), (Some(0), 0));
         let read: GameState = serde_json::from_value(serde_json::to_value(&new).unwrap()).unwrap();
         assert_eq!((read.counter, read.published), (1, Some(0)));
-    }
 
-    /// Saves that are given up here and in no version take the next count after
-    /// this device's own and after what the line has of it. It never goes up
-    /// again for anything else.
-    #[test]
-    fn what_is_given_up_takes_a_count() {
+        // Saves that are given up here and in no version take the next count after this
+        // device's own and after what the line has of it. It never goes up again for
+        // anything else.
         let mut g = GameState { counter: 3, published: Some(2), ..GameState::default() };
         assert_eq!((g.count_given_up(1), g.counter, g.went_up()), (4, 4, 4));
         assert_eq!((g.count_given_up(9), g.counter, g.went_up()), (10, 10, 10));
     }
 
-    /// A game is taken out of the library while nobody has settled whose saves are to
-    /// stay, and added again. Its saves are where they were.
+    /// A device that was at a version, counts as at none now and hasn't chosen yet says so
+    /// where 1.1.1 reads it, and knows it again once that one wrote the file. One that
+    /// never synced, or that added the game again, says nothing.
     #[test]
-    fn what_stays_of_a_game_that_is_removed() {
+    fn what_the_file_says_of_a_device_at_no_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path());
+        let own = |said: serde_json::Value| -> Came { serde_json::from_value(said).unwrap() };
+        let begun = own(serde_json::json!({ "own": "begun", "kept": ["a2"] }));
+        let in_file = || -> serde_json::Value { serde_json::from_slice(&std::fs::read(paths::state_file()).unwrap()).unwrap() };
+        let left = GameState { was_at_one: true, came: begun.clone(), ..GameState::default() };
+        for (st, says) in [(left, Some("00000000000000000000000000")), (GameState { came: begun.clone(), ..GameState::default() }, None)] {
+            update_game("g", |g| *g = st.clone()).unwrap();
+            let mut file = in_file();
+            assert_eq!(file["games"]["g"]["lastSyncedId"].as_str(), says);
+            let read = |came: Came| {
+                let g = game("g");
+                assert_eq!((g.last_synced_id, g.was_at_one, g.came), (None, says.is_some(), came));
+            };
+            read(begun.clone());
+            // 1.1.1 drops what it doesn't know.
+            file["games"]["g"].as_object_mut().unwrap().remove("came");
+            std::fs::write(paths::state_file(), file.to_string()).unwrap();
+            read(if says.is_some() { Came::unseen() } else { Came::default() });
+        }
+
+        // A game is taken out of the library while nobody has settled whose saves are to
+        // stay, and added again. Its saves are where they were.
         let at_one = GameState { last_synced_id: Some("a1".into()), last_synced_hash: Some("a1".into()), ..GameState::default() };
         assert!(at_one.clone().once_removed().is_none());
         let counted = GameState { counter: 3, ..at_one }.once_removed().unwrap();
@@ -553,6 +615,7 @@ mod tests {
         let own = GameState { came: begun.clone(), last_synced_id: Some("a2".into()), ..GameState::default() };
         let left = own.once_removed().unwrap();
         assert_eq!((left.last_synced_id, left.came), (None, begun));
+        assert!(!GameState { was_at_one: true, counter: 1, ..GameState::default() }.once_removed().unwrap().was_at_one);
     }
 
     #[test]

@@ -669,7 +669,7 @@ impl Device {
             Act::Exit => {
                 let (ctx, game) = open()?;
                 let sitting = *self.sitting.lock().unwrap();
-                sitting.iter().for_each(|sitting| sync::note_end(&game, sitting));
+                sitting.iter().for_each(|sitting| moments.while_noting(|| sync::note_end(&game, sitting)));
                 said.borrow_mut().unnoted = moments.came().is_some();
                 if game.backup_only() {
                     self.steam_at_exit();
@@ -815,6 +815,14 @@ impl Device {
                 let mut said = said.borrow_mut();
                 said.by_hand = Some(self.read());
                 said.stopped = Some(Stop::Waiting);
+            }
+            // A launch wrapper that watches the game would write it as well.
+            Act::OldRelease => {
+                let record = paths::state_file();
+                if !record.exists() || self.sitting.lock().unwrap().is_some() {
+                    return idle();
+                }
+                fs::write(&record, as_1_1_1_writes_it(&fs::read(&record)?)?)?;
             }
             Act::Offline => self.offline.store(true, Ordering::SeqCst),
             Act::Online => self.offline.store(false, Ordering::SeqCst),
@@ -998,6 +1006,45 @@ impl Device {
             }
         }
     }
+}
+
+/// What Ludonimbus 1.1.1 knows of a game's record (`state.json`), and of an open
+/// question in it. What else is there, it doesn't write back.
+const KNOWN_TO_1_1_1: [&str; 22] = [
+    "lastSyncedId",
+    "lastSyncedHash",
+    "lastSyncAt",
+    "lastSyncedDevice",
+    "lastSyncedVv",
+    "counter",
+    "line",
+    "auto",
+    "cleanedAt",
+    "madePlaying",
+    "conflict",
+    "lastError",
+    "pending",
+    "cloudDefUploaded",
+    "lastCheck",
+    "artPushed",
+    "artPulled",
+    "artCheckedAt",
+    "artAuto",
+    "newerDismissed",
+    "replaced",
+    "unsent",
+];
+const KNOWN_OF_A_QUESTION: [&str; 7] = ["cloudId", "cloudDevice", "cloudCreatedAt", "localHash", "detectedAt", "candidates", "localIsCandidate"];
+
+fn as_1_1_1_writes_it(record: &[u8]) -> Result<Vec<u8>> {
+    let mut record: Value = serde_json::from_slice(record)?;
+    for game in record["games"].as_object_mut().into_iter().flat_map(|games| games.values_mut()).filter_map(Value::as_object_mut) {
+        game.retain(|name, _| KNOWN_TO_1_1_1.contains(&name.as_str()));
+        if let Some(question) = game.get_mut("conflict").and_then(Value::as_object_mut) {
+            question.retain(|name, _| KNOWN_OF_A_QUESTION.contains(&name.as_str()));
+        }
+    }
+    Ok(serde_json::to_vec_pretty(&record)?)
 }
 
 /// The launch wrapper, which a game is only handed over to when it is there.

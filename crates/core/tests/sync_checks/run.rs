@@ -212,13 +212,14 @@ impl Run {
                 Trouble::Meanwhile(other, act) => {
                     let by_hand = matches!(act, Act::Play(_) | Act::Pick(_) | Act::Bring(_) | Act::Delete | Act::CardOut | Act::CardIn | Act::StopWaiting);
                     let sets = matches!(act, Act::ByItself(_) | Act::Pause(_) | Act::KeepApart(_));
-                    let waits = other == who && !by_hand && !sets && *act != Act::Look;
+                    let looks = other == who && *act == Act::Look;
+                    let waits = other == who && !by_hand && !sets && !looks;
                     let (other, act, says) = (self.world.devices[*other].clone(), act.clone(), first.clone());
                     let act = Box::new(move || {
                         let said = std::thread::spawn(move || other.act(&act, None)).join().unwrap();
                         *says.lock().unwrap() = Some(said);
                     });
-                    Happens::First { waits, act }
+                    Happens::First { waits, looks, act }
                 }
             };
             (when.clone(), happens)

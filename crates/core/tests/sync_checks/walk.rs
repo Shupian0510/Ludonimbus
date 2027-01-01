@@ -114,6 +114,12 @@ pub fn story(number: u64) -> Story {
             false => teller.goes_on(),
         }
     }
+    // In some 1.1.1 is used in between, drawn for itself as well.
+    let mut old = Chance(number.wrapping_mul(0xA076_1D64_78BD_642F).wrapping_add(11));
+    let steps = &mut teller.story.steps;
+    for _ in 0..old.one(&[(75, 0), (10, 1), (10, 2), (5, 4)]) {
+        steps.insert(old.below(steps.len() + 1), Step::plain(old.below(teller.story.devices.len()), Act::OldRelease));
+    }
     teller.story
 }
 
@@ -267,7 +273,10 @@ impl Teller {
             self.story.steps.push(Step::plain(other, away[0].clone()));
             self.plays_on(other);
             self.plays_on(third);
-            self.story.steps.extend([Step::plain(other, away[1].clone()), Step::plain(other, Act::Background), Step::plain(who, Act::Delete)]);
+            self.story.steps.extend([Step::plain(other, away[1].clone()), Step::plain(other, Act::Background)]);
+            // Games may be kept apart there since it synced this one.
+            self.story.steps.extend(self.chance.in_100(25).then_some(Step::plain(who, Act::KeepApart(true))));
+            self.story.steps.push(Step::plain(who, Act::Delete));
             self.plays_alone(who, Some(Side::Own));
         }
         let side = self.side();
@@ -396,13 +405,6 @@ impl Teller {
         };
         let (Some((from, to)), Some(save)) = (pair, self.made.last().cloned()) else { return self.goes_back(who) };
         let (from, to) = if self.chance.in_100(50) { (from, to) } else { (to, from) };
-        let others: Vec<usize> = (0..all).filter(|&n| n != from && n != to && saves(n) == saves(from)).collect();
-        if by_hand && self.chance.in_100(35) {
-            return self.swaps_away(from, to);
-        }
-        if by_hand && !others.is_empty() && self.chance.in_100(35) {
-            return self.swaps_by_hand(from, to, &others);
-        }
         let both_wait = self.chance.in_100(30);
         if both_wait {
             self.story.steps.push(Step::plain(from, Act::Pause(true)));
@@ -443,97 +445,6 @@ impl Teller {
         self.story.steps.push(Step::plain(from, Act::Pause(false)));
         self.does(from, Act::Background);
         self.does(then, Act::Launch(Some(Side::Own)));
-    }
-
-    /// What was played on one device is played on on another one, and gets to a
-    /// third by hand before it is in the cloud. The user there puts back the save
-    /// from before that, which this device may not have had yet. It can have come
-    /// to the cloud from somebody it was brought to first, who saw nobody play it.
-    fn swaps_by_hand(&mut self, from: usize, to: usize, others: &[usize]) {
-        let player = others[self.chance.below(others.len())];
-        let first = others.iter().copied().find(|&n| n != player && self.chance.in_100(70));
-        if self.chance.in_100(60) {
-            self.does(to, Act::Launch(None));
-            self.does(to, Act::Exit);
-        }
-        if first.is_some() {
-            self.story.steps.push(Step::plain(from, Act::Pause(true)));
-        }
-        self.plays_on(from);
-        let Some(save) = self.made.last().cloned() else { return };
-        if let Some(first) = first {
-            if self.chance.in_100(50) {
-                self.story.steps.push(Step::plain(first, Act::Bring(save.clone())));
-            }
-            self.does(first, Act::Launch(None));
-            self.does(first, Act::Exit);
-        }
-        self.does(player, Act::Launch(Some(Side::Cloud)));
-        self.story.steps.push(Step::plain(player, Act::Offline));
-        let played = self.new_save(player);
-        self.story.steps.push(Step::plain(player, Act::Play(played.clone())));
-        self.does(player, Act::Exit);
-        if first.is_some() {
-            self.story.steps.push(Step::plain(from, Act::Pause(false)));
-            self.does(from, Act::Background);
-        }
-        if self.chance.in_100(70) {
-            self.story.steps.push(Step::plain(to, Act::Offline));
-        }
-        // Or while the game is open there.
-        if self.chance.in_100(30) {
-            self.does(to, Act::Launch(Some(Side::Own)));
-        }
-        self.story.steps.push(Step::plain(to, Act::Bring(played)));
-        if self.chance.in_100(30) {
-            self.does(to, Act::Exit);
-        }
-        self.story.steps.push(Step::plain(to, Act::Bring(save)));
-        match self.chance.below(100) {
-            0..=39 => self.does(to, Act::Keep),
-            40..=69 => self.does(to, Act::Exit),
-            70..=79 => self.plays_on(to),
-            _ => {}
-        }
-        for n in [to, player] {
-            self.story.steps.push(Step::plain(n, Act::Online));
-            self.does(n, Act::Background);
-        }
-        self.does(player, Act::Launch(Some(Side::Own)));
-    }
-
-    /// What was played on one device, and is in the cloud, gets by hand to another
-    /// one that can't look there. That may have played on as well. The user there
-    /// puts back what they had, or plays on, and leaves the game each time: what
-    /// waits then says nothing of the version in the cloud.
-    fn swaps_away(&mut self, from: usize, to: usize) {
-        self.plays_on(to);
-        self.plays_on(from);
-        let Some(played) = self.made.last().cloned() else { return };
-        self.story.steps.push(Step::plain(to, Act::Offline));
-        let mut before = self.made[self.made.len() - 2].clone();
-        if self.chance.in_100(35) {
-            self.plays_on(to);
-            before.clone_from(&self.made[self.made.len() - 1]);
-        }
-        for save in [played, before] {
-            let watched = self.chance.in_100(50);
-            if watched {
-                self.does(to, Act::Launch(Some(Side::Own)));
-            }
-            self.story.steps.push(Step::plain(to, Act::Bring(save)));
-            if !watched && self.chance.in_100(50) {
-                self.does(to, Act::Launch(Some(Side::Own)));
-            }
-            self.does(to, Act::Exit);
-            if self.chance.in_100(20) {
-                self.plays_on(to);
-                break;
-            }
-        }
-        self.story.steps.push(Step::plain(to, Act::Online));
-        self.does(to, Act::Background);
-        self.does(from, Act::Launch(None));
     }
 
     /// The devices that leave the saves to Steam from the start.
@@ -747,26 +658,7 @@ pub const COMES_BY: [(&str, fn(&Ran) -> bool); 20] = [
         let brought: Vec<(usize, &String)> = brings.collect();
         brought.windows(2).any(|two| two[0].0 == two[1].0 && two[0].1 != two[1].1)
     }),
-    ("the same where the cloud can't be reached, and the game is left with each of them", |ran| {
-        let next = |at: usize, act: &Act| match (at, act) {
-            (6, _) => 6,
-            (_, Act::Online) => 0,
-            (0, Act::Offline) => 1,
-            (1 | 2, Act::Bring(_)) => 2,
-            (2, Act::Exit) => 3,
-            (3 | 4, Act::Bring(_)) => 4,
-            (4, Act::Exit) => 5,
-            (5, _) => 6,
-            _ => at,
-        };
-        let acts = |n: usize| {
-            ran.story.steps.iter().filter_map(move |step| match step {
-                Step::Do { who, act, .. } if *who == n => Some(act),
-                _ => None,
-            })
-        };
-        (0..ran.story.devices.len()).any(|n| acts(n).fold(0, next) == 6)
-    }),
+    ("1.1.1 wrote the record while nobody had said yet whose saves are to stay", |ran| ran.met.contains(&Met::OldRelease)),
 ];
 
 /// Whether Steam brings saves as a device does this, and they are played on

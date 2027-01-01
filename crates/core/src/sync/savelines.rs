@@ -81,6 +81,7 @@ impl StartOver {
         state::update_game(&self.key, |g| {
             g.counter = g.counter.max(self.given);
             forget_base(g, own::once_forgotten(g, self.here.as_ref()));
+            g.was_at_one = false;
             g.left_at = None;
             // None of its versions went up where it comes to.
             g.published = Some(0);

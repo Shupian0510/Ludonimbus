@@ -510,6 +510,7 @@ pub(crate) fn must_wait(e: &anyhow::Error) -> bool {
 /// this device's own ([`own`]).
 fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str, left_out: &[String], came: Came) {
     g.last_synced_id = Some(at.id.clone());
+    g.was_at_one = false;
     g.last_synced_hash = Some(at.content_hash.clone());
     g.last_synced_vv = at.vv.clone();
     g.last_synced_by = at.by.clone();
@@ -534,9 +535,10 @@ fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str
 /// This device is at none of the line's versions any more: the one it was at
 /// went beside the history for want of a base ([`queue::settle_queued`]).
 /// As after [`StartOver`], the saves here are compared with the line as on
-/// a first sync, and how far the device counted its own versions stays. `came`:
-/// what is known of them.
+/// a first sync, and how far the device counted its own versions stays. That it was at
+/// one stays known too ([`GameState::was_at_one`]). `came`: what is known of them.
 fn forget_base(g: &mut GameState, came: Came) {
+    g.was_at_one |= g.last_synced_id.is_some();
     g.last_synced_id = None;
     g.last_synced_hash = None;
     g.last_synced_vv = Vv::new();
@@ -559,6 +561,11 @@ fn forget_base(g: &mut GameState, came: Came) {
 /// from, until they do.
 pub fn play_without(key: &str) -> Result<()> {
     log(format!("{key}: started without its saves, as the user chose; what it saves begins anew"));
+    // What a version made here takes along from the one it was at ([`carry`]) goes by the
+    // manifest kept here alone from now on: not by another one's, should that be there.
+    if carry::known_base(key, &state::game(key)).is_none() {
+        remember_base(key, None);
+    }
     state::update_game(key, |g| {
         forget_base(g, Came::begun());
         g.left_at = None;

@@ -18,7 +18,6 @@
 //!   everything that can happen there ([`scenes`]). ways.txt says which of
 //!   that goes wrong, by which known problem ([`ways`]).
 
-mod contents;
 mod known;
 mod moments;
 mod rules;

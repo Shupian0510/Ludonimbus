@@ -24,6 +24,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
 
+/// What the state file says while nobody has chosen, and the device is at no version.
+const NOT_CHOSEN: &str = "00000000000000000000000000";
+
 /// What went wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Rule {
@@ -137,6 +140,9 @@ struct New {
 /// A device as it was after the last step.
 #[derive(Debug, Clone, Default)]
 struct On {
+    /// The version the state file says it synced last, as 1.1.1 reads it, and the line
+    /// it follows.
+    noted: (Option<String>, Option<String>),
     here: Here,
     /// The save it has, or had last: saves can be gone for a while.
     last: Option<Node>,
@@ -213,6 +219,9 @@ struct On {
     passed_over: BTreeSet<Node>,
     /// The save its user was asked about last, and didn't say.
     open: Option<Node>,
+    /// It is at a version, or was since the game was added and has its saves where they
+    /// are.
+    was_at_one: bool,
     /// The user began the game anew, and left the cloud's saves where they were.
     /// Nobody has said since whose are to stay.
     begins_anew: bool,
@@ -425,6 +434,9 @@ pub enum Met {
     /// It came out just like one of several newest versions ([`Model::is_own`]), and
     /// somebody who wasn't shown it has chosen another since, or played on.
     LikeOneOfSeveral,
+    /// 1.1.1 wrote the record of its device while nobody had said yet whose saves are to
+    /// stay.
+    OldRelease,
 }
 
 /// The version a device is at when a sync ended so.
@@ -747,6 +759,22 @@ impl Model {
         let is_known = self.maker(node) == Some(n) && !self.on[n].settled.contains(node);
         let there = |v: &Version| !v.entry.is_side() && self.by.get(&v.entry.id) == Some(&n);
         is_known && !self.cloud.values().any(|v| there(v) && self.versions.get(&v.entry.id).is_some_and(|of| save_of(of) == node))
+    }
+
+    /// Whether the user of device `n` was asked about these saves, which were made there,
+    /// and hasn't said since. Where the device never was at a version, and nobody saw them
+    /// being played, they are what they look like.
+    fn is_to_say(&self, n: usize, node: &str) -> bool {
+        let on = &self.on[n];
+        on.open.as_deref() == Some(node) && self.is_open(n, node) && (on.was_at_one || self.is_own(n, node))
+    }
+
+    /// Whether a version in the cloud with the saves `now` says that one is in it that
+    /// device `n` made of `node`: also one that was put beside the history.
+    fn has_one_of(&self, n: usize, now: &str, node: &str) -> bool {
+        let of_these: Vec<&String> = self.versions.iter().filter(|(id, of)| *of == node && self.by.get(*id) == Some(&n)).map(|(id, _)| id).collect();
+        let there = self.cloud.values().filter(|v| v.here == Here::One(now.to_string()));
+        there.into_iter().any(|v| of_these.iter().any(|id| self.says(v, id)))
     }
 
     /// Whether Steam may have brought these while the device slept, for all that anybody
@@ -1376,6 +1404,8 @@ impl Model {
             let forgot = on.at.is_none() && open;
             let brings = all.iter().any(|d| d.who == n && matches!(d.act, Act::Bring(_)));
             on.began_anew = (on.began_anew || (on.begins_anew && brings)) && !all.iter().any(|d| looked(d));
+            let is_new = on.line != was[n].line || all.iter().any(|d| d.who == n && (d.added() || d.picked()));
+            on.was_at_one = on.at.is_some() || (on.was_at_one && !is_new);
             (on.unsettled, on.begins_anew) = (forgot || (stays_open && on.unsettled), on.begins_anew && stays_open);
         }
         for (n, who) in self.devices.iter().enumerate().filter(|(n, _)| paused(*n)) {
@@ -1390,6 +1420,7 @@ impl Model {
         }
         self.look_at_what_was_stopped(done, between, &was)?;
         self.look_at_settings(world, &all)?;
+        self.look_at_record(world, &all)?;
         all.iter().try_for_each(|d| self.look_at_what_waited(d, &was[d.who]))?;
         for d in &all {
             self.remembers(world, d, &was[d.who], &old);
@@ -1679,6 +1710,9 @@ impl Model {
                     self.nobody_saw(&node);
                 }
             }
+            if *d.act == Act::OldRelease && !d.said.idle {
+                self.forgets_how(n);
+            }
             // From now on Steam may change what is there. Nobody watched how this came.
             let to_steam = self.on[n].last.as_ref().filter(|_| *d.act == Act::ToBackup && !d.said.idle);
             let unwatched = to_steam.filter(|node| !self.made.get(*node).is_some_and(|made| made.watched) && !self.versions.values().any(|v| v == *node));
@@ -1703,6 +1737,32 @@ impl Model {
             }
             self.on[n].slept &= *d.act != Act::Exit;
         }
+    }
+
+    /// 1.1.1 wrote the record of device `n`, without what it doesn't know: how the saves
+    /// here came to be, and what else there was. That they are others than those of the
+    /// version the device is at is still there to see, but not that something was played
+    /// since where they are just the same again (as on dev).
+    fn forgets_how(&mut self, n: usize) {
+        let on = &mut self.on[n];
+        (on.heard, on.had, on.past, on.past_of) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), None);
+        (on.forgot, on.began_anew, on.begins_anew) = (true, on.began_anew || on.begins_anew, false);
+        if !on.was_at_one {
+            on.open = None;
+        }
+        let Some(mine) = on.last.clone() else { return };
+        let is_back = on.at.as_ref().and_then(|at| self.versions.get(at)).is_some_and(|at| contents(at) == contents(&mine));
+        let is_seen = on.was_at_one && !is_back;
+        if self.is_own(n, &mine) {
+            self.met.insert(Met::OldRelease);
+        }
+        if self.versions.values().any(|node| *node == mine) {
+            return;
+        }
+        if let Some(made) = self.made.get_mut(&mine) {
+            (made.watched, made.seen, made.begun) = (false, made.seen && is_seen, made.begun && is_seen);
+        }
+        self.nobody_saw(&mine);
     }
 
     /// Notes when what was played on a device meets the saves it was played on
@@ -2304,6 +2364,11 @@ impl Model {
                     let rule = self.broken(&self.on[n].at, &[save], Rule::Replaced);
                     return wrong(rule, format!("{name} had {mine} and has {now}, which doesn't go on from it"));
                 }
+                // Whatever else has the same contents, unless that says that it has a version
+                // of these in it.
+                if let Some(mine) = mine.iter().find(|m| !back && self.is_to_say(n, m) && !self.has_one_of(n, save, m)) {
+                    return wrong(Rule::Replaced, format!("{name} had {mine}, was asked about it and didn't say, and has {now} now"));
+                }
             }
             _ => {}
         }
@@ -2555,6 +2620,47 @@ impl Model {
             }
             None => Ok(()),
         }
+    }
+
+    /// A question nobody answered moves nothing in the record: what 1.1.1 reads there
+    /// still says the version from before, unless this device made another one since, or
+    /// that it is at none now ([`NOT_CHOSEN`]). And a game that synced goes to no other
+    /// line unless the user says so.
+    fn look_at_record(&mut self, world: &World, all: &[&Done]) -> Result<(), Wrong> {
+        for (n, device) in world.devices.iter().enumerate() {
+            let now = device.now();
+            let file = device.here(|| std::fs::read(ludonimbus_core::paths::state_file()).unwrap_or_default());
+            let file: serde_json::Value = serde_json::from_slice(&file).unwrap_or_default();
+            let at = file["games"][&self.devices[n].key]["lastSyncedId"].as_str().map(str::to_string);
+            let line = now.entry.as_ref().map(|game| ludonimbus_core::cloud::wanted_line(&now.config, game, Some(&now.state)));
+            let was = std::mem::replace(&mut self.on[n].noted, (at.clone(), line.clone()));
+            let by_user = |act: &Act| {
+                matches!(act, Act::Turn(..) | Act::AddAgain | Act::Import | Act::Pick(_) | Act::KeepApart(_) | Act::Restore(_) | Act::ToBackup | Act::Bring(_))
+            };
+            let mine: Vec<&&Done> = all.iter().filter(|d| d.who == n).collect();
+            if mine.is_empty() || mine.iter().any(|d| by_user(d.act)) {
+                continue;
+            }
+            // What a user turned on or off on another device moves it as well, but never to
+            // a line of its own.
+            if line != was.1 {
+                let own = ludonimbus_core::cloud::own_line_id(&now.config.device.id, &self.devices[n].key);
+                if self.on[n].begun && was.1.is_some() && line.as_ref() == Some(&own) {
+                    return wrong(Rule::Choice, format!("{} leaves the line it synced on for one of its own, by itself", self.name(n)));
+                }
+                continue;
+            }
+            // Who answers chooses, also where the program ends before it has done that.
+            let answers = |act: &Act| matches!(act, Act::Launch(Some(_)) | Act::Sync(Some(_)) | Act::Answer(_));
+            let is_asked = mine.iter().any(|d| matches!(d.said.outcome, Some(Outcome::Conflict { .. })) && !answers(d.act));
+            let may_be = |id: &String| self.by.get(id) == Some(&n) || id == NOT_CHOSEN;
+            if let (true, Some(before)) = (is_asked && at != was.0 && !at.as_ref().is_some_and(may_be), &was.0) {
+                let name = |id: Option<&String>| id.map_or("none", |id| self.versions.get(id).map_or("another", String::as_str));
+                let (before, now) = (name(Some(before)), name(at.as_ref()));
+                return wrong(Rule::Choice, format!("{} is asked and says nothing, and was at {before} before that and is at {now} now", self.name(n)));
+            }
+        }
+        Ok(())
     }
 
     /// What the user set stays as they set it.

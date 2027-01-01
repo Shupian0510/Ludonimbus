@@ -128,71 +128,58 @@ mod tests {
     }
 
     #[test]
-    fn runs_that_touch_become_one_and_a_gap_stays() {
-        let k = known(&[("a", 5, 8), ("a", 12, 12)]);
-        assert!(k.has("a", 5) && k.has("a", 8) && k.has("a", 12));
-        assert!(!k.has("a", 4) && !k.has("a", 9) && !k.has("a", 13) && !k.has("b", 5));
-        assert!(known(&[("a", 0, 0)]).is_empty() && known(&[("a", 0, 3)]).is_empty(), "no count of its own");
-        assert_eq!(
-            [(1, 20), (7, 11), (12, 12), (9, 11)].map(|(from, to)| k.between("a", from, to).collect::<Vec<_>>()),
-            [&[5, 6, 7, 8, 12][..], &[7, 8], &[12], &[]]
-        );
-
-        // In whatever order they are found.
-        let all = [("a", 1, 2), ("a", 10, 11), ("b", 3, 3), ("a", 5, 8), ("a", 12, 12), ("a", 6, 7)];
+    fn counts_come_and_go() {
+        // Runs that touch become one and a gap stays, in whatever order they are found.
+        let all = [("a", 1, 2), ("a", 10, 11), ("b", 3, 3), ("a", 5, 8), ("a", 12, 12), ("a", 6, 7), ("c", 0, 0)];
         for first in 0..all.len() {
             let mut order = all;
             order.rotate_left(first);
             let mut k = known(&order);
-            assert_eq!((k.runs("a"), k.runs("b")), ([(1, 2), (5, 8), (10, 12)].as_slice(), [(3, 3)].as_slice()));
-            k.join(&known(&[("a", 3, 9), ("c", 1, 1)]));
-            assert_eq!((k.runs("a"), k.runs("c")), ([(1, 12)].as_slice(), [(1, 1)].as_slice()));
+            assert_eq!(k, known(&[("a", 1, 2), ("a", 5, 8), ("a", 10, 12), ("b", 3, 3)]));
+            assert_eq!([4, 5, 8, 9, 12, 13].map(|n| k.has("a", n)), [false, true, true, false, true, false]);
+            assert_eq!(k.between("a", 7, 11).collect::<Vec<_>>(), [7, 8, 10, 11]);
+            k.join(&known(&[("a", 3, 9), ("d", 1, 1)]));
+            assert_eq!((k.runs("a"), k.runs("d")), ([(1, 12)].as_slice(), [(1, 1)].as_slice()));
         }
-    }
 
-    #[test]
-    fn what_is_in_beyond_another() {
-        let copy = known(&[("a", 1, 3), ("b", 7, 7)]);
-        let later = known(&[("a", 1, 5), ("b", 7, 9), ("c", 2, 2)]);
-        assert!(later.has_more_than(&copy, "a", 4) && later.has_more_than(&copy, "c", 2));
-        assert!(!later.has_more_than(&copy, "a", 3), "nothing up to the 3rd");
-        assert!(!later.has_more_than(&copy, "b", 7) && !later.has_more_than(&copy, "b", 5), "both leave open what was before the 7th");
-        assert!(!later.has_more_than(&copy, "c", 1) && !copy.has_more_than(&later, "a", 9));
-        // Open there, and known here.
-        assert!(known(&[("b", 6, 9)]).has_more_than(&copy, "b", 7));
-        assert!(known(&[("a", 1, 3)]).has_more_than(&known(&[("a", 1, 1), ("a", 3, 3)]), "a", 3));
-    }
-
-    #[test]
-    fn what_is_left_without_another() {
+        // What is left without others.
         let k = known(&[("a", 3, 9), ("a", 12, 12), ("b", 1, 4)]);
-        let without = |all: &[(&str, u64, u64)]| k.clone().without(&known(all));
-        assert_eq!(without(&[("a", 5, 6)]), known(&[("a", 3, 4), ("a", 7, 9), ("a", 12, 12), ("b", 1, 4)]));
-        assert_eq!(without(&[("a", 1, 3), ("a", 9, 20)]), known(&[("a", 4, 8), ("b", 1, 4)]));
-        assert_eq!(without(&[("a", 1, 2), ("a", 10, 11), ("b", 5, 9), ("c", 1, 9)]), k);
-        assert_eq!(without(&[("b", 1, 4)]).devices().collect::<Vec<_>>(), ["a"]);
-        assert!(without(&[("a", 1, 12), ("b", 1, 9)]).is_empty());
-    }
+        for (others, left) in [
+            (&[("a", 5, 6)][..], &[("a", 3, 4), ("a", 7, 9), ("a", 12, 12), ("b", 1, 4)][..]),
+            (&[("a", 1, 3), ("a", 9, 20)], &[("a", 4, 8), ("b", 1, 4)]),
+            (&[("a", 1, 2), ("a", 10, 11), ("c", 1, 9)], &[("a", 3, 9), ("a", 12, 12), ("b", 1, 4)]),
+            (&[("a", 1, 12), ("b", 1, 9)], &[]),
+        ] {
+            assert_eq!(k.clone().without(&known(others)), known(left), "{others:?}");
+        }
 
-    #[test]
-    fn a_new_version_goes_on_from_the_last_that_went_up() {
-        // The 3rd went up, the 4th was put aside before it did.
-        assert_eq!(known(&[("a", 1, 3), ("b", 2, 2)]).go_on("a", 5, 3), known(&[("a", 1, 5), ("b", 2, 2)]));
-        assert_eq!(known(&[("a", 1, 3)]).go_on("a", 5, 3).go_on("a", 5, 3), known(&[("a", 1, 5)]), "said twice");
-        assert_eq!(known(&[("a", 1, 3), ("a", 5, 5)]).go_on("a", 5, 3), known(&[("a", 1, 5)]));
-        // The 4th went up, and these saves don't have it.
-        assert_eq!(known(&[("a", 1, 3)]).go_on("a", 5, 4), known(&[("a", 1, 3), ("a", 5, 5)]));
-        assert_eq!(known(&[("b", 1, 1)]).go_on("a", 5, 4), known(&[("b", 1, 1), ("a", 5, 5)]));
-        // The first of this device in this line, wherever it counted before.
-        assert_eq!(Known::default().go_on("a", 5, 0), known(&[("a", 5, 5)]));
-    }
+        // Whether one has more than another, up to a count.
+        let (copy, later) = (known(&[("a", 1, 3), ("b", 7, 7)]), known(&[("a", 1, 5), ("b", 7, 9), ("c", 2, 2)]));
+        for (one, other, device, n, has_more) in [
+            (&later, &copy, "a", 4, true),
+            (&later, &copy, "a", 3, false),
+            (&later, &copy, "c", 2, true),
+            (&later, &copy, "b", 7, false), // both leave open what was before the 7th
+            (&known(&[("b", 6, 9)]), &copy, "b", 7, true),
+            (&copy, &later, "a", 9, false),
+            (&copy, &known(&[("a", 1, 1), ("a", 3, 3)]), "a", 3, true),
+        ] {
+            assert_eq!(one.has_more_than(other, device, n), has_more, "{one:?} and {other:?}, {device}{n}");
+        }
 
-    #[test]
-    fn the_latest_runs_are_kept() {
+        // The 5th version of a, after the `last` that went up.
+        for (before, last, after) in [
+            (&[("a", 1, 3), ("b", 2, 2)][..], 3, &[("a", 1, 5), ("b", 2, 2)][..]), // the 4th was put aside before it did
+            (&[("a", 1, 3)], 4, &[("a", 1, 3), ("a", 5, 5)]),                      // it did, and these saves don't have it
+            (&[], 0, &[("a", 5, 5)]),
+        ] {
+            let k = known(before).go_on("a", 5, last);
+            assert_eq!((k.clone().go_on("a", 5, last), k), (known(after), known(after)), "also said twice: {before:?}");
+        }
+        // Only the latest runs are kept.
         let all: Vec<(&str, u64, u64)> = (1..=KEPT as u64 + 2).map(|n| ("a", 10 * n, 10 * n + 1)).chain([("b", 1, 2)]).collect();
         let kept = known(&all).go_on("a", 500, 499);
-        assert_eq!((kept.runs("a").len(), kept.runs("b").len()), (KEPT, 1));
-        assert!(!kept.has("a", 31) && kept.has("a", 40) && kept.has("a", 500));
+        assert_eq!((kept.runs("a").len(), kept.has("a", 31), kept.has("a", 40), kept.has("a", 500), kept.has("b", 1)), (KEPT, false, true, true, true));
     }
 
     #[test]

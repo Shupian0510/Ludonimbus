@@ -15,7 +15,7 @@ use super::publish::{flush, flush_ready, publish_aside, ready_to_write, May};
 use super::queue::{make_aside, queue_aside, sent_from_here, stage_local, with_queue, Played, Shot};
 use super::watched::{local_in, steams};
 use super::{base_manifest, holding, local_of, log, must_wait, note_replaced, note_synced, remember_base, Ctx, Outcome};
-use crate::cloud::decide::{self, Action, Base, Local, WhoChanged};
+use crate::cloud::decide::{self, Action, Base, Local, Own, WhoChanged};
 use crate::cloud::known::Known;
 use crate::cloud::line::LineView;
 use crate::cloud::lineage::There;
@@ -479,6 +479,19 @@ impl<'a> Session<'a> {
                 other => return other,
             }
         }
+    }
+
+    /// The user keeps the saves here (`loc`), which nobody saw coming to be what
+    /// a newest version of `seen` is: what was here in between counts as given up,
+    /// as in [`Session::adopt`].
+    pub(super) fn count_in_between(&self, loc: &Local, seen: &LineView) -> Result<()> {
+        let Some(head) = decide::mine(loc, seen).filter(|_| matches!(loc.own, None | Some(Own::Unseen))) else { return Ok(()) };
+        let last = self.last_count();
+        state::update_game(self.key(), |g| {
+            if g.base().is_some_and(|was| was.content_hash != head.content_hash && !seen.has(&head.id, &was)) {
+                g.count_given_up(last);
+            }
+        })
     }
 
     /// The saves here (`local`) are version `head` of `seen` already: this

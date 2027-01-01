@@ -524,67 +524,18 @@ mod tests {
         UntilItWasOver,
     }
 
-    /// Steam starts a game whose saves it keeps itself, without the launch
-    /// wrapper. What they were then and what the game left is noted here, and
-    /// the version made after it names the one before. Not when the end wasn't
-    /// seen as it came: Steam may have brought other saves since. It may have
-    /// brought some for the game to go on with where the device slept in the
-    /// middle, so that is noted as well.
+    /// Steam starts a game without the launch wrapper. What the saves were then and what
+    /// the game left is noted here, and what others had made by then: the version made
+    /// after it names the one before, and only what was seen to go on from that takes the
+    /// place of another device's copy of it unasked. Not when the end wasn't seen as it
+    /// came: Steam may have brought other saves since. It may have brought some for the
+    /// game to go on with where the device slept in the middle, so that is noted as well.
     #[test]
-    fn what_a_session_went_on_from() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut env = crate::paths::TestEnv::new();
-        let (ctx, saves) = device(tmp.path(), &mut env, "a", true);
-        // The version the saves here become.
-        let sync = || match sync::sync(&ctx, &ctx.game("g").unwrap(), Resolution::Auto, Trigger::Passive).unwrap() {
-            Outcome::Uploaded { id } => id,
-            other => panic!("expected an upload, got {other:?}"),
-        };
-        let named_by = |id: &str| {
-            let file = tmp.path().join("cloud/games/g/saves/main").join(format!("{id}.json"));
-            let version: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-            version["parent"].as_str().map(str::to_string)
-        };
-        let save = |text: &str| std::fs::write(saves.join("slot1.sav"), text).unwrap();
-        save("1");
-        let mut last = sync();
-
-        let mut played = Played::default();
-        for (text, slept) in [("2", Slept::Never), ("3", Slept::InTheMiddle), ("4", Slept::UntilItWasOver), ("5", Slept::Never)] {
-            // A wrapper may come after the first look.
-            for _ in 0..2 {
-                follow(&mut played, &ctx.cfg, &Running::said("1", &[7]), false);
-            }
-            let since = played.sitting("g").unwrap().since;
-            noted(since, |w| w.before.is_some());
-            save(text);
-            if slept != Slept::Never {
-                played.slept(Duration::from_secs(1));
-            }
-            if slept == Slept::InTheMiddle {
-                follow(&mut played, &ctx.cfg, &Running::said("1", &[7]), false);
-            }
-            follow(&mut played, &ctx.cfg, &Running::said("1", &[]), false);
-            if slept != Slept::UntilItWasOver {
-                assert_eq!(noted(since, |w| w.after.is_some()).slept, slept == Slept::InTheMiddle);
-            }
-            let made = sync();
-            assert_eq!(named_by(&made), (slept != Slept::UntilItWasOver).then_some(last), "{slept:?}");
-            last = made;
-        }
-    }
-
-    /// The same is noted of a game that Ludonimbus syncs. Another device may
-    /// make what this one synced last the newest version again while it is played
-    /// here: only what was seen to go on from that takes its place unasked. It was
-    /// too when this device slept in the middle of it, but not when the game wasn't
-    /// there any more by the time it woke up.
-    #[test]
-    fn what_a_session_of_a_synced_game_went_on_from() {
+    fn what_is_noted_of_a_session_that_steam_starts() {
         let sync = |ctx: &Ctx| sync::sync(ctx, &ctx.game("g").unwrap(), Resolution::Auto, Trigger::SyncNow).unwrap();
+        let mut env = crate::paths::TestEnv::new();
         for slept in [Slept::Never, Slept::InTheMiddle, Slept::UntilItWasOver] {
             let tmp = tempfile::tempdir().unwrap();
-            let mut env = crate::paths::TestEnv::new();
             let (a, saves) = device(tmp.path(), &mut env, "a", false);
             std::fs::write(saves.join("slot1.sav"), "1").unwrap();
             assert!(matches!(sync(&a), Outcome::Uploaded { .. }));
@@ -618,19 +569,50 @@ mod tests {
                 other => panic!("{slept:?}: {other:?}"),
             }
         }
-    }
 
-    /// Steam starts a game whose saves it keeps itself, and another device has
-    /// moved on: that is noted as it starts, not only at the sync after it. What is
-    /// played now is nothing anybody gave up before that.
-    #[test]
-    fn what_others_made_is_noted_as_steam_starts_a_game() {
+        // Of a game whose saves Steam keeps itself, too.
         let tmp = tempfile::tempdir().unwrap();
-        let mut env = crate::paths::TestEnv::new();
-        let sync = |ctx: &Ctx| sync::sync(ctx, &ctx.game("g").unwrap(), Resolution::Auto, Trigger::SyncNow).unwrap();
-        let (a, saves) = device(tmp.path(), &mut env, "a", true);
-        std::fs::write(saves.join("slot1.sav"), "1").unwrap();
-        assert!(matches!(sync(&a), Outcome::Uploaded { .. }));
+        let (ctx, saves) = device(tmp.path(), &mut env, "a", true);
+        // The version the saves here become.
+        let made = || match sync(&ctx) {
+            Outcome::Uploaded { id } => id,
+            other => panic!("expected an upload, got {other:?}"),
+        };
+        let named_by = |id: &str| {
+            let file = tmp.path().join("cloud/games/g/saves/main").join(format!("{id}.json"));
+            let version: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+            version["parent"].as_str().map(str::to_string)
+        };
+        let save = |text: &str| std::fs::write(saves.join("slot1.sav"), text).unwrap();
+        save("1");
+        let mut last = made();
+
+        let mut played = Played::default();
+        for (text, slept) in [("2", Slept::Never), ("3", Slept::InTheMiddle), ("4", Slept::UntilItWasOver), ("5", Slept::Never)] {
+            // A wrapper may come after the first look.
+            for _ in 0..2 {
+                follow(&mut played, &ctx.cfg, &Running::said("1", &[7]), false);
+            }
+            let since = played.sitting("g").unwrap().since;
+            noted(since, |w| w.before.is_some());
+            save(text);
+            if slept != Slept::Never {
+                played.slept(Duration::from_secs(1));
+            }
+            if slept == Slept::InTheMiddle {
+                follow(&mut played, &ctx.cfg, &Running::said("1", &[7]), false);
+            }
+            follow(&mut played, &ctx.cfg, &Running::said("1", &[]), false);
+            if slept != Slept::UntilItWasOver {
+                assert_eq!(noted(since, |w| w.after.is_some()).slept, slept == Slept::InTheMiddle);
+            }
+            let made = made();
+            assert_eq!(named_by(&made), (slept != Slept::UntilItWasOver).then_some(last), "{slept:?}");
+            last = made;
+        }
+
+        // Another device has moved on: that is noted as the game starts, not only at the
+        // sync after it. What is played now is nothing anybody gave up before that.
         let (b, others) = device(tmp.path(), &mut env, "b", false);
         assert!(matches!(sync(&b), Outcome::Pulled { .. }));
         std::fs::write(others.join("slot1.sav"), "2").unwrap();
@@ -641,7 +623,7 @@ mod tests {
         assert_eq!(heard_of(), 0);
         let mut played = Played::default();
         for _ in 0..2 {
-            follow(&mut played, &a.cfg, &Running::said("1", &[7]), false);
+            follow(&mut played, &ctx.cfg, &Running::said("1", &[7]), false);
         }
         let began = Instant::now();
         while heard_of() == 0 {

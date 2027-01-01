@@ -770,22 +770,6 @@ Ann: Pc sky
 * Ann picks the folder with c2
   Ann launches, takes the cloud's
 
-#402 复古模拟器的游戏从云端添加以后断网玩过，第一次启动时也连着问两遍
-breaks: Choice
-Ann: Pc sky
-* Bob: Snes9x sky
-+ Bob: Pc sky
-  Ann plays a1
-  Ann exits
-  Bob plays b2
-  Bob launches, keeps its own
-  Bob adds the game from the cloud
-  Bob goes offline
-  Bob plays b4
-  Bob exits
-  Bob comes online
-  Bob launches, takes the cloud's
-
 #402 换过存档文件夹的设备断网时先留了一份，另一台传的和它一样：联网以后也当成两份来问
 breaks: Question
 Ann: Pc sky

@@ -29,9 +29,11 @@ pub enum Happens {
     Refused,
     Ends,
     /// Somebody else does something first; `waits`: they need the lock of the
-    /// game on this device.
+    /// game on this device. `looks`: they look at its page here, which waits until
+    /// what a game left is noted.
     First {
         waits: bool,
+        looks: bool,
         act: Box<dyn FnOnce() + Send>,
     },
 }
@@ -54,6 +56,8 @@ struct Course {
     /// The moment of `plan` was one where nothing else can happen: the next
     /// that allows it.
     due: bool,
+    /// What the game left is being noted.
+    noting: bool,
     /// Which moment it was.
     came: Option<(String, usize)>,
     /// How many of each name there were, and of each group.
@@ -89,6 +93,13 @@ impl Moments {
         self.course().came.clone().map(|(name, nth)| When::Named(name, nth))
     }
 
+    /// What the game left is noted as `f` runs.
+    pub fn while_noting(&self, f: impl FnOnce()) {
+        self.course().noting = true;
+        f();
+        self.course().noting = false;
+    }
+
     /// Every moment there was.
     pub fn seen(&self) -> Vec<(Group, When)> {
         self.course().seen.iter().map(|(group, name, nth)| (*group, When::Named(name.clone(), *nth))).collect()
@@ -122,7 +133,7 @@ impl Moments {
                 When::Nth(of, nth) => (*of, *nth) == (group, in_group),
                 When::One(_) => false,
             });
-        if now && matches!(c.plan, Some((_, Happens::First { waits, .. })) if !self.free(&this.0, waits)) {
+        if now && matches!(c.plan, Some((_, Happens::First { waits, looks, .. })) if (looks && c.noting) || !self.free(&this.0, waits)) {
             c.due = true;
             return Ok(());
         }

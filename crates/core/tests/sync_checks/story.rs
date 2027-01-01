@@ -139,6 +139,9 @@ pub enum Act {
     /// This one is there: played after the last that was played here, or a
     /// copy of one there was before.
     Pick(String),
+    /// For a while Ludonimbus 1.1.1 is used, and it writes the record of what this
+    /// device synced anew: with what it knows of, and nothing else.
+    OldRelease,
     /// The user doesn't wait for the sync before playing any longer: the game
     /// starts while it is still under way.
     StopWaiting,
@@ -270,7 +273,7 @@ impl FromStr for Kind {
 }
 
 /// The acts that are always said in the same words.
-const WORDS: [(&str, Act); 36] = [
+const WORDS: [(&str, Act); 37] = [
     ("launches", Act::Launch(None)),
     ("launches, takes the cloud's", Act::Launch(Some(Side::Cloud))),
     ("launches, keeps its own", Act::Launch(Some(Side::Own))),
@@ -307,6 +310,7 @@ const WORDS: [(&str, Act); 36] = [
     ("pauses auto-sync", Act::Pause(true)),
     ("resumes auto-sync", Act::Pause(false)),
     ("stops waiting", Act::StopWaiting),
+    ("uses 1.1.1 for a while", Act::OldRelease),
 ];
 
 impl Display for Act {

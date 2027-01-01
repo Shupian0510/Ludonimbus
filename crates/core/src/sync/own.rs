@@ -86,7 +86,7 @@ impl Came {
         *self == Came::default()
     }
 
-    pub(super) fn own(&self) -> Option<Own> {
+    pub(crate) fn own(&self) -> Option<Own> {
         self.own
     }
 
@@ -105,7 +105,7 @@ impl Came {
     }
 
     /// Nobody saw how these came to be what one of several newest versions is.
-    pub(super) fn unseen() -> Came {
+    pub(crate) fn unseen() -> Came {
         Came { own: Some(Own::Unseen), ..Came::default() }
     }
 
@@ -178,7 +178,7 @@ pub(super) fn left_by(g: &GameState, here: &str, slept: bool) -> Came {
 /// when they can't be read. They count as its own then: asked about once too often at
 /// worst.
 pub(super) fn once_forgotten(g: &GameState, here: Option<&anyhow::Result<String>>) -> Came {
-    match here {
+    let came = match here {
         Some(Ok(here)) => known(g, g.watched.as_ref(), here),
         Some(Err(_)) => g.came.played(),
         // What was here since the last sync no version has.
@@ -186,6 +186,13 @@ pub(super) fn once_forgotten(g: &GameState, here: Option<&anyhow::Result<String>
             Some(left) if left != snapshot::EMPTY_HASH && g.last_synced_id.is_some() && g.last_synced_hash.as_ref() != Some(left) => g.came.played(),
             _ => g.came.clone(),
         },
+    };
+    // The user was asked whose are to stay, and hasn't said.
+    let is_asked = g.conflict.as_ref().is_some_and(|c| g.last_synced_hash.as_ref().is_some_and(|at| *at != c.local_hash));
+    if came.is_unknown() && is_asked {
+        Came::unseen()
+    } else {
+        came
     }
 }
 
@@ -274,10 +281,10 @@ pub(super) fn unasked(action: Action, local: &Local, line: &LineView) -> Action 
 
 #[cfg(test)]
 mod tests {
-    use super::super::local_of;
+    use super::super::{local_of, watched};
     use super::*;
     use crate::cloud::lineage::tests::line;
-    use crate::config::StoreLink;
+    use crate::config::{GameEntry, StoreLink};
     use crate::snapshot::{LocalFile, LocalState};
     use chrono::Utc;
 
@@ -312,179 +319,128 @@ mod tests {
         local.is_open().then_some(local.own?)
     }
 
-    /// Whatever was seen of a session, on a device wherever it is.
+    /// Every way this device comes to have progress of its own, notes a version of it and
+    /// forgets where it was, and whether its user is to be asked about it from then on.
     #[test]
-    fn what_a_session_made_is_progress_of_this_devices_own() {
-        let was = |g: GameState, before: Option<&str>, here: &str| open(&g, known(&g, Some(&session(before, None)), here), here);
-        let nobody = Came::default;
-        for g in [at_none(nobody()), at("a1", nobody()), at("a1", played().made_into("a1"))] {
-            assert_eq!(was(g.clone(), Some("x"), "y"), Some(Own::Played), "{g:?}");
-            assert_eq!(was(g.clone(), Some("a1"), "b1"), Some(Own::Played), "whatever it equals: {g:?}");
-            assert_eq!(was(g.clone(), None, "y"), Some(Own::Played), "it found none, or nobody could read them: {g:?}");
-            assert_eq!(was(g.clone(), Some("a1"), "a1"), None, "it was only looked at: {g:?}");
-            assert_eq!(was(g, Some("x"), snapshot::EMPTY_HASH), None);
-        }
-        // Played back to what it was at. Not when they may have been that all along.
-        assert_eq!((was(at("a1", nobody()), Some("x"), "a1"), was(at("a1", nobody()), None, "a1")), (Some(Own::Played), None));
-        assert_eq!(was(at("a1", Came::begun()), Some("x"), "y"), Some(Own::Begun), "begun anew, and played on");
-        assert_eq!(was(at("a1", Came::unseen()), Some("a1"), "y"), Some(Own::Played));
-        // What it left has been told, and so has what is beside the history by now.
-        let g = at("a1", nobody());
-        let told = [session(Some("x"), Some("y")), Watched { kept: Some("y".into()), ..session(Some("x"), None) }];
-        assert_eq!(told.map(|w| open(&g, known(&g, Some(&w), "y"), "y")), [None, None]);
-        assert_eq!(open(&g, known(&g, None, "y"), "y"), None, "nobody saw anything");
-    }
+    fn how_it_comes_to_be_and_what_settles_it() {
+        let (nobody, unseen) = (Came::default, Came::unseen);
+        let (is_played, is_begun, is_unseen) = (Some(Own::Played), Some(Own::Begun), Some(Own::Unseen));
 
-    /// Until somebody chose, nothing settles it but that this device made a version of
-    /// it. That one's number counts then, and only for the very same saves.
-    #[test]
-    fn it_stays_open_until_one_of_four_things_settles_it() {
-        for own in [played(), Came::begun(), Came::unseen()] {
-            let how = own.own();
-            let g = at("a1", own.clone());
-            assert_eq!((open(&g, known(&g, None, "y"), "y"), open(&g, known(&g, None, "z"), "z")), (how, how), "also when others came since");
-            assert_eq!(open(&at_none(own.clone()), own.clone(), "y"), how);
-            let numbered = at("a2", own.made_into("a2"));
-            assert_eq!(open(&numbered, numbered.came.clone(), "a2"), None);
-            assert_eq!(open(&numbered, known(&numbered, None, "z"), "z"), None, "that number isn't these saves'");
-            assert_eq!(known(&numbered, None, snapshot::EMPTY_HASH), numbered.came, "they may come back");
-            // It went beside the history, or this device is at another version.
-            assert!(open(&at_none(numbered.came.clone()), numbered.came.clone(), "a2").is_some());
-            assert!(open(&at("b1", numbered.came.clone()), numbered.came, "a2").is_some());
-            for why in [Settled::Chosen, Settled::Numbered, Settled::NothingElse, Settled::Gone] {
-                assert_eq!(open(&g, own.settled(why), "y"), None);
+        // A session: what it found (`None`: nobody could read it), and what is here since.
+        for g in [at_none(nobody()), at("a1", nobody()), at("a1", played().made_into("a1"))] {
+            for (before, here, own) in [
+                (Some("x"), "y", is_played),
+                (Some("a1"), "b1", is_played),
+                (None, "y", is_played),
+                (Some("a1"), "a1", None),
+                (Some("x"), snapshot::EMPTY_HASH, None),
+            ] {
+                assert_eq!(open(&g, known(&g, Some(&session(before, None)), here), here), own, "from {before:?} to {here}: {g:?}");
             }
         }
-    }
-
-    /// Which versions are of the saves as they are now. Whose progress they are stays:
-    /// a game that was begun anew stays that while it is played on.
-    #[test]
-    fn versions_of_progress_of_its_own() {
-        let kept = |came: &Came| (came.own, came.kept.join(" "));
-        let mut came = Came::default();
-        came.keep("a1");
-        assert_eq!(kept(&came), (None, String::new()), "nobody knows how these came to be");
-        let mut came = Came::unseen();
-        came.keep("a1");
-        assert_eq!(kept(&came), (Some(Own::Unseen), String::new()), "nor these");
-        let mut came = came.played();
-        came.keep("a1");
-        came.keep("a2");
-        assert_eq!(kept(&came), (Some(Own::Played), "a1 a2".into()));
-        assert_eq!(kept(&came.made_into("a3")), (Some(Own::Played), "a3".into()));
-        assert_eq!(kept(&came.played()), (Some(Own::Played), String::new()));
-        let begun = Came::begun().made_into("a4");
-        assert_eq!(kept(&begun), (Some(Own::Begun), "a4".into()));
-        assert_eq!(kept(&begun.played()), (Some(Own::Begun), String::new()));
-        assert_eq!(kept(&Came::default().made_into("a5")), (Some(Own::Played), "a5".into()));
-        let read: Came = serde_json::from_value(serde_json::to_value(&begun).unwrap()).unwrap();
-        assert_eq!(read, begun);
-        assert!(!serde_json::to_string(&GameState::default()).unwrap().contains("came"));
-    }
-
-    /// Every way to make a version of the saves here.
-    #[test]
-    fn what_becomes_of_it_with_a_version_made_here() {
-        let m = Manifest { id: "a2".into(), ..Manifest::default() };
-        // Whether its number is what counts from then on, or nothing has to be known.
-        let made = |g: GameState, no_base: bool, over_others: bool, brought: bool| {
-            let came = once_made(&g, &m, no_base, over_others, brought);
-            assert_eq!(open(&at("a2", Came::default()), came.clone(), "a2"), None);
-            assert!(came.is_unknown() || came.kept() == ["a2"], "{came:?}");
-            !came.is_unknown()
-        };
-        for own in [played(), Came::begun(), Came::unseen()] {
-            let at_one = || at("a1", own.clone());
-            assert!(made(at_one(), false, false, false));
-            assert!(!made(at_one(), false, true, false) && !made(at_one(), false, false, true), "the user chose");
-            assert!(!made(at_none(own.clone()), false, false, false), "the first of its line");
-            assert!(made(at_none(own.clone()), true, false, false), "nobody can tell yet whether it is");
-        }
-        assert!(!made(at("a1", Came::default()), false, false, false), "nobody saw it being made");
-        assert!(made(at_none(Came::default()), true, false, false));
-    }
-
-    #[test]
-    fn nothing_is_left_to_choose_when_all_that_is_newest_is_what_is_here() {
-        let left = |versions: &[&str], id: &str| {
-            let g = at(id, played());
-            open(&g, once_in_step(&g, &line(versions)), id).is_some()
-        };
-        assert!(!left(&["a1", "a2 on a1"], "a2") && !left(&["b1", "a2", "c1 on b1 like a2"], "a2"));
-        assert!(left(&["b1", "a2"], "a2") && left(&["a1", "a2 on a1"], "a1"));
-    }
-
-    /// What is here has the contents of a newest version, and this device takes it for
-    /// that one. Only where that is all there is has somebody chosen.
-    #[test]
-    fn what_becomes_of_it_with_a_version_that_looks_the_same() {
-        let (one, two) = (line(&["a1", "b1 on a1"]), line(&["a1", "b1 on a1", "c1 on a1"]));
-        let taken = |came: Came, own: Option<Own>, l: &LineView, keeps: bool| {
+        let kept = Watched { kept: Some("y".into()), ..session(Some("x"), None) };
+        for (came, seen, here, own) in [
+            (nobody(), Some(session(Some("x"), None)), "a1", is_played), // played back to what it was at
+            (nobody(), Some(session(None, None)), "a1", None),           // that may have been here all along
+            (Came::begun(), Some(session(Some("x"), None)), "y", is_begun),
+            (unseen(), Some(session(Some("a1"), None)), "y", is_played),
+            (nobody(), Some(session(Some("x"), Some("y"))), "y", None), // told when it ended
+            (nobody(), Some(kept), "y", None),                          // told by what is beside the history
+            (nobody(), None, "y", None),
+        ] {
             let g = at("a1", came);
-            let local = Local { content_hash: Some("b1".into()), own, ..Local::default() };
-            open(&at("b1", Came::default()), once_taken_for(&g, &local, l, keeps), "b1")
-        };
+            assert_eq!(open(&g, known(&g, seen.as_ref(), here), here), own, "{seen:?}, {here}: {g:?}");
+        }
+
+        // While this device is at the version it made of it, that one's number counts, for
+        // the very same saves.
+        for own in [played(), Came::begun(), unseen()] {
+            let (g, numbered) = (at("a1", own.clone()), at("a2", own.made_into("a2")));
+            assert_eq!([open(&g, own.clone(), "y"), open(&at_none(own.clone()), own.clone(), "y")], [own.own(); 2]);
+            assert_eq!([open(&numbered, numbered.came.clone(), "a2"), open(&numbered, known(&numbered, None, "z"), "z")], [None; 2]);
+            // It went beside the history, or this device is at another one.
+            assert!([at_none(nobody()), at("b1", nobody())].iter().all(|g| open(g, numbered.came.clone(), "a2").is_some()));
+
+            // A version is made here: at no version, over what others made, or of saves that
+            // the user brought here.
+            for (g, no_base, over_others, brought, counts) in [
+                (at("a1", own.clone()), false, false, false, true),
+                (at("a1", own.clone()), false, true, false, false),
+                (at("a1", own.clone()), false, false, true, false),
+                (at_none(own.clone()), false, false, false, false), // the first of its line
+                (at_none(own.clone()), true, false, false, true),
+            ] {
+                let m = Manifest { id: "a2".into(), ..Manifest::default() };
+                let came = once_made(&g, &m, no_base, over_others, brought);
+                assert_eq!(came.kept() == ["a2"], counts, "{no_base} {over_others} {brought}: {g:?}");
+                assert_eq!(came.is_unknown(), !counts);
+            }
+        }
+
+        // It is at what is here, or takes that for the newest version with these contents:
+        // that settles it only where there is nothing else to choose.
+        let in_step = |versions: &[&str], id: &str| open(&at(id, played()), once_in_step(&at(id, played()), &line(versions)), id);
+        assert_eq!((in_step(&["b1", "a2", "c1 on b1 like a2"], "a2"), in_step(&["b1", "a2"], "a2")), (None, is_played));
+        let (one, two) = (line(&["a1", "b1 on a1"]), line(&["a1", "b1 on a1", "c1 on a1"]));
         let left = |here: &str| Came { left: Some(here.into()), ..played() };
-        for keeps in [false, true] {
-            assert_eq!(taken(left("b1"), Some(Own::Played), &one, keeps), None);
-            assert_eq!(taken(Came::default(), None, &two, keeps), None, "it was never at another one");
-            assert_eq!(taken(left("b1"), Some(Own::Played), &two, keeps), Some(Own::Played));
+        for (came, own, l, steam_keeps, stays) in [
+            (left("b1"), is_played, &one, false, None),
+            (left("b1"), is_played, &two, false, is_played),
+            (left("b1"), is_played, &two, true, is_played),
+            (left("x"), is_played, &two, true, None), // Steam may have brought these
+            (unseen(), is_unseen, &two, true, None),
+            (nobody(), is_unseen, &two, false, is_unseen),
+            (nobody(), None, &two, false, None),                 // it was never at another one
+            (played().made_into("a1"), None, &two, false, None), // others are here now, and nobody saw them come
+        ] {
+            let local = Local { content_hash: Some("b1".into()), own, ..Local::default() };
+            let taken = once_taken_for(&at("a1", came.clone()), &local, l, steam_keeps);
+            assert_eq!(open(&at("b1", nobody()), taken, "b1"), stays, "Steam keeps them {steam_keeps}: {came:?}");
         }
-        assert_eq!(taken(Came::default(), Some(Own::Unseen), &two, false), Some(Own::Unseen));
-        // It had progress of its own, and has others now that nobody saw come.
-        for keeps in [false, true] {
-            assert_eq!(taken(played().made_into("a1"), None, &two, keeps), None);
+        // What a session left counts there, unless the device slept in the middle of it.
+        for (before, here, slept, counts) in [
+            (Some("a1"), "x", false, true),
+            (Some("a1"), "x", true, false),
+            (None, "x", false, true),
+            (Some("x"), "x", false, false),
+            (None, "a1", false, false),
+        ] {
+            let g = GameState { watched: Some(session(before, None)), ..at("a1", nobody()) };
+            assert_eq!(left_by(&g, here, slept).left.is_some(), counts, "from {before:?} to {here}, slept {slept}");
         }
-        // Steam may have brought these: no program saw a session leave them.
-        for came in [left("x"), played(), Came::begun(), Came::unseen()] {
-            assert_eq!(taken(came.clone(), came.own(), &two, true), None, "{came:?}");
-        }
-    }
 
-    /// What a session left counts for a game that Steam keeps only while nothing else
-    /// can have come in between.
-    #[test]
-    fn what_a_session_left_is_noted_as_it_ends() {
-        let left = |came: Came, before: Option<&str>, here: &str, slept: bool| {
-            left_by(&GameState { watched: Some(session(before, None)), ..at("a1", came) }, here, slept).left
-        };
-        assert_eq!(left(Came::default(), Some("a1"), "x", false).as_deref(), Some("x"));
-        assert_eq!(left(Came::default(), Some("a1"), "x", true), None);
-        assert_eq!(left(Came::default(), None, "x", false).as_deref(), Some("x"));
-        assert_eq!(left(Came::default(), Some("x"), "x", false), None);
-        assert_eq!(left(Came::default(), None, "a1", false), None, "they may have been here all along");
-        // An empty session after it changes nothing about that. Playing on does.
-        let before = Came { left: Some("x".into()), ..played() };
-        assert_eq!(left(before.clone(), Some("x"), "x", false).as_deref(), Some("x"));
-        assert_eq!(left(before.clone(), Some("x"), "x", true).as_deref(), Some("x"));
-        assert_eq!(left(before.clone(), Some("x"), "y", true), None);
-        assert_eq!(left(before.clone(), Some("z"), "z", false).as_deref(), Some("x"), "others came since, and not from the game");
-        assert_eq!(before.made_into("a2").left.as_deref(), Some("x"));
-    }
-
-    /// A game leaves the library, or goes to another folder or line. Its saves are where
-    /// they were, and so is what is known of them.
-    #[test]
-    fn what_is_known_before_a_device_forgets() {
+        // The game leaves the library, or goes to another folder or line.
         let read = |here: &str| Some(anyhow::Ok(here.to_string()));
-        let forgets = |came: Came, watched: Option<Watched>, here: Option<anyhow::Result<String>>| {
+        for (came, watched, here, own) in [
+            (nobody(), None, None, None),
+            (Came::begun(), None, None, is_begun),
+            (nobody(), Some(session(Some("a1"), None)), read("y"), is_played),
+            (nobody(), Some(session(Some("a1"), None)), read("a1"), None),
+            (nobody(), Some(session(Some("a1"), None)), Some(Err(anyhow::anyhow!("can't be read"))), is_played),
+            (nobody(), Some(session(Some("x"), Some("y"))), None, is_played), // no version has them
+            (nobody(), Some(session(Some("y"), Some("a1"))), None, None),
+            (nobody(), Some(session(Some("y"), Some(snapshot::EMPTY_HASH))), None, None),
+        ] {
             let g = GameState { watched, ..at("a1", came) };
-            open(&at_none(Came::default()), once_forgotten(&g, here.as_ref()), "y")
-        };
-        assert_eq!(forgets(Came::default(), None, None), None);
-        assert_eq!(forgets(Came::begun(), None, None), Some(Own::Begun));
-        // Nobody noted what the last session left.
-        let on = |before| Some(session(before, None));
-        assert_eq!(forgets(Came::default(), on(Some("a1")), read("y")), Some(Own::Played));
-        assert_eq!(forgets(Came::default(), on(None), read("y")), Some(Own::Played));
-        assert_eq!(forgets(Came::default(), on(Some("a1")), read("a1")), None);
-        assert_eq!(forgets(Came::default(), on(Some("a1")), Some(Err(anyhow::anyhow!("can't be read")))), Some(Own::Played));
-        // It was noted: what this device was at, or others.
-        let over = |after| Some(session(Some("y"), Some(after)));
-        assert_eq!(forgets(Came::default(), over("a1"), None), None);
-        assert_eq!(forgets(Came::default(), over("y"), None), Some(Own::Played), "no version has them");
-        assert_eq!(forgets(Came::default(), over(snapshot::EMPTY_HASH), None), None);
+            assert_eq!(open(&at_none(nobody()), once_forgotten(&g, here.as_ref()), "y"), own, "{here:?}: {g:?}");
+        }
+
+        // Nobody saw how these came to be what one of several newest versions is.
+        let steams = GameEntry { store: Some(StoreLink::default()), ..Default::default() };
+        for (game, g, here, l, own) in [
+            (&GameEntry::default(), at("a1", nobody()), "b1", &two, is_unseen),
+            (&GameEntry::default(), at("b1", unseen()), "c1", &two, is_unseen), // put here since
+            (&GameEntry::default(), at("a1", played()), "b1", &two, is_played),
+            (&GameEntry::default(), at("a1", nobody()), "b1", &one, None),
+            (&GameEntry::default(), at_none(nobody()), "b1", &two, None),
+            (&GameEntry::default(), at("a1", nobody()), "x", &two, None),
+            (&steams, at("a1", nobody()), "b1", &two, None),
+        ] {
+            assert_eq!(watched::local_in("d", game, &saves(here), &g, l).own, own, "{here}: {g:?}");
+        }
+        // The version made of it is that also once the line has let go of it.
+        let let_go = |id: &str| watched::local_in("a", &GameEntry::default(), &saves("a9"), &at("a9", played().made_into(id)), &one).is_open();
+        assert_eq!((let_go("a9"), let_go("a8")), (false, true));
     }
 
     /// Before a sync that nobody chose for replaces what is here. What `decide` said
@@ -516,37 +472,5 @@ mod tests {
         }
         assert_eq!(unasked(pull(), &of(None, base("a1"), &[]), &l), pull());
         assert_eq!(unasked(Action::Nothing, &of(Some(Own::Played), base("a1"), &[]), &l), Action::Nothing);
-    }
-
-    /// A game that Steam Cloud keeps goes by none of what nobody saw.
-    #[test]
-    fn one_of_several_that_nobody_saw_come_stays_a_question() {
-        let l = line(&["a1", "b1 on a1", "c1 on a1"]);
-        let steams = crate::config::GameEntry { store: Some(StoreLink::default()), ..Default::default() };
-        let own =
-            |game: &crate::config::GameEntry, st: &GameState, here: &str, l: &LineView| super::super::watched::local_in("d", game, &saves(here), st, l).own;
-        let ours = crate::config::GameEntry::default();
-        let at_a1 = at("a1", Came::default());
-        assert_eq!(own(&ours, &at_a1, "b1", &l), Some(Own::Unseen));
-        assert_eq!(own(&ours, &at("b1", Came::unseen()), "c1", &l), Some(Own::Unseen), "the other one was put here since");
-        assert_eq!(own(&ours, &at("a1", played()), "b1", &l), Some(Own::Played), "somebody saw");
-        assert_eq!(own(&ours, &at_a1, "b1", &line(&["a1", "b1 on a1"])), None, "there is only one");
-        assert_eq!(own(&ours, &at_none(Came::default()), "b1", &l), None, "it was at none");
-        assert_eq!((own(&ours, &at_a1, "x", &l), own(&steams, &at_a1, "b1", &l)), (None, None));
-        // Also after a session that was noted without saying what it made.
-        let noted = GameState { watched: Some(session(Some("a1"), Some("b1"))), ..at_a1 };
-        assert_eq!((own(&ours, &noted, "b1", &l), own(&steams, &noted, "b1", &l)), (Some(Own::Unseen), None));
-    }
-
-    /// The version this device made of its own progress is that also once the line has
-    /// let go of it.
-    #[test]
-    fn its_own_version_counts_when_the_line_has_let_go_of_it() {
-        let l = line(&["a1", "b1 on a1"]);
-        let is_open = |id: &str| {
-            let g = at("a9", played().made_into(id));
-            super::super::watched::local_in("a", &crate::config::GameEntry::default(), &saves("a9"), &g, &l).is_open()
-        };
-        assert_eq!((is_open("a9"), is_open("a8")), (false, true));
     }
 }

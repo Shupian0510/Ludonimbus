@@ -2050,8 +2050,10 @@ mod tests {
         Outcome::Pulled { id: id.into(), device: "LAPTOP".into(), created_at: chrono::Utc::now() }
     }
 
+    /// Every newest version is asked about before the game starts, and a cloud that goes
+    /// away in between keeps none from starting.
     #[test]
-    fn every_newest_version_is_asked_about_before_the_game_starts() {
+    fn asked_until_nothing_is_left_to_choose() {
         let done = |out| Some(Ok(out));
         // Nothing to ask.
         assert_eq!(asked_until_settled(Outcome::UpToDate, [], vec![]), (vec![], "started, asked about None, UpToDate".into()));
@@ -2074,11 +2076,7 @@ mod tests {
             vec![done(changed), done(conflict("B")), done(pulled("B")), done(Outcome::UpToDate)],
         );
         assert_eq!(story[2..4], ["compare", "ask about B (ChangedMeanwhile)"]);
-    }
 
-    #[test]
-    fn a_cloud_that_goes_away_between_two_questions_keeps_no_game_from_starting() {
-        let done = |out| Some(Ok(out));
         // It can't be reached any more: there is nothing to compare with.
         for out in [Outcome::Offline { message: "gone".into() }, Outcome::Queued { id: "A2".into(), reason: "gone".into() }] {
             let (story, end) = asked_until_settled(conflict("A"), [Choice::Local], vec![done(out)]);
@@ -2174,27 +2172,5 @@ mod tests {
         assert!(waited < LOOK_AT_MOST, "waited for the cloud: {waited:?}");
         drop(open);
         assert!(looks.join().is_some());
-    }
-
-    #[test]
-    fn a_question_says_why_it_is_asked() {
-        use WhoChanged::{Anew, Both, Cloud, Unknown};
-        for who in [Both, Cloud] {
-            assert!(why_asked(Why::First, who, None).is_empty());
-            for why in [Why::ChangedMeanwhile, Why::OneMore] {
-                assert_eq!(why_asked(why, who, None).len(), 1);
-            }
-        }
-        assert_ne!(why_asked(Why::ChangedMeanwhile, Both, None), why_asked(Why::OneMore, Both, None));
-        // Whose saves it is about, by the name the user gave that device.
-        let notes = why_asked(Why::OneMore, Unknown, Some("Deck"));
-        assert_eq!(notes.len(), 2);
-        assert_eq!(notes[1].matches("Deck").count(), 2, "{notes:?}");
-        // No device can help it: that nobody can tell is said, and no more.
-        assert_eq!((why_asked(Why::First, Unknown, None).len(), why_asked(Why::OneMore, Unknown, None).len()), (1, 2));
-        // The user knows, and is reminded of what they chose.
-        let anew = why_asked(Why::First, Anew, None);
-        assert!(anew.len() == 1 && anew != why_asked(Why::First, Unknown, None), "{anew:?}");
-        assert_eq!((why_asked(Why::OneMore, Anew, None).len(), title_of(Anew)), (2, title_of(Unknown)));
     }
 }

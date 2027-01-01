@@ -25,7 +25,7 @@ use super::session::{Question, Session};
 use super::watched::{local_in, wait_for_note, AtStart};
 use super::withheld::{allowed, Withheld};
 use super::{holding, log, must_wait, offered, summary_of, Ctx, Outcome, Resolution, Seen, Skip, Status, StatusReport};
-use crate::cloud::decide::{self, Action, Local, Own};
+use crate::cloud::decide::{self, Action, Local};
 use crate::cloud::line::LineView;
 use crate::cloud::lineage::There;
 use crate::cloud::saves::Place;
@@ -504,6 +504,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             let Action::Push { bases, parent, knows } = decide::over(&loc, &seen, &shown) else { return Ok(Outcome::NothingToSave) };
             let comment = crate::tr!("冲突时选择保留本地存档", "Kept this PC's saves in a conflict");
             let local = s.over_shown(local.clone(), &shown)?;
+            s.count_in_between(&loc, &seen)?;
             s.push(&local, Shot { bases: over(bases), knows, parent, trigger: Some(Trigger::SyncNow), comment, ..Shot::default() }, launching)?
         }
         (Action::Pull { id }, Resolution::Auto) => s.pull_or_hold(&local, &id, &loc, &seen)?,
@@ -511,12 +512,6 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             s.push(&local, Shot { bases: over(bases), knows, parent, trigger: Some(trigger), ..Shot::default() }, launching)?
         }
         (Action::Conflict { candidates, local_is_candidate }, Resolution::Auto) => {
-            // One of them is here already, and this device didn't know it is
-            // at that one, nor did anybody see how it came here. What is played
-            // before the user has chosen goes on from it.
-            if let Some(mine) = decide::mine(&loc, &seen).filter(|_| loc.base.is_none() && matches!(loc.own, None | Some(Own::Unseen))) {
-                s.adopt(&local, &loc, mine, &seen)?;
-            }
             let older_app = decide::older_app(&loc, &seen, ctx.device());
             let who_changed = decide::who_changed(&loc, &seen, ctx.device().0, about.as_deref().unwrap_or_default());
             s.conflict(&local, Question { about, candidates, local_is_candidate, older_app, who_changed }, trigger)?
@@ -1087,7 +1082,7 @@ fn missing_is_shown(status: Status) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{local_of, note_synced, play_without, savelines, Came};
+    use super::super::{note_synced, play_without, savelines, Came};
     use super::*;
     use crate::cloud::known::Known;
     use crate::cloud::lineage;
@@ -1146,70 +1141,8 @@ mod tests {
         for (seen, watched) in [(&goes_on, goes_on.clone()), (&over, session(None)), (&over, session(Some("a2")))] {
             assert_eq!(noted_of(&GameState { watched: Some(watched), ..st.clone() }, seen, Some(&here("a2")), true), (true, true));
         }
-    }
 
-    /// Somebody chose the version this device is at over what came up after this
-    /// device had progress of its own (`past`). That is noted with the rest, and
-    /// stays so once the version is gone from the line.
-    #[test]
-    fn a_device_notes_that_its_version_was_chosen_over_news() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut env = crate::paths::TestEnv::new();
-        env.set("LUDONIMBUS_HOME", tmp.path());
-        let view = lineage::tests::line(&["a1", "b1 on a1", "c1 on a1 over b1 like a1 restored"]);
-        let noted = |view: &LineView, past: There, was: Option<bool>| {
-            let synced = GameState { last_synced_id: Some("c1".into()), last_synced_hash: Some("a1".into()), ..GameState::default() };
-            state::update_game("g", |g| *g = GameState { past, there: There { over_news: was, ..There::default() }, ..synced.clone() }).unwrap();
-            note_in_step("a", "g", view, view.there(), None, None, &|_| true);
-            state::game("g").there.over_news
-        };
-        for was in [None, Some(false), Some(true)] {
-            assert_eq!(["a1", "b1"].map(|past| noted(&view, view.there_at(past), was)), [Some(true), Some(false)]);
-            assert_eq!(noted(&view.let_go(&["c1"]), There::default(), was), Some(true), "known to be deleted");
-            assert_eq!(noted(&view.forget(&["c1"]), There::default(), was), was);
-        }
-        // What was noted of one version says nothing about the next.
-        let next = || {
-            state::update_game("g", |g| {
-                note_synced(g, &view.at("b1"), "B", "a", &[], Came::default());
-                g.there.over_news
-            })
-        };
-        state::update_game("g", |g| g.there.over_news = Some(true)).unwrap();
-        assert_eq!(next().unwrap(), None);
-    }
-
-    /// Of progress of this device's own nobody has to say any more whether it is to
-    /// stay once it is in the line's only newest version: somebody did, wherever.
-    #[test]
-    fn a_device_notes_that_nothing_is_left_to_choose() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut env = crate::paths::TestEnv::new();
-        env.set("LUDONIMBUS_HOME", tmp.path());
-        let came = Came::begun().made_into("a2");
-        let settled = |versions: &[&str]| {
-            let view = lineage::tests::line(versions);
-            let synced = GameState { last_synced_id: Some("a2".into()), last_synced_hash: Some("a2".into()), ..GameState::default() };
-            let note = || note_in_step("a", "g", &view, view.there(), None, None, &|_| true);
-            state::update_game("g", |g| *g = synced).unwrap();
-            note();
-            // All else is noted by now.
-            state::update_game("g", |g| g.came = came.clone()).unwrap();
-            note();
-            let now = state::game("g").came;
-            assert!(now == came || now == Came::default(), "{now:?}");
-            now != came
-        };
-        assert!(!settled(&["b1", "a2"]) && !settled(&["b1", "a2", "b2 on b1"]));
-        assert!(settled(&["b1", "a2 over b1"]) && settled(&["a2"]));
-        assert!(settled(&["b1", "a2", "c1 on b1 like a2"]), "both newest ones are what is here");
-        assert!(!settled(&["b1", "a2", "c1 on b1 like a2", "d1"]));
-    }
-
-    /// What the line has counts with saves that were read a moment before. Not when
-    /// the device slept since, or when its clock was set back.
-    #[test]
-    fn what_the_line_has_counts_with_what_was_just_read() {
+        // What the line has counts only with what was just read.
         let read = [0, 50, 70, 8 * 3600, -3600].map(|secs| counts_with(Utc::now() - chrono::Duration::seconds(secs)));
         assert_eq!(read, [true, true, false, false, false]);
     }
@@ -1277,19 +1210,5 @@ mod tests {
         state::update_game("g", |g| *g = GameState { watched: Some(looked_at), ..GameState::default() }).unwrap();
         savelines::start_over("g").unwrap();
         assert_eq!(state::game("g").came, Came::default());
-    }
-
-    /// A device went back to the line it was on before, at the version it left that at,
-    /// and nobody has chosen about its own progress: not even when that is what the
-    /// version is.
-    #[test]
-    fn back_on_its_line_its_own_progress_stays_a_question() {
-        let line = lineage::tests::line(&["a1"]);
-        for (came, own) in [(Came::begun(), Some(decide::Own::Begun)), (Came::default(), None)] {
-            let mut g = GameState { came, ..GameState::default() };
-            savelines::back_at(&mut g, line.get("a1").unwrap(), &line, "a");
-            let here = local_of(&LocalState { hash: "a1".into(), ..LocalState::default() }, &g);
-            assert_eq!((g.last_synced_id.as_deref(), here.own, here.is_open()), (Some("a1"), own, own.is_some()));
-        }
     }
 }

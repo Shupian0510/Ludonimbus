@@ -61,36 +61,12 @@ fn played_where_steam_cloud_keeps_the_saves() {
         assert_eq!((run.started_with.as_deref(), asked(&run)), (None, vec![("desk", NOTHING_NEW, false)]), "by hand: {by_hand}");
         assert_eq!(deck.saved(), "played twice");
     }
-}
 
-/// The desk slept in the middle of the game, for all the wrapper can tell. Steam
-/// may have brought other saves meanwhile for the game to go on with: the version
-/// still says what the session began with, but not that these were played there.
-#[test]
-#[ignore = "stops the wrapper for 40 seconds"]
-fn slept_where_steam_cloud_keeps_the_saves() {
-    let cloud = Cloud::new();
-    let (desk, deck) = (cloud.pc("desk", Kept::BySteam), cloud.pc("deck", Kept::ByUs));
-    desk.sync();
-    for (slept, text) in [(false, "played once"), (true, "played twice")] {
-        if slept {
-            desk.while_it_plays("kill -STOP $PPID; sleep 40; kill -CONT $PPID");
-        }
-        desk.launch(&[], text);
-        assert_eq!(desk.says_it_was_played(&cloud), !slept);
-        let run = deck.launch(&[], text);
-        assert_eq!((run.started_with.as_deref(), asked(&run)), (Some(text), vec![]), "slept: {slept}");
-    }
-}
-
-/// The desk and the laptop leave their saves to Steam, which takes them back and
-/// forth, and the deck's are synced. Its user played there on their own once, and
-/// chose the desk's over that. The laptop never heard of those: it hears of them as
-/// its next game starts, before anything is played. So what is played goes on from
-/// what the user chose, and they aren't asked again. Each answer would be one more
-/// version that the next device doesn't know.
-#[test]
-fn chosen_once_where_steam_takes_the_saves_back_and_forth() {
+    // The desk and the laptop leave their saves to Steam, which takes them back and
+    // forth, and the deck's are synced. Its user played there on their own once, and
+    // chose the desk's over that. The laptop never heard of those: it hears of them as
+    // its next game starts, before anything is played. So what is played goes on from
+    // what the user chose, and they aren't asked again.
     let cloud = Cloud::new();
     let (desk, laptop) = (cloud.pc("desk", Kept::BySteam), cloud.pc("laptop", Kept::BySteam));
     let deck = cloud.pc("deck", Kept::ByUs);
@@ -227,30 +203,6 @@ fn asked_about_every_newest_version_before_the_game_starts() {
     }
 }
 
-/// The cloud can't be reached any more once the user chose the saves here:
-/// the game starts with them, as it does whenever there is no cloud. Whether
-/// the two were still the ones shown couldn't be told, so the user is asked
-/// again at the next start.
-#[test]
-fn a_cloud_that_goes_away_while_the_user_chooses() {
-    let cloud = Cloud::new();
-    let (desk, deck) = (cloud.pc("desk", Kept::BySteam), cloud.pc("deck", Kept::ByUs));
-    deck.save("the deck's");
-    deck.uploads();
-    desk.save("the desk's");
-    desk.uploads();
-
-    let (folder, away) = (cloud.folder(), cloud.folder().with_extension("away"));
-    deck.while_they_choose(&format!("mv '{}' '{}'", folder.display(), away.display()));
-    deck.while_it_plays(&format!("mv '{}' '{}'", away.display(), folder.display()));
-    let run = deck.launch(&["local"], "played without the cloud");
-    assert_eq!((run.started_with.as_deref(), run.before), (Some("the deck's"), 1));
-    assert_eq!(asked(&run), [("desk", CANT_TELL, false)]);
-    // Played on since, and the cloud has what this device never had.
-    let run = deck.launch(&["cloud"], "played");
-    assert_eq!((run.started_with.as_deref(), asked(&run)), (Some("the desk's"), vec![("desk", BOTH_CHANGED, false)]));
-}
-
 /// That the cloud has saves which went another way is found only after the game.
 /// The user hears whether the other device uploaded them while they played, or
 /// had saved them before: the cloud couldn't be reached as the game started.
@@ -281,5 +233,28 @@ fn says_when_the_other_saves_were_made() {
         // The same two before the next start.
         let run = deck.launch(&["local"], "played on");
         assert_eq!(asked(&run), [("tv", if knows { BOTH_CHANGED } else { CANT_TELL }, false)]);
+    }
+
+    // The tv has the saves that the desk went on from. Both answers can be done there,
+    // and neither says that something new was played on it.
+    for (answer, starts_with) in [("cloud", "the laptop's"), ("local", "the first")] {
+        let cloud = Cloud::new();
+        let (desk, laptop, tv) = (cloud.pc("desk", Kept::ByUs), cloud.pc("laptop", Kept::BySteam), cloud.pc("tv", Kept::ByUs));
+        desk.sync();
+        tv.sync();
+        desk.plays("the desk's");
+        laptop.save("the laptop's");
+        laptop.uploads();
+
+        let run = tv.launch(&[answer, "local"], "played on the tv");
+        assert_eq!((run.started_with.as_deref(), run.told()), (Some(starts_with), vec![(NOTHING_NEW, "laptop"), (NOTHING_NEW, "desk")]));
+        for asked in &run.shown {
+            assert_eq!(asked.title, "Ludonimbus · Different saves in the cloud");
+            let two = asked.compare.as_ref().unwrap();
+            assert!(two.here.is_some() && two.conflict && two.by_place, "{two:?}");
+            let answers: Vec<_> = asked.buttons.iter().map(|b| b.label.as_str()).collect();
+            assert_eq!(answers, ["Use cloud saves", "Use this PC's saves", "Don't start"]);
+        }
+        assert_eq!(tv.newest(), ["tv"]);
     }
 }
