@@ -94,11 +94,6 @@ impl Vv {
         }
     }
 
-    /// What both count: the smaller count of every device.
-    pub fn common(&self, other: &Vv) -> Vv {
-        Vv(self.iter().map(|(d, n)| (d.to_string(), n.min(other.get(d)))).filter(|(_, n)| *n > 0).collect())
-    }
-
     /// With the first `n` versions of `device` in it, too.
     pub fn and(mut self, device: &str, n: u64) -> Vv {
         if n > self.get(device) {

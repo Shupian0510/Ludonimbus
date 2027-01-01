@@ -21,19 +21,16 @@
 //! (`run`).
 
 use super::{base_file, log, remember_base};
-use crate::bind::is_within;
-use crate::cloud::decide::Base;
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
 use crate::cloud::v2::{self, FileRef, IndexEntry, Manifest};
 use crate::cloud::{packs, Cloud, OpenLine};
 use crate::config::GameEntry;
-use crate::snapshot::{self, literal, LocalState};
+use crate::snapshot::{self, LocalState};
 use crate::state::{self, GameState};
-use crate::vv::Order;
 use crate::{converted, moment, paths};
 use anyhow::{bail, Result};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
 /// The manifest of the version this device is at on the game's line, when
@@ -74,86 +71,6 @@ fn is_here(game: &GameEntry, m: &Manifest, local: &LocalState) -> bool {
     theirs == local.entries.iter().map(|e| (e.path.to_lowercase(), e.hash.as_str())).collect()
 }
 
-/// Whether the file `path` of the line is one of those that [`carry`] takes.
-fn along<'a>(game: &'a GameEntry, not_here: &[String]) -> impl Fn(&str) -> bool + 'a {
-    let (by_rule, named) = (crate::join::by_rule(game).is_some(), lowercase(not_here));
-    move |path| (by_rule && crate::bind::to_local(&game.bind, path).is_none()) || named.contains(&path.to_lowercase())
-}
-
-/// The version whose files go along where this device doesn't hold them, when its user
-/// keeps the saves here over the line's. Nobody is asked about those files. They are as
-/// `last` has them, the newest version that was made last, whichever one the user was
-/// shown. In a folder that is known to have nothing new there, they are as another of
-/// the newest has them ([`take_what_changed`]).
-///
-/// That is known by `both`, the version that counts exactly what `last` and the other
-/// have in common, and that they both went on from. When the line doesn't have it any
-/// more, or one of the three can't be read here, nothing is known.
-pub(super) fn what_is_not_here(cloud: &Cloud, game: &GameEntry, (place, view): (&Place, &LineView), last: &IndexEntry, local: &LocalState) -> Result<Manifest> {
-    let read = |id: &str| saves::manifest(cloud.files(), place, view, id);
-    // 0.6 had one version after the other, and no new one may point into its files.
-    let usable = |m: &Manifest| m.v >= v2::LAYOUT && m.unsupported().is_empty();
-    let last_one = read(&last.id)?;
-    let mut out = last_one.clone();
-    for other in view.head_entries().filter(|h| usable(&last_one) && h.id != last.id && !h.is_incomplete()) {
-        let common = last.vv.common(&other.vv);
-        let is_it =
-            |s: &&IndexEntry| !s.is_side() && s.vv.compare(&common) == Order::Equal && [last, other].iter().all(|h| view.has(&h.id, &Base::of(s, view)));
-        let Some(both) = view.snapshots.iter().find(is_it) else { continue };
-        match (read(&other.id), read(&both.id)) {
-            (Ok(other), Ok(both)) if usable(&other) && usable(&both) => take_what_changed(game, local, &last_one, &other, &both, &mut out),
-            _ => {}
-        }
-    }
-    Ok(out)
-}
-
-/// The folders of what isn't here that `last` still has as `both` does, and `other`
-/// doesn't: in `out`, they are as `other` has them. What is in a folder belongs
-/// together, and is never mixed: one that can't go along as a whole stays.
-///
-/// A folder is where any of the three versions says that saves were looked for
-/// ([`snapshot::Scanned`]), with all that is below; for a location that names one file,
-/// the folder this is in. Files that none of them says that of go by their root.
-fn take_what_changed(game: &GameEntry, local: &LocalState, last: &Manifest, other: &Manifest, both: &Manifest, out: &mut Manifest) {
-    let goes_along = along(game, &[&local.left_out[..], &local.unseen[..]].concat());
-    // A file this device never had doesn't go along. It still tells whether its folder changed.
-    let here: HashSet<String> = local.entries.iter().map(|e| e.path.to_lowercase()).collect();
-    let by_rule = crate::join::by_rule(game).is_some();
-    let counts = |path: &str| goes_along(path) || (!by_rule && !here.contains(&path.to_lowercase()));
-
-    let all = [last, other, both];
-    let files: HashSet<String> = all.iter().flat_map(|m| &m.files).map(|f| f.path.to_lowercase()).collect();
-    let folder = |pattern: &String| {
-        let start = literal(pattern).collect::<Vec<_>>().join("/").to_lowercase();
-        let of_a_file = start.rsplit_once('/').filter(|_| files.contains(&start)).map(|(dir, _)| dir.to_string());
-        of_a_file.unwrap_or(start)
-    };
-    let starts: Vec<String> = all.iter().filter_map(|m| snapshot::scanned_for(m)).flat_map(|s| s.saves).map(|p| folder(&p)).collect();
-    let folder_of = |path: &str| {
-        let path = path.to_lowercase();
-        let outermost = starts.iter().filter(|start| is_within(start, &path)).min_by_key(|start| start.len()).cloned();
-        outermost.unwrap_or_else(|| path.split('/').next().unwrap_or_default().to_string())
-    };
-    let has = |m: &Manifest, folder: &str| -> BTreeMap<String, String> {
-        m.files.iter().filter(|f| counts(&f.path) && folder_of(&f.path) == folder).map(|f| (f.path.to_lowercase(), f.hash.clone())).collect()
-    };
-
-    let would_find = snapshot::would_find(other);
-    let folders: BTreeSet<String> = all.iter().flat_map(|m| &m.files).filter(|f| goes_along(&f.path)).map(|f| folder_of(&f.path)).collect();
-    for folder in folders {
-        let (before, now) = (has(both, &folder), has(other, &folder));
-        // What is missing was deleted only where its device would have found it.
-        let says = before.keys().all(|path| now.contains_key(path) || would_find(path));
-        if now != before && has(last, &folder) == before && says && now.keys().all(|path| goes_along(path)) {
-            let is_in_it = |f: &&FileRef| goes_along(&f.path) && folder_of(&f.path) == folder;
-            out.files.retain(|f| !is_in_it(&f));
-            out.files
-                .extend(other.files.iter().filter(is_in_it).map(|f| FileRef { pack: Some(f.pack.clone().unwrap_or_else(|| other.id.clone())), ..f.clone() }));
-        }
-    }
-}
-
 fn carried_dir(key: &str) -> PathBuf {
     paths::data_dir().join("carried").join(key)
 }
@@ -180,8 +97,10 @@ pub(super) fn carry(
     not_here: &[String],
     fetch: bool,
 ) -> Result<(Vec<FileRef>, Vec<packs::LocalFile>)> {
-    let goes_along = along(game, not_here);
-    let theirs: Vec<&FileRef> = from.files.iter().filter(|f| goes_along(&f.path)).collect();
+    let by_rule = crate::join::by_rule(game).is_some();
+    let named = lowercase(not_here);
+    let theirs: Vec<&FileRef> =
+        from.files.iter().filter(|f| (by_rule && crate::bind::to_local(&game.bind, &f.path).is_none()) || named.contains(&f.path.to_lowercase())).collect();
     if theirs.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }

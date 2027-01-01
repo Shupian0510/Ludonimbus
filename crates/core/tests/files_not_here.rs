@@ -67,6 +67,15 @@ impl Shared {
         }
     }
 
+    /// Version `id` is from a device whose clock is eight hours ahead.
+    fn is_hours_ahead(&self, id: &str) {
+        let at = |file: &str| format!("games/{KEY}/saves/main/{file}.json");
+        let mut made: v2::Manifest = serde_json::from_slice(&self.inner.read(&at(id)).unwrap().unwrap()).unwrap();
+        made.created_at += chrono::Duration::hours(8);
+        self.inner.write(&at(id), &serde_json::to_vec(&made).unwrap()).unwrap();
+        self.inner.remove(&at("index")).unwrap();
+    }
+
     /// Version `id` is as 1.1.1 makes them: it holds only what it found, all in `folder`,
     /// and doesn't say what it looked for.
     fn is_of_1_1_1(&self, id: &str, folder: &str) {
@@ -424,20 +433,6 @@ fn keeping_the_saves_here_leaves_what_is_not_here_as_the_line_has_it() {
     assert_eq!(a.read("save/slot1.sav").as_deref(), Some("b2"));
     assert_eq!(a.read("profile/user.dat").as_deref(), Some("p2"), "A's own newer file, which B never held");
     assert_ne!(second, third);
-
-    // The same when what B played offline went up beside A's: it comes from
-    // the version the user was shown, not from the one these saves are.
-    a.write("save/slot1.sav", "a4");
-    a.write("profile/user.dat", "p4");
-    let fourth = uploaded(a.sync());
-    store.down(true);
-    b.write("save/slot1.sav", "b4");
-    assert!(matches!(b.background(), Outcome::Queued { .. }));
-    store.down(false);
-    assert!(matches!(b.sync(), Outcome::Conflict { cloud, .. } if cloud.id == fourth));
-    let fifth = uploaded(b.keep());
-    assert_eq!(pulled(a.sync()), fifth);
-    assert_eq!((a.read("save/slot1.sav").as_deref(), a.read("profile/user.dat").as_deref()), (Some("b4"), Some("p4")));
 }
 
 /// The saves here are the same as a newer version's (the user copied them
@@ -1280,22 +1275,31 @@ fn a_game_added_again_knows_its_own_version_by_the_folders_of_that_one() {
 /// `profile` as it was, or changed both its files, too (`both`); A played, and changed one of
 /// them, or only deleted the other (`deletes`). B, asked about the two of them, one after the
 /// other, keeps A's progress (`takes`) or its own: A's `profile` is the newest there is either
-/// way, and nobody was asked about it.
+/// way, and nobody was asked about it. What D played first of all comes up after the first
+/// question, and isn't newer for that.
+///
+/// So it is when B's clock is hours behind the others (`slow`) and B plays on while apart between
+/// the questions, unless A uploaded another one meanwhile (`more`): that one is newer.
 #[test]
 fn what_is_not_here_stays_the_newest_however_many_are_asked_about() {
     let _turn = take_turn();
     let mut wrong = Vec::new();
-    for (takes, both, deletes) in (0..8).map(|n| (n & 1 > 0, n & 2 > 0, n & 4 > 0)) {
+    let in_time = (0..8).map(|n| (n & 1 > 0, n & 2 > 0, n & 4 > 0, false, false));
+    let slow = (0..4).map(|n| (n & 1 > 0, false, false, true, n & 2 > 0));
+    for (takes, both, deletes, slow, more) in in_time.chain(slow) {
         let tmp = tempfile::tempdir().unwrap();
         let store = Shared::default();
         let (a, b, _first) = two_devices(tmp.path(), &store);
         a.write("profile/mod.dat", "m1");
         uploaded(a.sync());
         pulled(b.sync());
-        let c = Device::new(tmp.path(), &store, "C", &BOTH);
+        let (c, d) = (Device::new(tmp.path(), &store, "C", &BOTH), Device::new(tmp.path(), &store, "D", &BOTH));
         pulled(c.sync());
+        pulled(d.sync());
 
         store.down(true);
+        d.write("save/slot1.sav", "d2");
+        assert!(matches!(d.background(), Outcome::Queued { .. }));
         c.write("save/slot1.sav", "c2");
         if both {
             c.write("profile/user.dat", "c's p2");
@@ -1310,25 +1314,54 @@ fn what_is_not_here_stays_the_newest_however_many_are_asked_about() {
         }
         uploaded(a.sync());
         assert!(matches!(c.background(), Outcome::Conflict { .. }));
+        if slow {
+            [a.at(), c.at()].iter().for_each(|id| store.is_hours_ahead(id));
+        }
         b.write("save/slot1.sav", "b2");
 
-        if takes {
-            pulled(b.take().unwrap());
+        match takes {
+            true => drop(pulled(b.take().unwrap())),
+            false => drop(uploaded(b.keep())),
         }
-        for _ in 0..3 {
+        store.down(true);
+        if slow {
+            b.write("save/slot1.sav", "b3");
+            assert!(matches!(b.background(), Outcome::Queued { .. }));
+        }
+        if more {
+            a.write("save/slot1.sav", "a3");
+            a.write("profile/user.dat", "p3");
+            assert!(matches!(a.background(), Outcome::Queued { .. }));
+        }
+        store.down(false);
+        assert!(matches!(d.background(), Outcome::Conflict { .. }));
+        if more {
+            assert!(matches!(a.background(), Outcome::Conflict { .. }));
+            store.is_hours_ahead(&a.at());
+        }
+        for _ in 0..4 {
             if matches!(b.background(), Outcome::Conflict { .. }) {
                 b.keep();
             }
         }
-        let (user, other) = if deletes { ("p1", None) } else { ("p2", Some("m1")) };
-        let right = (Some(if takes { "a2" } else { "b2" }.to_string()), Some(user.to_string()), other.map(str::to_string));
-        let d = Device::new(tmp.path(), &store, "D", &BOTH);
-        // B's version doesn't say that a file it has no place for was deleted: C keeps it (#423).
-        for (name, d) in [("A", &a), ("C", &c), ("D", &d)].into_iter().filter(|(name, _)| !deletes || *name != "C") {
+        let user = match (more, deletes) {
+            (true, _) => "p3",
+            (_, true) => "p1",
+            _ => "p2",
+        };
+        let slot = match (slow, takes) {
+            (true, _) => "b3",
+            (_, true) => "a2",
+            _ => "b2",
+        };
+        let right = (Some(slot.to_string()), Some(user.to_string()), (!deletes).then(|| "m1".to_string()));
+        let e = Device::new(tmp.path(), &store, "E", &BOTH);
+        // B's version doesn't say that a file it has no place for was deleted: C and D keep it (#423).
+        for (name, d) in [("A", &a), ("E", &e), ("C", &c), ("D", &d)].into_iter().take(if deletes { 2 } else { 4 }) {
             d.sync();
             let has = (d.read("save/slot1.sav"), d.read("profile/user.dat"), d.read("profile/mod.dat"));
             if has != right {
-                wrong.push(format!("takes A's first: {takes}, both changed it: {both}, A deleted: {deletes}: {name} has {has:?}, not {right:?}"));
+                wrong.push(format!("takes A's first: {takes}, both changed it: {both}, A deleted: {deletes}, slow: {slow}, A's next: {more}: {name} has {has:?}, not {right:?}"));
             }
         }
     }
@@ -1405,4 +1438,95 @@ fn what_is_not_here_stays_as_one_device_left_it() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Somebody kept one side over another before. That side doesn't go on from the other one, it
+/// only lies on top of it. And a version from a device without the folder says nothing about
+/// what is in there, it only took that along. So what isn't here never goes back to what it was
+/// before a change:
+///
+/// - Two computers. B played, which changed both of its folders. A kept its own saves over that.
+///   B played on offline, with its second folder gone (on a card), and keeps its own saves.
+/// - Three. A changed `profile`, C kept its own saves over that. B has no place for `profile`,
+///   was at the version of A, played offline, and keeps its own saves.
+/// - The same, but B was online: what C has went along with its saves. Then A played on, and B
+///   keeps its own saves once more.
+/// - The same, but C took that from B, and played on with it, before A did.
+/// - B has no place for it, A changed it, and the version both went on from is deleted. B keeps
+///   its own saves, and nobody can tell then. A played on before it saw that, and B keeps its
+///   own saves once more.
+#[test]
+fn what_is_not_here_never_goes_back_to_before_a_change() {
+    let _turn = take_turn();
+    for case in ["two", "three", "took along", "played on with it", "deleted"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let played = |d: &Device, slot: &str| d.write("save/slot1.sav", slot);
+        let changed = |d: &Device, slot: &str| {
+            played(d, slot);
+            d.write("profile/user.dat", "new");
+            uploaded(d.sync())
+        };
+        let offline = |d: &Device, slot: &str| {
+            store.down(true);
+            played(d, slot);
+            d.background();
+            store.down(false);
+        };
+        let keeps = |d: &Device| {
+            while matches!(d.background(), Outcome::Conflict { .. }) {
+                d.keep();
+            }
+        };
+
+        let a = Device::new(tmp.path(), &store, "A", &BOTH);
+        played(&a, "a1");
+        a.write("profile/user.dat", "old");
+        let first = uploaded(a.sync());
+        let b = Device::new(tmp.path(), &store, "B", if case == "two" { &BOTH } else { &SAVE });
+        let c = Device::new(tmp.path(), &store, "C", &BOTH);
+        pulled(b.sync());
+        pulled(c.sync());
+        match case {
+            "two" => {
+                changed(&b, "b2");
+                played(&a, "a3");
+                keeps(&a);
+                fs::rename(b.game.join("profile"), tmp.path().join("card")).unwrap();
+                offline(&b, "b4");
+            }
+            "deleted" => {
+                changed(&a, "a2");
+                offline(&b, "b3");
+                let ctx = a.ctx();
+                sync::delete_snapshot(&ctx, &ctx.game(KEY).unwrap(), &first).unwrap();
+                keeps(&b);
+                offline(&a, "a4");
+                a.background();
+                played(&b, "b5");
+            }
+            _ => {
+                changed(&a, "a2");
+                pulled(b.sync());
+                played(&c, "c3");
+                keeps(&c);
+                if case == "three" {
+                    offline(&b, "b4");
+                } else {
+                    played(&b, "b4");
+                    keeps(&b);
+                    if case == "played on with it" {
+                        pulled(c.take().unwrap());
+                        played(&c, "c5");
+                        uploaded(c.sync());
+                    }
+                    offline(&a, "a6");
+                    a.background();
+                }
+            }
+        }
+        keeps(&b);
+        pulled(a.take().unwrap());
+        assert_eq!(a.read("profile/user.dat").as_deref(), Some("new"), "{case}");
+    }
 }

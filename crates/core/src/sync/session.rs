@@ -7,7 +7,7 @@
 //! is up to the caller: a sync (`run`), or what the user does with versions
 //! and save lines.
 
-use super::carry::{carrying_from, known_base, lowercase, what_is_not_here, with_carried};
+use super::carry::{carrying_from, known_base, lowercase, with_carried};
 use super::gate::{Gate, GaveUp, Phase, Watched};
 use super::incomplete::{incomplete_error, keep_local_copy, note_missing};
 use super::own::{self, Settled};
@@ -98,24 +98,28 @@ impl<'a> Session<'a> {
         with_carried(Some(self.cloud), &self.game, Some((&self.line.place, &self.line.view)), true, saves)
     }
 
-    /// The saves here, about to take the place of the version their user was shown
-    /// (who chose them over it): the files this device doesn't hold (another
-    /// platform's, those a restore left out here, those of the version it was at that
-    /// are missing here) go along from the newest version, not from the one this device
-    /// was at ([`what_is_not_here`]). The user chose the saves that are here; what
-    /// isn't here stays as the line has it now. Files of the newest version that this
-    /// device never had are not among them: the saves chosen are without them.
+    /// The saves here, about to take the place of the version their user was
+    /// shown (who chose them over it): the files this device doesn't hold
+    /// (another platform's, those a restore left out here, those of the
+    /// version it was at that are missing here) go along from the newest
+    /// version, not from the one this device was at. The user chose the
+    /// saves that are here; what isn't here stays as the line has it now.
+    /// Files of the newest version that this device never had are not among
+    /// them: the saves chosen are without them.
     pub(super) fn over_shown(&self, mut local: LocalState) -> Result<LocalState> {
         if crate::join::by_rule(&self.game).is_none() && local.left_out.is_empty() && local.unseen.is_empty() {
             return Ok(local);
         }
-        let Some(head) = self.line.view.head_entries().last() else { return Ok(local) };
+        // One that was there when the user answered before isn't newer than what came of that.
+        let (st, heads) = (state::game(self.key()), || self.line.view.head_entries());
+        let is_newer = |h: &&IndexEntry| st.last_synced_id.as_ref() == Some(&h.id) || !st.answered.contains(&h.vv);
+        let Some(head) = heads().filter(is_newer).last().or_else(|| heads().last()) else { return Ok(local) };
         // What a converted save has no place for is the newest version's, too.
         if crate::converted::onto(self.cloud, &self.game, &self.line.place, &self.line.view, &head.id)? {
             let LocalState { files, entries, hash, total_size, roots, .. } = snapshot::local_state(&self.game)?;
             local = LocalState { files, entries, hash, total_size, roots, ..local };
         }
-        let manifest = what_is_not_here(self.cloud, &self.game, (&self.line.place, &self.line.view), head, &local)?;
+        let manifest = saves::manifest(self.cloud.files(), &self.line.place, &self.line.view, &head.id)?;
         let (left_out, unseen) = (local.left_out.clone(), local.unseen.clone());
         if !unseen.is_empty() {
             // Nor what another device put since into a folder that isn't

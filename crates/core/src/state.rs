@@ -157,6 +157,12 @@ pub struct GameState {
     /// it brings the newer ones again.
     #[serde(skip_serializing_if = "There::is_unknown")]
     pub past: There,
+    /// What all the newest versions together had in them when the user last answered
+    /// here whose saves are to stay, and there were several. They are asked about one
+    /// after the other: what came of that answer was made after every one of them,
+    /// whatever the clocks say. Only for what isn't here (`Session::over_shown`).
+    #[serde(skip_serializing_if = "Vv::is_empty")]
+    pub answered: Vv,
     /// What was seen of the last session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watched: Option<Watched>,

@@ -86,6 +86,7 @@ impl StartOver {
             g.left_at = None;
             // None of its versions went up where it comes to.
             g.published = Some(0);
+            g.answered = vv::Vv::default();
             g.line = None;
             g.conflict = None;
             g.last_error = None;

@@ -518,6 +518,13 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             s.conflict(&local, Question { about, candidates, local_is_candidate, older_app, who_changed }, trigger)?
         }
     };
+    // Without this note the next answer goes by the clocks ([`Session::over_shown`]).
+    let moved = matches!(outcome, Outcome::Uploaded { .. } | Outcome::Queued { .. } | Outcome::Pulled { .. });
+    if moved && resolution != Resolution::Auto && seen.is_forked() {
+        let mut answered = Vv::new();
+        seen.head_entries().for_each(|h| answered.join(&h.vv));
+        let _ = state::update_game(&game.key, |g| g.answered = answered);
+    }
     let outcome = match local.unseen.is_empty() || matches!(resolution, Resolution::UseLocal(_)) {
         true => outcome,
         false => with_missing(&mut s, game, &local, outcome, missing_stay, &resolution, trigger)?,
@@ -1170,23 +1177,24 @@ mod tests {
         let noted = || {
             let g = serde_json::to_value(state::game("g")).unwrap();
             let of_that = |(name, value): (&String, &serde_json::Value)| {
-                ((name.starts_with("lastSync") || ["there", "past", "watched", "wasSteams", "leftAt"].contains(&name.as_str())) && !value.is_null())
+                ((name.starts_with("lastSync") || ["there", "past", "watched", "wasSteams", "leftAt", "answered"].contains(&name.as_str())) && !value.is_null())
                     .then(|| name.clone())
             };
             g.as_object().unwrap().iter().filter_map(of_that).collect::<Vec<String>>()
         };
-        for (starts_over, stays) in [(savelines::start_over as fn(&str) -> Result<()>, 0), (play_without, 7)] {
+        for (starts_over, stays) in [(savelines::start_over as fn(&str) -> Result<()>, 0), (play_without, 8)] {
             state::update_game("g", |g| {
                 note_synced(g, &at, "B", "a", &[], Came::default());
                 g.watched = Some(Watched { since: Utc::now(), before: Some("b1".into()), missing: Vec::new(), kept: None, after: None, slept: false });
                 g.was_steams = true;
                 g.past = g.there.clone();
                 g.left_at = Some(lineage::LeftAt { id: "a1".into(), there: g.there.clone() });
+                g.answered = at.vv.clone();
             })
             .unwrap();
-            assert_eq!(noted().len(), 12, "{:?}", noted());
+            assert_eq!(noted().len(), 13, "{:?}", noted());
             starts_over("g").unwrap();
-            assert!(noted().len() == stays && noted().iter().all(|name| name.starts_with("lastSync")), "{:?}", noted());
+            assert!(noted().len() == stays && noted().iter().all(|name| name.starts_with("lastSync") || name == "answered"), "{:?}", noted());
             assert!(state::game("g").base().is_none());
         }
         assert_eq!(state::game("g").came, Came::begun());

@@ -273,7 +273,7 @@ impl SnapshotMeta {
             locked: summary.locked,
             game_version: manifest.game_version.clone(),
             installed_version: manifest.installed_version.clone(),
-            scanned: scanned_for(manifest),
+            scanned: manifest.extra.get(SCANNED).and_then(|v| serde_json::from_value(v.clone()).ok()),
         }
     }
 }
@@ -810,18 +810,6 @@ pub fn not_there(game: &GameEntry, local: &LocalState) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = wanted.iter().filter_map(|at| resolve_folder(&local.roots, &base_of(at))).filter(|p| !p.exists()).collect();
     out.extend(local.unread.iter().cloned());
     out
-}
-
-/// What the device that made a version looked for ([`SnapshotMeta::scanned`]).
-pub(crate) fn scanned_for(manifest: &crate::cloud::v2::Manifest) -> Option<Scanned> {
-    serde_json::from_value(manifest.extra.get(SCANNED)?.clone()).ok()
-}
-
-/// Whether the device that made a version would have found a file, by the version's
-/// paths ([`Scanned`]). No file, for a version that doesn't say what it looked for.
-pub(crate) fn would_find(manifest: &crate::cloud::v2::Manifest) -> impl Fn(&str) -> bool {
-    let sought = scanned_for(manifest).and_then(|s| build_globset(&s.saves).ok().zip(build_globset(&s.exclude).ok()));
-    move |path| sought.as_ref().is_some_and(|(saves, exclude)| saves.is_match(path) && !exclude.is_match(path))
 }
 
 /// What a scan of `game` here looks for, by the line's paths, for a version
