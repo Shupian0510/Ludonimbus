@@ -584,6 +584,28 @@ Bob: Pc sky
   Ann puts the card back
   Ann launches
 
+存档卡拿掉时选「不用存档，直接玩」，什么也没存下：退出时不往卡的位置写，插回来先问
+Ann: Pc sky
+Bob: Pc sky
+Cat: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Cat launches
+  Ann plays a2
+  Bob goes offline
+  Bob plays b3
+  Bob exits
+  Ann exits
+  Bob comes online
+  Bob works in the background
+  Cat takes the card out
+  Cat launches, keeps its own
+  Ann launches, takes the cloud's
+  Cat exits
+  Cat puts the card back
+  Cat launches
+
 云端那份缺了一块，用户选了另一份以后又补齐了：不再问一遍
 Ann: Switch sky
 Bob: Ryujinx sky-9

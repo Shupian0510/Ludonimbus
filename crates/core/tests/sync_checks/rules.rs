@@ -19,13 +19,11 @@ use ludonimbus_core::cloud::line::heads_of;
 use ludonimbus_core::cloud::v2::{self, IndexEntry, Manifest};
 use ludonimbus_core::config::StoreMode;
 use ludonimbus_core::snapshot::SnapshotSummary;
+use ludonimbus_core::state::GameState;
 use ludonimbus_core::sync::{Outcome, Status, WhoChanged};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
-
-/// What the state file says while nobody has chosen, and the device is at no version.
-const NOT_CHOSEN: &str = "00000000000000000000000000";
 
 /// What went wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -146,7 +144,7 @@ struct On {
     here: Here,
     /// The save it has, or had last: saves can be gone for a while.
     last: Option<Node>,
-    /// The version it is at, by its id.
+    /// The version it is at, by its id ([`on_what`]).
     at: Option<String>,
     /// A version it noted to be at, which it neither made nor took, and which
     /// wasn't a newest one: only the saves are the same ([`Model::is_alike`]).
@@ -226,8 +224,8 @@ struct On {
     /// Nobody has said since whose are to stay.
     begins_anew: bool,
     /// So it was until its user chose, and the program ended before it had noted that:
-    /// it still says what was so before. Or its user brought saves there by hand: nobody
-    /// can tell that these weren't played there.
+    /// it still says what was so before. Or its user brought saves there by hand, or on a
+    /// card: nobody can tell that these weren't played there.
     began_anew: bool,
     /// What it has was played here at no version, or before it forgot at which one,
     /// and nobody has said yet whose saves are to stay.
@@ -437,6 +435,11 @@ pub enum Met {
     /// 1.1.1 wrote the record of its device while nobody had said yet whose saves are to
     /// stay.
     OldRelease,
+}
+
+/// The version that a device says its saves go on from: none once its user has begun anew.
+fn on_what(state: &GameState) -> Option<String> {
+    state.base().map(|at| at.id)
 }
 
 /// The version a device is at when a sync ended so.
@@ -1182,7 +1185,7 @@ impl Model {
     /// an older version by that.
     fn node_on(&mut self, n: usize, device: &Device, here: &Here, had: &[(Here, Option<Node>)]) -> Option<Node> {
         let now = device.now();
-        let at = now.state.last_synced_id.as_ref().and_then(|id| Some((id, self.versions.get(id)?.clone())));
+        let at = on_what(&now.state).and_then(|id| self.versions.get(&id)).cloned();
         let is_here = |node: &&Node| *here == Here::One(contents(node).to_string());
         // What was played in this step comes after what was there before it, also when
         // it came out the same.
@@ -1190,7 +1193,7 @@ impl Model {
         let played = had.iter().rev().filter(|_| as_before).filter_map(|(_, node)| node.as_ref());
         let mut there = played.chain(&self.on[n].last).chain(had.iter().rev().filter_map(|(_, node)| node.as_ref()));
         let last = there.find(is_here).cloned();
-        if let (Some((_, at)), Some(last)) = (at.as_ref().filter(|(_, at)| is_here(&at)), &last) {
+        if let (Some(at), Some(last)) = (at.as_ref().filter(is_here), &last) {
             if save_of(at) != save_of(last) {
                 return Some(match () {
                     () if self.is_own(n, last) => last.clone(),
@@ -1199,7 +1202,7 @@ impl Model {
                 });
             }
         }
-        let mut known: Vec<&Node> = at.iter().map(|(_, node)| node).chain(&last).collect();
+        let mut known: Vec<&Node> = at.iter().chain(&last).collect();
         known.sort_by_key(|node| std::cmp::Reverse(node.len()));
         self.node(here, known)
     }
@@ -1389,7 +1392,7 @@ impl Model {
                 }
                 self.on[n].last = Some(node);
             }
-            let at = world.devices[n].now().state.last_synced_id.clone();
+            let at = on_what(&world.devices[n].now().state);
             if self.is_alike(n, at.as_ref(), &was[n], &now) {
                 self.on[n].alike = at;
             } else {
@@ -1402,7 +1405,7 @@ impl Model {
             let stays_open = nothing || self.on[n].last.as_ref().is_none_or(|last| self.is_open(n, last));
             let on = &mut self.on[n];
             let forgot = on.at.is_none() && open;
-            let brings = all.iter().any(|d| d.who == n && matches!(d.act, Act::Bring(_)));
+            let brings = all.iter().any(|d| d.who == n && matches!(d.act, Act::Bring(_) | Act::CardIn));
             on.began_anew = (on.began_anew || (on.begins_anew && brings)) && !all.iter().any(|d| looked(d));
             let is_new = on.line != was[n].line || all.iter().any(|d| d.who == n && (d.added() || d.picked()));
             on.was_at_one = on.at.is_some() || (on.was_at_one && !is_new);
@@ -1488,7 +1491,7 @@ impl Model {
     /// or Steam did something with them.
     fn made_a_save(&mut self, world: &World, done: &Done, had: &mut Vec<(Here, Option<Node>)>) {
         let last = had.last().unwrap().1.clone();
-        let now_at = world.devices[done.who].now().state.last_synced_id.clone();
+        let now_at = on_what(&world.devices[done.who].now().state);
         self.deleted.extend(last.iter().filter(|_| *done.act == Act::Delete).cloned());
         if let Some(here) = &done.said.by_hand {
             let node = match done.act {
@@ -1667,7 +1670,7 @@ impl Model {
             if let Some((save, _)) = d.said.played.as_ref() {
                 self.on[n].playing = Some(save.clone());
                 self.on[n].at_the_edge = at_the_edge.then(|| save.clone());
-                let at = world.devices[n].now().state.last_synced_id.as_ref().and_then(|id| self.versions.get(id));
+                let at = on_what(&world.devices[n].now().state).and_then(|id| self.versions.get(&id));
                 let steams = self.on[n].mode == Some(StoreMode::Backup);
                 let watched = self.on[n].watched && !at_the_edge;
                 // What is being restored isn't noted yet.
@@ -1877,7 +1880,7 @@ impl Model {
             }
         }
         if done.said.outcome.is_none() && !is_made {
-            let at = world.devices[done.who].now().state.last_synced_id.as_ref().and_then(|id| self.versions.get(id).cloned());
+            let at = on_what(&world.devices[done.who].now().state).and_then(|id| self.versions.get(&id).cloned());
             if let Some(at) = at.filter(|at| contents(at) == save) {
                 self.on[done.who].last = Some(at);
                 self.never_was(&node);
@@ -2623,9 +2626,9 @@ impl Model {
     }
 
     /// A question nobody answered moves nothing in the record: what 1.1.1 reads there
-    /// still says the version from before, unless this device made another one since, or
-    /// that it is at none now ([`NOT_CHOSEN`]). And a game that synced goes to no other
-    /// line unless the user says so.
+    /// still says the version from before, unless this device made another one since, or that
+    /// was one of its own, which went beside the history. And a game that synced goes to no
+    /// other line unless the user says so.
     fn look_at_record(&mut self, world: &World, all: &[&Done]) -> Result<(), Wrong> {
         for (n, device) in world.devices.iter().enumerate() {
             let now = device.now();
@@ -2653,8 +2656,10 @@ impl Model {
             // Who answers chooses, also where the program ends before it has done that.
             let answers = |act: &Act| matches!(act, Act::Launch(Some(_)) | Act::Sync(Some(_)) | Act::Answer(_));
             let is_asked = mine.iter().any(|d| matches!(d.said.outcome, Some(Outcome::Conflict { .. })) && !answers(d.act));
-            let may_be = |id: &String| self.by.get(id) == Some(&n) || id == NOT_CHOSEN;
-            if let (true, Some(before)) = (is_asked && at != was.0 && !at.as_ref().is_some_and(may_be), &was.0) {
+            let is_mine = |id: &String| self.by.get(id) == Some(&n);
+            let is_beside = |id: &String| is_mine(id) && self.cloud.values().any(|v| v.entry.id == *id && v.entry.is_side());
+            let may_be = at == was.0 || at.as_ref().is_some_and(is_mine) || was.0.as_ref().is_some_and(is_beside);
+            if let (true, Some(before)) = (is_asked && !may_be, &was.0) {
                 let name = |id: Option<&String>| id.map_or("none", |id| self.versions.get(id).map_or("another", String::as_str));
                 let (before, now) = (name(Some(before)), name(at.as_ref()));
                 return wrong(Rule::Choice, format!("{} is asked and says nothing, and was at {before} before that and is at {now} now", self.name(n)));
@@ -2715,7 +2720,7 @@ impl Model {
         if !was.begun {
             on.own = now.config.independent_saves && (was.own || !on.begun);
         }
-        let at = now.state.last_synced_id.as_ref().and_then(|id| self.versions.get(id).cloned());
+        let at = on_what(&now.state).and_then(|id| self.versions.get(&id).cloned());
         let steams = self.on[n].mode == Some(StoreMode::Backup);
         // One that made a version is at that, whether it got to note it or not.
         let replaced = self.on[n].here != was.here || !now.beside.is_empty();

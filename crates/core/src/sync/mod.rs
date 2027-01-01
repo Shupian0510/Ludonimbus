@@ -99,7 +99,6 @@ pub use withheld::{next_of, Withheld};
 
 pub use crate::cloud::decide::WhoChanged;
 use crate::cloud::decide::{self, Action, Base, Local};
-use crate::cloud::known::Known;
 use crate::cloud::line::LineView;
 use crate::cloud::lineage::There;
 use crate::cloud::v2::{IndexEntry, Manifest};
@@ -510,7 +509,7 @@ pub(crate) fn must_wait(e: &anyhow::Error) -> bool {
 /// this device's own ([`own`]).
 fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str, left_out: &[String], came: Came) {
     g.last_synced_id = Some(at.id.clone());
-    g.was_at_one = false;
+    g.anew = false;
     g.last_synced_hash = Some(at.content_hash.clone());
     g.last_synced_vv = at.vv.clone();
     g.last_synced_by = at.by.clone();
@@ -532,24 +531,15 @@ fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str
     g.left_out = (!left_out.is_empty()).then(|| state::LeftOut { of: at.id.clone(), paths: left_out.to_vec() });
 }
 
-/// This device is at none of the line's versions any more: the one it was at
-/// went beside the history for want of a base ([`queue::settle_queued`]).
-/// As after [`StartOver`], the saves here are compared with the line as on
-/// a first sync, and how far the device counted its own versions stays. That it was at
-/// one stays known too ([`GameState::was_at_one`]). `came`: what is known of them.
-fn forget_base(g: &mut GameState, came: Came) {
-    g.was_at_one |= g.last_synced_id.is_some();
-    g.last_synced_id = None;
-    g.last_synced_hash = None;
-    g.last_synced_vv = Vv::new();
-    g.last_synced_by = String::new();
-    g.last_synced_knows = Known::default();
+/// The saves here don't go on from what this device synced last any more
+/// ([`GameState::anew`]), and what was seen until now says nothing of them. How far the
+/// device counted its own versions stays. `came`: what is known of them.
+fn begin_anew(g: &mut GameState, came: Came) {
+    g.anew = true;
     g.there = There::default();
     g.past = There::default();
     g.watched = None;
     g.was_steams = false;
-    g.last_synced_device = None;
-    g.last_sync_at = None;
     g.came = came;
 }
 
@@ -561,13 +551,8 @@ fn forget_base(g: &mut GameState, came: Came) {
 /// from, until they do.
 pub fn play_without(key: &str) -> Result<()> {
     log(format!("{key}: started without its saves, as the user chose; what it saves begins anew"));
-    // What a version made here takes along from the one it was at ([`carry`]) goes by the
-    // manifest kept here alone from now on: not by another one's, should that be there.
-    if carry::known_base(key, &state::game(key)).is_none() {
-        remember_base(key, None);
-    }
     state::update_game(key, |g| {
-        forget_base(g, Came::begun());
+        begin_anew(g, Came::begun());
         g.left_at = None;
     })
 }
@@ -624,11 +609,12 @@ fn base_manifest(key: &str, st: &GameState, size: u64) -> Option<Manifest> {
     (Some(&manifest.id) == st.last_synced_id.as_ref()).then_some(manifest)
 }
 
-/// The vector of what this device synced last, as far as it can be known:
+/// The vector of what the saves here go on from, as far as it can be known:
 /// what the line says while the snapshot is still there (a snapshot of 0.6
 /// has no other), else what this device remembers.
 fn base_vv(st: &GameState, view: &LineView) -> Vv {
-    st.last_synced_id.as_deref().and_then(|id| view.get(id)).map(|s| s.vv.clone()).filter(|vv| !vv.is_empty()).unwrap_or_else(|| st.last_synced_vv.clone())
+    let Some(base) = st.base() else { return Vv::new() };
+    view.get(&base.id).map(|s| s.vv.clone()).filter(|vv| !vv.is_empty()).unwrap_or(base.vv)
 }
 
 /// The saves here and what this device synced last. For a decision
@@ -657,7 +643,7 @@ fn local_of(local: &LocalState, st: &GameState) -> Local {
 fn there_before(st: &GameState) -> There {
     let mut there = st.there.clone();
     if there.line.is_empty() {
-        there.line = st.last_synced_vv.clone();
+        there.line = st.base().map(|b| b.vv).unwrap_or_default();
     }
     there
 }

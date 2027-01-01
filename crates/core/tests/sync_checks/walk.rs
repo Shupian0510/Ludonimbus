@@ -244,9 +244,9 @@ impl Teller {
 
     /// Progress of a device's own: it is played there at no version. The cloud can't
     /// be reached, and the game is new there, or is added again before that or after.
-    /// Or its saves are gone, others have gone two ways, and its user begins anew. Or
-    /// it goes on from what they had before, and gets where one of them is
-    /// ([`Self::gets_there_too`]).
+    /// Or its saves are gone, others have gone two ways, and its user begins anew, or
+    /// only says so ([`Self::saves_nothing`]). Or it goes on from what they had before,
+    /// and gets where one of them is ([`Self::gets_there_too`]).
     fn on_its_own(&mut self) {
         let all = self.story.devices.len();
         let who = self.chance.below(all);
@@ -276,12 +276,30 @@ impl Teller {
             self.story.steps.extend([Step::plain(other, away[1].clone()), Step::plain(other, Act::Background)]);
             // Games may be kept apart there since it synced this one.
             self.story.steps.extend(self.chance.in_100(25).then_some(Step::plain(who, Act::KeepApart(true))));
-            self.story.steps.push(Step::plain(who, Act::Delete));
-            self.plays_alone(who, Some(Side::Own));
+            match self.chance.in_100(65) {
+                true => {
+                    self.story.steps.push(Step::plain(who, Act::Delete));
+                    self.plays_alone(who, Some(Side::Own));
+                }
+                false => self.saves_nothing(who, other),
+            }
         }
         let side = self.side();
         let act = self.chance.one(&[(40, Act::Launch(side)), (20, Act::Background), (20, Act::Sync(side)), (20, Act::Look)]);
         self.does(who, act);
+    }
+
+    /// The user begins anew, and the game ends without having saved. Meanwhile one of the
+    /// others chose, and may have played on. The saves here were on a card that wasn't in.
+    fn saves_nothing(&mut self, who: usize, other: usize) {
+        self.story.steps.push(Step::plain(who, Act::CardOut));
+        self.does(who, Act::Launch(Some(Side::Own)));
+        match self.chance.in_100(50) {
+            true => self.plays_on(other),
+            false => self.does(other, Act::Launch(Some(Side::Cloud))),
+        }
+        self.does(who, Act::Exit);
+        self.story.steps.push(Step::plain(who, Act::CardIn));
     }
 
     /// Two emulators of a kind had their own line, and one of them is back with the

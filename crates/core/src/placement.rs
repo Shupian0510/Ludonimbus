@@ -284,7 +284,7 @@ pub(crate) fn first_look(cloud: &Cloud, game: &GameEntry, line: &OpenLine, keep:
         return None;
     }
     let st = state::game(&game.key);
-    if st.has_synced() || !st.pending.is_empty() {
+    if st.last_synced_id.is_some() || !st.pending.is_empty() {
         return None;
     }
     let usable = line.view.usable();

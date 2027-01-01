@@ -382,7 +382,7 @@ fn seen_from(game: &GameEntry, st: &GameState, local: &LocalState) -> Option<See
         }
     };
     let (before, slept) = (seen.before.clone()?, slept? && steams(game, st));
-    let nobody_can_tell = slept && st.last_synced_hash.as_ref() == Some(&before) && st.there.over_news != Some(false);
+    let nobody_can_tell = slept && st.base().is_some_and(|b| b.content_hash == before) && st.there.over_news != Some(false);
     (!nobody_can_tell).then_some(Seen { before, slept })
 }
 
@@ -455,8 +455,9 @@ pub(super) fn left_unseen(key: &str, game: Option<&GameEntry>, given_up: &dyn Fn
     wait_for_note(game);
     let local = carry::local_here(None, game, None, false);
     let st = state::game(key);
+    let base = st.base()?;
     let unseen = local.map_or(true, |local| {
-        let at = st.last_synced_hash.as_deref();
+        let at = Some(base.content_hash.as_str());
         let others = !local.is_empty() && at != Some(local.hash.as_str());
         let seen = seen_from(game, &st, &local);
         let on_it = match went_on_from(game, &st, &local) {
@@ -467,7 +468,7 @@ pub(super) fn left_unseen(key: &str, game: Option<&GameEntry>, given_up: &dyn Fn
         let these = Local { slept: seen.as_ref().is_some_and(|seen| seen.slept), ..local_of(&local, &st) };
         others && on_it && (seen.is_none_or(|seen| Some(seen.before.as_str()) != at) || given_up(&these))
     });
-    st.last_synced_id.filter(|_| unseen)
+    unseen.then_some(base.id)
 }
 
 /// What the saves here were seen to go on from, for a version made of them.

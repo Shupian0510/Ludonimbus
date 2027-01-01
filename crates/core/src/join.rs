@@ -878,7 +878,7 @@ pub(crate) fn auto(cfg: &AppConfig, cloud: &Cloud, game: &GameEntry) -> Option<G
     let st = state::game(key);
     // Nor while a version that waits can't be read: one may (the sync then
     // stops on it).
-    if st.line.is_some() || st.has_synced() || !st.pending.is_empty() || sync::anything_waits(key).unwrap_or(true) {
+    if st.line.is_some() || st.last_synced_id.is_some() || !st.pending.is_empty() || sync::anything_waits(key).unwrap_or(true) {
         return None;
     }
     if cloud::is_device_line(&cloud.following(key)) {

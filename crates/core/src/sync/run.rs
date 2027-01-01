@@ -80,13 +80,14 @@ fn queue_here(ctx: &Ctx, game: &GameEntry, trigger: Trigger, message: String, ma
     let local = local_here(None, game, None, false)?;
     may()?;
     let st = state::game(&game.key);
-    if local.is_empty() || st.last_synced_hash.as_deref() == Some(local.hash.as_str()) || !crate::converted::ready(game) {
+    let at = st.base();
+    if local.is_empty() || at.as_ref().is_some_and(|at| at.content_hash == local.hash) || !crate::converted::ready(game) {
         return Ok(Outcome::Offline { message });
     }
-    // At no version, with these saves waiting beside the history already
+    // On no version, with these saves waiting beside the history already
     // (they went there for want of a base, or wait as the copy kept in a
     // conflict): not queued once more.
-    if st.last_synced_id.is_none() && queued(&game.key)?.iter().any(|(m, _)| m.is_side() && m.content_hash == local.hash) {
+    if at.is_none() && queued(&game.key)?.iter().any(|(m, _)| m.is_side() && m.content_hash == local.hash) {
         return Ok(Outcome::Offline { message });
     }
     // Built on what this device synced last, and complete: what it would
@@ -585,8 +586,8 @@ pub(super) fn note_in_step(
     let last_session = last_session.filter(|w| w.after.is_some());
     let is_over = |g: &GameState| last_session.is_some() && g.watched == last_session;
     let in_step = |g: &GameState| {
-        let as_synced = local.is_none_or(|local| local.unseen.is_empty() && g.last_synced_hash.as_ref() == Some(&local.hash));
-        g.last_synced_id.is_some() && as_synced && g.pending.is_empty() && still(g)
+        let is_at = |at: decide::Base| local.is_none_or(|local| local.unseen.is_empty() && at.content_hash == local.hash);
+        g.base().is_some_and(is_at) && g.pending.is_empty() && still(g)
     };
     let there_for = |g: &GameState| {
         let mut there = there.clone();
@@ -663,7 +664,7 @@ pub fn note_there(ctx: &Ctx, game: &GameEntry, at_start: Option<AtStart>, gate: 
     // The first sync looks at more than this. And what waits here is progress
     // the cloud lacks.
     let st = state::game(&game.key);
-    if !is_for(game) || st.last_synced_id.is_none() || !st.pending.is_empty() {
+    if !is_for(game) || st.base().is_none() || !st.pending.is_empty() {
         return Ok(());
     }
     let line = cloud.open(&game.key)?;
@@ -1147,11 +1148,12 @@ mod tests {
         assert_eq!(read, [true, true, false, false, false]);
     }
 
-    /// A game that goes to another save line or folder, or that the user begins
-    /// anew, has synced nothing here: nothing stays of what was noted of that, but
-    /// that the saves here are progress of its own.
+    /// A game that goes to another save line or folder has synced nothing there:
+    /// nothing stays of what was noted, but that the saves here are progress of its own.
+    /// One that the user begins anew has synced what it has: only the saves here don't go
+    /// on from that.
     #[test]
-    fn a_game_that_starts_over_has_synced_nothing() {
+    fn what_stays_of_a_game_that_starts_over_or_begins_anew() {
         let tmp = tempfile::tempdir().unwrap();
         let mut env = crate::paths::TestEnv::new();
         env.set("LUDONIMBUS_HOME", tmp.path());
@@ -1166,7 +1168,7 @@ mod tests {
             };
             g.as_object().unwrap().iter().filter_map(of_that).collect::<Vec<String>>()
         };
-        for starts_over in [savelines::start_over as fn(&str) -> Result<()>, play_without] {
+        for (starts_over, stays) in [(savelines::start_over as fn(&str) -> Result<()>, 0), (play_without, 7)] {
             state::update_game("g", |g| {
                 note_synced(g, &at, "B", "a", &[], Came::default());
                 g.watched = Some(Watched { since: Utc::now(), before: Some("b1".into()), kept: None, after: None, slept: false });
@@ -1177,7 +1179,8 @@ mod tests {
             .unwrap();
             assert_eq!(noted().len(), 12, "{:?}", noted());
             starts_over("g").unwrap();
-            assert!(noted().is_empty(), "{:?}", noted());
+            assert!(noted().len() == stays && noted().iter().all(|name| name.starts_with("lastSync")), "{:?}", noted());
+            assert!(state::game("g").base().is_none());
         }
         assert_eq!(state::game("g").came, Came::begun());
         savelines::start_over("g").unwrap();

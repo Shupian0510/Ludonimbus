@@ -34,11 +34,11 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
 /// The manifest of the version this device is at on the game's line, when
-/// this device kept it ([`remember_base`]). Of the one it was at, once it counts as at
-/// none: what it doesn't hold it still knows from there.
+/// this device kept it ([`remember_base`]). Or of one it made of the saves here that
+/// went beside the history: that took along what isn't here.
 pub(super) fn known_base(key: &str, st: &GameState) -> Option<Manifest> {
     let manifest: Manifest = serde_json::from_slice(&moment::read(base_file(key)).ok()?).ok()?;
-    let is_it = st.last_synced_id.as_ref().map_or(st.was_at_one, |at| *at == manifest.id);
+    let is_it = Some(&manifest.id) == st.last_synced_id.as_ref() || st.came.kept().contains(&manifest.id);
     is_it.then_some(manifest)
 }
 
@@ -267,7 +267,7 @@ pub(super) fn with_carried(
     let left_out: Vec<String> = st.left_out_now().iter().filter(|p| !here.contains(&p.to_lowercase())).cloned().collect();
     // Saves that are as this device synced them last miss nothing, and a
     // device that synced none yet can't say.
-    let complete = !st.has_synced() || local.is_empty() || st.last_synced_hash.as_deref() == Some(local.hash.as_str());
+    let complete = st.last_synced_id.is_none() || local.is_empty() || st.last_synced_hash.as_deref() == Some(local.hash.as_str());
     let plain = crate::join::by_rule(game).is_none() && left_out.is_empty();
     if plain && complete {
         return Ok(local);

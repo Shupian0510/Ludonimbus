@@ -151,11 +151,12 @@ fn made_by(w: &Watched, here: &str, as_synced: bool) -> bool {
 /// other saves are here since, and nobody saw them come, that number says nothing of
 /// them.
 pub(super) fn known(g: &GameState, seen: Option<&Watched>, here: &str) -> Came {
-    let as_synced = g.last_synced_hash.as_deref() == Some(here);
+    let at = g.base();
+    let as_synced = at.as_ref().is_some_and(|at| at.content_hash == here);
     if seen.is_some_and(|w| made_by(w, here, as_synced)) {
         return g.came.played();
     }
-    let is_told = g.last_synced_id.as_ref().is_some_and(|id| g.came.kept.contains(id));
+    let is_told = at.is_some_and(|at| g.came.kept.contains(&at.id));
     if is_told && !as_synced && here != snapshot::EMPTY_HASH {
         return Came::default();
     }
@@ -183,12 +184,12 @@ pub(super) fn once_forgotten(g: &GameState, here: Option<&anyhow::Result<String>
         Some(Err(_)) => g.came.played(),
         // What was here since the last sync no version has.
         None => match g.watched.as_ref().and_then(|w| w.after.as_ref()) {
-            Some(left) if left != snapshot::EMPTY_HASH && g.last_synced_id.is_some() && g.last_synced_hash.as_ref() != Some(left) => g.came.played(),
+            Some(left) if left != snapshot::EMPTY_HASH && g.base().is_some_and(|at| at.content_hash != *left) => g.came.played(),
             _ => g.came.clone(),
         },
     };
     // The user was asked whose are to stay, and hasn't said.
-    let is_asked = g.conflict.as_ref().is_some_and(|c| g.last_synced_hash.as_ref().is_some_and(|at| *at != c.local_hash));
+    let is_asked = g.conflict.as_ref().is_some_and(|c| g.base().is_some_and(|at| at.content_hash != c.local_hash));
     if came.is_unknown() && is_asked {
         Came::unseen()
     } else {
@@ -202,7 +203,7 @@ pub(super) fn once_forgotten(g: &GameState, here: Option<&anyhow::Result<String>
 /// since. `brought`: the user went back to these saves, or took them from elsewhere.
 pub(super) fn once_made(g: &GameState, m: &Manifest, no_base: bool, over_others: bool, brought: bool) -> Came {
     let came = &g.came;
-    match g.last_synced_id {
+    match g.base() {
         _ if no_base => came.made_into(&m.id),
         _ if over_others || brought => came.settled(Settled::Chosen),
         // The first of its line.

@@ -525,8 +525,8 @@ fn to_1_1_1_and_back() {
         (Own::Unseen, "level 2", "level 91"),
         (Own::Played, "level 91", "level 2"),
         (Own::Anew, "level 91", "level 2"),
-        (Own::Anew, "level 1", "level 2"),
-        (Own::AnewAndNotAsked, "level 1", "level 91"),
+        (Own::Anew, "level 90", "level 2"),
+        (Own::AnewAndNotAsked, "level 90", "level 91"),
         (Own::AddedAgain, "level 91", "level 2"),
         (Own::NeverSynced, "level 91", "level 2"),
     ];
@@ -623,22 +623,32 @@ fn what_settles_it() {
 /// that version all the same, and stay where they are on the other devices.
 #[test]
 fn begun_anew_with_a_second_save_folder() {
-    let all = Devices::new();
-    let (a, c) = (all.add("A"), all.add("C"));
-    let (of_a, of_c) = (all.with_mods(&a, Some("a map")), all.with_mods(&c, None));
-    a.plays("level 1", Saw::All);
-    uploaded(a.exits());
-    pulled(c.starts());
-    a.plays("level 90", Saw::All);
-    uploaded(a.exits());
-    c.has_no_saves();
-    fs::remove_dir_all(of_c).unwrap();
-    c.begins_anew();
-    c.plays("level 5", Saw::All);
-    asked(&c.exits());
-    uploaded(c.keeps_its_own());
-    pulled(a.starts());
-    assert_eq!((a.saved().as_str(), fs::read_to_string(of_a.join("a.mod")).unwrap().as_str()), ("level 5", "a map"));
+    for at_once in [true, false] {
+        let all = Devices::new();
+        let (a, c) = (all.add("A"), all.add("C"));
+        let (of_a, of_c) = (all.with_mods(&a, Some("a map")), all.with_mods(&c, None));
+        a.plays("level 1", Saw::All);
+        uploaded(a.exits());
+        pulled(c.starts());
+        // So the next one it makes without the cloud goes beside the history.
+        c.plays("level 2", Saw::All);
+        uploaded(c.exits());
+        pulled(a.starts());
+        a.plays("level 90", Saw::All);
+        uploaded(a.exits());
+        c.has_no_saves();
+        fs::remove_dir_all(of_c).unwrap();
+        c.begins_anew();
+        c.plays("level 5", Saw::All);
+        if !at_once {
+            c.exits_paused();
+        }
+        asked(&c.exits());
+        uploaded(c.keeps_its_own());
+        pulled(a.starts());
+        let has = (a.saved(), fs::read_to_string(of_a.join("a.mod")).unwrap());
+        assert_eq!((has.0.as_str(), has.1.as_str()), ("level 5", "a map"), "at once: {at_once}");
+    }
 }
 
 /// How a device comes to play at no version of the line.

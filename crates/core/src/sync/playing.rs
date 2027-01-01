@@ -198,7 +198,7 @@ pub fn checkpoint(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Si
 /// something to.
 fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, found: LocalState, marks: &Marks) -> Result<Kept> {
     let st = state::game(&game.key);
-    if found.is_empty() || st.last_synced_hash.as_deref() == Some(found.hash.as_str()) {
+    if found.is_empty() || st.base().is_some_and(|b| b.content_hash == found.hash) {
         return Ok(Kept::Unchanged);
     }
     if marks.size() > terms.largest {

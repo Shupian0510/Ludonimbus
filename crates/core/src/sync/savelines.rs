@@ -12,7 +12,7 @@ use super::publish::{flush, ready_to_write};
 use super::queue::{queued, Played, Shot};
 use super::run::{fresh, sync};
 use super::session::Session;
-use super::{base_manifest, forget_base, local_of, log, note_replaced, note_synced, own, platform, remember_base, Ctx, Outcome, Resolution};
+use super::{base_manifest, begin_anew, local_of, log, note_replaced, note_synced, own, platform, remember_base, Ctx, Outcome, Resolution};
 use crate::cloud::decide::{self, Action};
 use crate::cloud::line::LineView;
 use crate::cloud::lineage::LeftAt;
@@ -23,7 +23,7 @@ use crate::config::{self, GameEntry};
 use crate::moment;
 use crate::paths;
 use crate::snapshot::{self, SnapshotMeta, SnapshotSummary, Trigger};
-use crate::state::{self, GameState};
+use crate::state::{self, GameState, Synced};
 use crate::vv;
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
@@ -80,8 +80,9 @@ impl StartOver {
     pub(crate) fn apply(self) -> Result<()> {
         state::update_game(&self.key, |g| {
             g.counter = g.counter.max(self.given);
-            forget_base(g, own::once_forgotten(g, self.here.as_ref()));
-            g.was_at_one = false;
+            begin_anew(g, own::once_forgotten(g, self.here.as_ref()));
+            g.anew = false;
+            g.set_synced(Synced::default());
             g.left_at = None;
             // None of its versions went up where it comes to.
             g.published = Some(0);
@@ -460,10 +461,10 @@ pub fn use_line(ctx: &Ctx, game: &GameEntry, choice: LineChoice) -> Result<Outco
             bail!(crate::tr!("云端没有这份存档了", "The cloud doesn't have these saves any more"));
         }
         let st = state::game(key);
-        let origin = st.last_synced_id.clone().map(|snapshot| Origin {
+        let origin = st.base().map(|b| Origin {
             game: old.place.game.clone(),
             line: old.place.line.clone(),
-            snapshot,
+            snapshot: b.id,
             how: "copy".to_string(),
             extra: v2::Extra::new(),
         });

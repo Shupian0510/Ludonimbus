@@ -11,8 +11,8 @@ use super::gate::Gate;
 use super::incomplete::set_aside;
 use super::lock::lock_game;
 use super::queue::{
-    add_to_view, ahead_of_its_base, as_it_goes_up, left_since, mark_built_on, queue_dir, queued, queued_one, repair_zips, settle_in_turn, settle_queued,
-    unqueue,
+    add_to_view, ahead_of_its_base, as_it_goes_up, back_from, left_since, mark_built_on, queue_dir, queued, queued_one, repair_zips, settle_in_turn,
+    settle_queued, unqueue,
 };
 use super::{log, BASE_DAYS, COMMENT};
 use crate::cloud::decide;
@@ -128,10 +128,9 @@ pub(super) fn other_lines_of(cloud: &Cloud, here: &Place) -> Result<Vec<(Place, 
 /// A version made with no base goes beside the history when the line has
 /// no place for it ([`settle_queued`]), and so do the ones made on it
 /// (`aside`: the versions of the queue that went there so far; one that goes
-/// up before them, [`ahead_of_its_base`]). This device
-/// is then at none of the line's versions: the state says so before the
-/// version goes up, and the next sync compares the saves here with the line
-/// as a first sync does.
+/// up before them, [`ahead_of_its_base`]). This device is then where it was
+/// before it made them ([`back_from`]): the state says so before the version
+/// goes up.
 ///
 /// `may` is asked once all of that is ready, right before the version goes
 /// up ([`flush_while`]). `dir` is where it waits: the queue, but for one
@@ -177,16 +176,16 @@ fn publish_queued(
         }
     }
     // The device was at it, and it went beside the history: from now on the
-    // device is at none of the line's versions. Before anything goes up, and
-    // before `may`, as the state may have to wait for another program. Should
-    // that fail, nothing goes up.
+    // device is where it was before. Before anything goes up, and before `may`,
+    // as the state may have to wait for another program. Should that fail,
+    // nothing goes up.
     if m.is_side() && state::game(&key).last_synced_id.as_deref() == Some(m.id.as_str()) {
         state::update_game(&key, |g| {
             if g.last_synced_id.as_deref() == Some(m.id.as_str()) {
-                super::forget_base(g, g.came.made_into(&m.id));
+                back_from(g, m);
             }
         })?;
-        log(format!("{key}: {} went beside the history; this device is at none of the line's versions now", m.id));
+        log(format!("{key}: {} went beside the history; the saves here go on from none of the line's versions", m.id));
     }
     let borrows = packs::borrows(m);
     if borrows && seen.is_none() && !saves::was_shown(dir, &m.id) && waited_too_long(m, &line.view) {

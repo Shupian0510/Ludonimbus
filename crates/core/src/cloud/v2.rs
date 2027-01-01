@@ -13,7 +13,6 @@
 
 use super::known::Known;
 use super::store::{is_safe_name, join, Store};
-use crate::state::NOT_CHOSEN;
 use crate::vv::Vv;
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
@@ -404,13 +403,6 @@ impl Line {
 
 // ------------------------------------------------------------------- manifest
 
-/// [`Manifest::parent`]. 1.1.1 names what the device's state says there, also where
-/// that says that nobody has chosen ([`NOT_CHOSEN`]): that is none, and not one that
-/// was cleaned up.
-fn one_there_was<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    Ok(Option::<String>::deserialize(d)?.filter(|id| id != NOT_CHOSEN))
-}
-
 /// A snapshot: the list of its files and where their content is. Written
 /// once, never changed. A snapshot of the 0.6 layout parses as one too (all
 /// its files are in its own pack; `roots`, `comment` and `locked` end up in
@@ -428,7 +420,7 @@ pub struct Manifest {
     pub vv: Vv,
     /// The version these saves went on from, where that is known. What is
     /// newest comes from `vv`.
-    #[serde(default, deserialize_with = "one_there_was", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     pub device_id: String,
     pub device_name: String,
@@ -775,7 +767,7 @@ pub struct IndexEntry {
     pub id: String,
     #[serde(default, skip_serializing_if = "Vv::is_empty")]
     pub vv: Vv,
-    #[serde(default, deserialize_with = "one_there_was", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     pub device_id: String,
     pub device_name: String,

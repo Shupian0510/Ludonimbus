@@ -276,7 +276,7 @@ pub fn wanted_line(cfg: &AppConfig, game: &GameEntry, st: Option<&GameState>) ->
     if let Some(line) = game.line.as_ref().filter(|l| !l.is_empty()) {
         return line.clone();
     }
-    let synced = st.is_some_and(|st| st.has_synced() || !st.pending.is_empty());
+    let synced = st.is_some_and(|st| st.last_synced_id.is_some() || !st.pending.is_empty());
     if cfg.independent_saves && !synced {
         own_line_id(&cfg.device.id, &game.key)
     } else {

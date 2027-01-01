@@ -86,9 +86,9 @@ fn back_up(ctx: &Ctx, game: &GameEntry, comment: &str, may: Option<May>) -> Resu
             };
             // What was synced last is a version already, and stays the one this
             // device is at: with the cloud at hand it would only be kept.
-            let shot = match st.last_synced_hash.as_deref() == Some(local.hash.as_str()) {
-                true => Shot { parent: st.last_synced_id.clone(), side: true, ..Shot::default() },
-                false => Shot::unread(game, &st, &local),
+            let shot = match st.base().filter(|b| b.content_hash == local.hash) {
+                Some(b) => Shot { parent: Some(b.id), side: true, ..Shot::default() },
+                None => Shot::unread(game, &st, &local),
             };
             let shot = Shot { trigger: Some(Trigger::Manual), comment: comment.to_string(), ..shot };
             let manifest = stage_local(ctx, game, &place, &LineView::default(), &local, &shot)?;

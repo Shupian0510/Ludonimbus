@@ -275,7 +275,7 @@ impl<'a> Session<'a> {
         if let Some(same) = self.line.view.snapshots.iter().find(|s| s.content_hash == local.hash && !s.is_incomplete()) {
             return Ok(Some(same.id.clone()));
         }
-        let shot = Shot { parent: state::game(self.key()).last_synced_id, trigger: Some(trigger), side: true, ..Shot::default() };
+        let shot = Shot { parent: state::game(self.key()).base().map(|b| b.id), trigger: Some(trigger), side: true, ..Shot::default() };
         let manifest = stage_local(self.ctx, &self.game, &self.line.place, &self.line.view, local, &shot)?;
         keep_local_copy(self.key(), &manifest)?;
         // Nobody waits any more: it waits in the queue.

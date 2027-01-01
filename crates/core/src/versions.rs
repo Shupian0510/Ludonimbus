@@ -129,9 +129,9 @@ impl<'a> Here<'a> {
 
     /// Where this device is on the line it follows.
     fn at(&self) -> Option<LineAt> {
-        let st = state::game(self.key());
+        let base = state::game(self.key()).base()?;
         let path = self.line.as_ref()?.path().to_string();
-        Some(LineAt { path, id: st.last_synced_id?, vv: st.last_synced_vv })
+        Some(LineAt { path, id: base.id, vv: base.vv })
     }
 
     /// The choice on the card this device hasn't gone by yet.
@@ -218,7 +218,7 @@ fn go(h: &Here, way: Way, at: Option<DateTime<Utc>>, declined: impl FnOnce(&mut 
     let (cloud, key, line) = (h.cloud, h.key(), way.line.clone());
     let was = state::game(key);
     let owned = h.me().zip(h.line.as_ref()).is_some_and(|(v, at)| v.owns(at));
-    let left_at = was.last_synced_id.filter(|_| owned).map(|id| LeftAt { id, there: was.there });
+    let left_at = was.base().filter(|_| owned).map(|b| LeftAt { id: b.id, there: was.there });
     let entry = sync::start_over_at(key, |g| {
         g.record = way.record;
         g.bind = way.bind;
@@ -519,8 +519,8 @@ pub(crate) fn follow(ctx: &Ctx, game: &GameEntry, done: &Outcome, launching: boo
     };
     // The saves here are the ones the device that set it went over with, or
     // older: what became of them there goes for here too.
-    let covered = match (&set.from, &h.line, &st.last_synced_id) {
-        (Some(from), Some(at), Some(id)) => at.reads(&from.path) && (&from.id == id || (!st.last_synced_vv.is_empty() && from.vv.contains(&st.last_synced_vv))),
+    let covered = match (&set.from, &h.line, st.base()) {
+        (Some(from), Some(at), Some(base)) => at.reads(&from.path) && (from.id == base.id || (!base.vv.is_empty() && from.vv.contains(&base.vv))),
         _ => false,
     };
     if !in_step && !covered {
