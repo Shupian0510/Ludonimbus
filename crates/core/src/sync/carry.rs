@@ -30,7 +30,7 @@ use crate::snapshot::{self, LocalState};
 use crate::state::{self, GameState};
 use crate::{converted, moment, paths};
 use anyhow::{bail, Result};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
 /// The manifest of the version this device is at on the game's line, when
@@ -43,16 +43,30 @@ pub(super) fn known_base(key: &str, st: &GameState) -> Option<Manifest> {
 /// The version of the line a new version carries over from the files this
 /// device doesn't hold, when this device didn't keep the one it is at
 /// ([`known_base`]): that one, else the line's newest. One read; the one
-/// this device is at is then kept.
-fn carry_source(cloud: Option<&Cloud>, game: &GameEntry, st: &GameState, line: Option<(&Place, &LineView)>) -> Result<Option<Manifest>> {
+/// this device is at is then kept. Of several newest versions the one the
+/// saves here (`local`) are goes before the last: with another's files they
+/// would be none of them.
+fn carry_source(cloud: Option<&Cloud>, game: &GameEntry, st: &GameState, line: Option<(&Place, &LineView)>, local: &LocalState) -> Result<Option<Manifest>> {
     let (Some(cloud), Some((place, view))) = (cloud, line) else { return Ok(None) };
-    let at = st.last_synced_id.as_deref().filter(|id| view.get(id).is_some());
-    let Some(id) = at.or_else(|| view.head_entries().last().map(|h| h.id.as_str())) else { return Ok(None) };
-    let manifest = saves::manifest(cloud.files(), place, view, id)?;
-    if at.is_some() {
+    let read = |id: &str| saves::manifest(cloud.files(), place, view, id);
+    if let Some(at) = st.last_synced_id.as_deref().filter(|id| view.get(id).is_some()) {
+        let manifest = read(at)?;
         remember_base(&game.key, Some(&manifest));
+        return Ok(Some(manifest));
     }
-    Ok(Some(manifest))
+    let mut newest = view.head_entries().map(|h| read(&h.id)).collect::<Result<Vec<Manifest>>>()?;
+    if let Some(here) = newest.iter().rposition(|m| is_here(game, m, local)) {
+        newest.truncate(here + 1);
+    }
+    Ok(newest.pop())
+}
+
+/// Whether the saves here are version `m` of the line, as far as this device
+/// has a place for its files.
+fn is_here(game: &GameEntry, m: &Manifest, local: &LocalState) -> bool {
+    let theirs = m.files.iter().filter(|f| crate::bind::to_local(&game.bind, &f.path).is_some());
+    let theirs: BTreeSet<(String, &str)> = theirs.map(|f| (f.path.to_lowercase(), f.hash.as_str())).collect();
+    theirs == local.entries.iter().map(|e| (e.path.to_lowercase(), e.hash.as_str())).collect()
 }
 
 fn carried_dir(key: &str) -> PathBuf {
@@ -265,7 +279,7 @@ pub(super) fn with_carried(
     }
     let Some(from) = (match known {
         Some(m) => Some(m),
-        None => carry_source(cloud, game, &st, line)?,
+        None => carry_source(cloud, game, &st, line, &local)?,
     }) else {
         // With the line read, it has no version any more, and those files
         // went with them. Without it (the cloud can't be reached, and the

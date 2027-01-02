@@ -4,7 +4,7 @@
 use super::rules::Rule;
 use super::run::{run, Ran};
 use super::story::{Act, Kind, Side, Step, Story, Trouble, NAMES};
-use super::world::files_of;
+use super::world::{files_of, looks};
 
 /// The shortest story found for what went wrong in `ran`: with one step less,
 /// or with anything in it made plainer, the same rule wouldn't be broken.
@@ -70,7 +70,7 @@ fn without_steps(best: &mut Ran, rule: Rule, counts: &dyn Fn(&Ran) -> bool) {
 /// then plainer ones.
 fn weight(story: &Story) -> (usize, usize, usize) {
     let act = |act: &Act| match act {
-        Act::Play(save) => files_of(save).len() - 1,
+        Act::Play(save) => files_of(save).len() - 1 + 2 * (looks(save) != save) as usize,
         Act::Exit => 1,
         Act::Launch(None) => 2,
         Act::Look => 3,
@@ -119,6 +119,11 @@ fn plainer(story: &Story) -> Vec<Story> {
         }
     }
     with(&|s| renumber(s, |_| 2));
+    // One that came out like another doesn't.
+    let alike = story.acts().filter_map(|act| if let Act::Play(save) = act { save.split_once('=') } else { None });
+    for (own, like) in alike {
+        with(&|s| rename(s, &format!("{own}={like}"), own));
+    }
     for n in 0..story.steps.len() {
         let Step::Do { act, trouble, .. } = &story.steps[n] else { continue };
         if trouble.is_some() {
@@ -133,6 +138,8 @@ fn plainer(story: &Story) -> Vec<Story> {
             Act::Sync(side) => &[Act::Exit, Act::Launch(None), Act::Launch(*side), Act::Sync(None)],
             Act::Answer(side) => &[Act::Launch(Some(*side))],
             Act::SyncAll | Act::Background | Act::Keep | Act::Checkpoint => &[Act::Exit, Act::Launch(None), Act::Sync(None), Act::SyncAll],
+            // Steam brings saves then, too.
+            Act::Sleep => &[Act::Launch(None)],
             // It begins with the list of versions.
             Act::Restore(_) | Act::Learn => &[Act::Look],
             Act::Import => &[Act::Look, Act::Launch(None), Act::Launch(Some(Side::Cloud)), Act::AddAgain],
@@ -184,26 +191,50 @@ fn acts(story: &mut Story) -> impl Iterator<Item = (usize, &mut Act)> {
     })
 }
 
+/// Another name for a save, wherever it is done something with.
+fn rename(story: &mut Story, old: &str, new: &str) {
+    for (_, act) in acts(story) {
+        if let Act::Play(save) | Act::Restore(save) | Act::Bring(save) | Act::Pick(save) = act {
+            if save == old {
+                *save = new.to_string();
+            }
+        }
+    }
+}
+
 /// Calls the saves by whose they are and the order they were made in. `files`:
-/// how many files the save of this name is to have ([`files_of`]).
+/// how many files the save of this name is to have ([`files_of`]). Of those that
+/// came out the same the first has the plain name, and the others that one in
+/// theirs.
 fn renumber(story: &mut Story, files: impl Fn(&str) -> usize) {
     let letters: Vec<String> = story.devices.iter().map(|w| w.name[..1].to_lowercase()).collect();
     let mut names: Vec<(String, String)> = Vec::new();
     let mut numbers = 1..;
     for (who, act) in acts(story) {
         if let Act::Play(save) = act {
-            let number = numbers.find(|n| files_of(&format!("a{n}")).len() == files(save)).unwrap();
-            let new = format!("{}{number}", letters[who]);
+            let like = names.iter().find(|(old, _)| looks(old) == looks(save)).map(|(_, new)| new.clone());
+            let number = numbers.find(|n| like.is_some() || files_of(&format!("a{n}")).len() == files(save)).unwrap();
+            let new = format!("{}{number}{}", letters[who], like.map_or(String::new(), |like| format!("={}", looks(&like))));
             names.push((std::mem::replace(save, new.clone()), new));
         }
     }
     for (_, act) in acts(story) {
-        if let Act::Restore(save) = act {
+        if let Act::Restore(save) | Act::Bring(save) = act {
             if let Some((_, new)) = names.iter().find(|(old, _)| old == save) {
                 *save = new.clone();
             }
         }
     }
+}
+
+#[test]
+fn saves_that_came_out_the_same_still_do_with_other_names() {
+    let told = |steps: &str| super::story::read(["Ann: Pc sky", "Bob: Pc sky"].into_iter().chain(steps.split("; "))).unwrap();
+    let mut story = told("Bob plays b4=a2; Ann plays a7; Ann plays a9=a2; Bob restores a9=a2; Ann plays a2; Ann brings b4=a2 by hand");
+    renumber(&mut story, |save| files_of(save).len());
+    assert_eq!(story, told("Bob plays b1; Ann plays a2; Ann plays a3=b1; Bob restores a3=b1; Ann plays a4=b1; Ann brings b1 by hand"));
+    rename(&mut story, "a3=b1", "a3");
+    assert_eq!(story, told("Bob plays b1; Ann plays a2; Ann plays a3; Bob restores a3; Ann plays a4=b1; Ann brings b1 by hand"));
 }
 
 /// The devices in the order they come in, called Ann, Bob and so on; the ids

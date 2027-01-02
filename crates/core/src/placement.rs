@@ -20,6 +20,7 @@
 //! ([`PlaceNeeded`], [`GameState::unplaced`](crate::state::GameState)).
 
 use crate::bind::{self, Bind};
+use crate::cloud::v2::IndexEntry;
 use crate::cloud::{saves, Cloud, OpenLine};
 use crate::config::{self, GameEntry};
 use crate::snapshot::{self, FileEntry};
@@ -253,12 +254,31 @@ pub fn place(game: &GameEntry, files: &[FileEntry], keep: bool) -> Result<Option
     }
 }
 
+/// The folders of version `head` of `line` that `game`, whose files here
+/// are `own`, keeps elsewhere: none when all its files have a place here.
+/// `None` when nothing says where they are, or they are no saves for here.
+fn elsewhere(cloud: &Cloud, game: &GameEntry, line: &OpenLine, head: &IndexEntry, own: &[String]) -> Option<Vec<Bind>> {
+    let paths = paths_of(cloud, line, &head.id)?;
+    // The Xbox app's containers are another version's saves, never these.
+    if !wgs::user_dirs(paths.iter().map(String::as_str)).is_empty() {
+        return None;
+    }
+    let away = snapshot::away(game, &paths).ok()?;
+    match away.is_empty() {
+        true => Some(Vec::new()),
+        false => worked_out(game, &paths, &away, own),
+    }
+}
+
 /// A game that syncs for the first time on this device and has saves here
 /// already: the folders of the line's newest version it keeps elsewhere
 /// are worked out before anything is compared, so the same saves in other
 /// folders aren't taken for other saves, and what this device uploads
-/// keeps the line's paths. `keep`: note them (a sync); otherwise they are
-/// only looked through (a check). The game with them, when there are any.
+/// keeps the line's paths. Several newest versions can name their folders
+/// differently: the one the saves here are goes before the last, such as
+/// this device's own once the game was added again. `keep`: note them (a
+/// sync); otherwise they are only looked through (a check). The game with
+/// them, when there are any.
 pub(crate) fn first_look(cloud: &Cloud, game: &GameEntry, line: &OpenLine, keep: bool) -> Option<GameEntry> {
     if !game.bind.is_empty() {
         return None;
@@ -268,25 +288,24 @@ pub(crate) fn first_look(cloud: &Cloud, game: &GameEntry, line: &OpenLine, keep:
         return None;
     }
     let usable = line.view.usable();
-    let head = usable.head_entries().last()?;
+    let heads: Vec<&IndexEntry> = usable.head_entries().collect();
+    let last = heads.last()?;
     // Only saves here can be the line's in other folders: nothing more is
     // read for a device that has none.
     let own: Vec<String> = snapshot::scan_own(game).ok()?.0.into_iter().map(|f| f.logical).collect();
     if own.is_empty() {
         return None;
     }
-    let paths = paths_of(cloud, line, &head.id)?;
-    // The Xbox app's containers are another version's saves, never these.
-    if !wgs::user_dirs(paths.iter().map(String::as_str)).is_empty() {
-        return None;
-    }
-    let away = snapshot::away(game, &paths).ok()?;
-    if away.is_empty() {
-        return None;
-    }
-    let new = worked_out(game, &paths, &away, &own)?;
+    let with = |new: &[Bind]| GameEntry { folders_here: merged(&game.folders_here, new), ..game.clone() };
+    let elsewhere = |head: &IndexEntry| elsewhere(cloud, game, line, head, &own);
+    let is_here = |head: &IndexEntry, new: &[Bind]| snapshot::local_state(&with(new)).is_ok_and(|here| here.hash == head.content_hash);
+    let these = match heads.len() {
+        1 => None,
+        _ => heads.iter().rev().find_map(|head| elsewhere(head).filter(|new| is_here(head, new))),
+    };
+    let new = these.or_else(|| elsewhere(last)).filter(|new| !new.is_empty())?;
     if !keep {
-        return Some(GameEntry { folders_here: merged(&game.folders_here, &new), ..game.clone() });
+        return Some(with(&new));
     }
     log(format!(
         "{}: the saves here are the line's in other folders: {}",

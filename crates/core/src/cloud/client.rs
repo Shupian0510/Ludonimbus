@@ -792,6 +792,12 @@ impl Cloud {
         Ok(self.is_legacy()? && self.store.list("games")?.iter().any(|e| e.is_dir))
     }
 
+    /// The same as it is right now. That the cloud has the layout of 0.6 a device
+    /// remembers for a while, and another one may have upgraded it since.
+    pub fn still_has_to_be_upgraded(&self) -> Result<bool> {
+        Ok(self.is_legacy()? && self.look_at_layout()? == Access::Legacy && self.has_to_be_upgraded()?)
+    }
+
     /// Make sure this build may write to the cloud; a cloud that 0.6 wrote
     /// is upgraded first ([`upgrade::run`]). Every function that writes
     /// save data calls this.
@@ -1305,7 +1311,7 @@ impl Cloud {
     pub fn open_at(&self, key: &str, place: Place) -> Result<OpenLine> {
         let mut cache = Self::kept_cache(key, &place);
         let before = cache.clone();
-        let view = saves::open(&self.store, &place, &mut cache)?;
+        let view = self.view_of(key, &place, &mut cache)?;
         let line = OpenLine { key: key.to_string(), place, view, cache };
         if line.cache != before {
             line.remember();
@@ -1315,9 +1321,29 @@ impl Cloud {
 
     /// Read the line again after it changed, with the same cache.
     pub fn reopen(&self, line: &mut OpenLine) -> Result<()> {
-        line.view = saves::open(&self.store, &line.place, &mut line.cache)?;
+        line.view = self.view_of(&line.key, &line.place, &mut line.cache)?;
         line.remember();
         Ok(())
+    }
+
+    /// The line at `place` as it is in the cloud right now, for the game `key`.
+    ///
+    /// Where the newest version may be the one that the saves here went on from,
+    /// made newest again, it matters whether the cloud ever had what is here
+    /// ([`LineView::ever_had`]). So "recently deleted" is looked up then, and
+    /// at no other time: not where what waits here went on from the newest version
+    /// itself.
+    fn view_of(&self, key: &str, place: &Place, cache: &mut LineCache) -> Result<LineView> {
+        let mut view = saves::open(&self.store, place, cache)?;
+        let st = state::game(key);
+        let went_on_from = [st.last_synced_hash.as_ref(), st.watched.as_ref().and_then(|w| w.before.as_ref())];
+        let waits = if st.pending.is_empty() { Vec::new() } else { crate::sync::pending_metas(key) };
+        let is_other = |h: &v2::IndexEntry| st.last_synced_id.as_ref() != Some(&h.id) && !waits.iter().any(|m| m.parent.as_ref() == Some(&h.id));
+        let may_be_it = |h: &v2::IndexEntry| is_other(h) && (!st.pending.is_empty() || went_on_from.contains(&Some(&h.content_hash)));
+        if view.head_entries().any(may_be_it) {
+            view.trashed = saves::trashed_besides(&self.store, place, |id| view.entry(id).is_some())?;
+        }
+        Ok(view)
     }
 
     // ------------------------------------- snapshots, in the shape of 0.6

@@ -14,14 +14,16 @@ use ludonimbus_core::config::{self, AppConfig, GameEntry, StoreMode};
 use ludonimbus_core::games::{self, FoundChoice};
 use ludonimbus_core::localapi::plugin::AppReport;
 use ludonimbus_core::lockfile::FileLock;
+use ludonimbus_core::played::Sitting;
 use ludonimbus_core::snapshot::{self, SnapshotSummary, Trigger};
 use ludonimbus_core::steam::{self, WrapperHealth};
 use ludonimbus_core::steamcloud::{self, Polled, State, SteamHands};
-use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip};
-use ludonimbus_core::{paths, pause, state, vdf};
+use ludonimbus_core::sync::{self, Ctx, Kept, Outcome, Resolution, Seen, Skip, Status, Terms, WhoChanged};
+use ludonimbus_core::{catchup, paths, pause, state, vdf};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use unreadable::Unreadable;
@@ -126,6 +128,8 @@ struct Logged {
     meanwhile: Arc<Mutex<Option<(Moment, Change)>>>,
     /// The request that fails, once.
     fails: Arc<Mutex<Option<(Moment, Failure)>>>,
+    /// Its listings don't tell whether a file changed: each is read every time.
+    without_tags: Arc<AtomicBool>,
 }
 
 impl Logged {
@@ -215,7 +219,7 @@ impl Store for Logged {
         self.inner.remove(path)
     }
     fn cache_scope(&self) -> Option<String> {
-        Some("steam-cloud-test".to_string())
+        (!self.without_tags.load(Ordering::Relaxed)).then(|| "steam-cloud-test".to_string())
     }
 }
 
@@ -359,6 +363,43 @@ impl Device {
         self.sync_with(Resolution::Auto)
     }
 
+    /// Played until its save is `text`, seen from the start to the end.
+    fn played(&self, text: &str) {
+        self.played_asleep_for(text, Duration::ZERO);
+    }
+
+    /// The same, and the device slept for so long in the middle of it.
+    fn played_asleep_for(&self, text: &str, asleep: Duration) {
+        let mut sitting = Sitting::new(chrono::Utc::now());
+        sync::note_start(&self.entry(), sitting.since);
+        self.steam.save("slot1.sav", text);
+        sitting.slept(asleep);
+        sync::note_end(&self.entry(), &sitting);
+    }
+
+    /// The same, and synced after.
+    fn play(&self, text: &str) -> Outcome {
+        self.played(text);
+        self.sync()
+    }
+
+    /// What `sync` makes while syncing is paused: a version that waits.
+    fn waits(&self, sync: impl FnOnce(&Device) -> Outcome) -> String {
+        self.activate();
+        pause::pause().unwrap();
+        let outcome = sync(self);
+        pause::resume().unwrap();
+        match outcome {
+            Outcome::Queued { id, .. } => id,
+            other => panic!("expected it to wait, got {other:?}"),
+        }
+    }
+
+    /// Sends what waits, as the background does, and how many that were.
+    fn sends_what_waits(&self) -> usize {
+        sync::flush_pending(self.ctx().cloud().unwrap(), KEY).unwrap()
+    }
+
     /// A sync nobody chose, started by `trigger` (the launch wrapper's).
     fn sync_as(&self, trigger: Trigger) -> Outcome {
         let ctx = self.ctx();
@@ -382,8 +423,9 @@ impl Device {
         let state = state::game(KEY);
         let at = state.last_synced_id.clone();
         let mut noted = serde_json::to_value(state).unwrap();
-        // Where the game is in the cloud is looked up on the way.
-        noted.as_object_mut().unwrap().retain(|what, _| what != "line" && what != "pending");
+        // Where the game is in the cloud is looked up on the way, and what
+        // the last session left is noted.
+        noted.as_object_mut().unwrap().retain(|what, _| !["line", "pending", "watched"].contains(&what.as_str()));
         let base = fs::read(self.home.join("lines").join(format!("{KEY}.base.json"))).ok();
         Things {
             in_the_cloud: self.store.inner.paths().into_iter().filter_map(version).filter(|id| v2::is_snapshot_id(id)).collect(),
@@ -487,6 +529,12 @@ fn games_installed_through_steam() {
     let root = tmp.path();
     launch_options_change_alone(root);
     backup_only(root);
+    what_was_seen(root);
+    what_is_still_on_its_way(&root.join("on its way"));
+    what_was_cleaned_up_since(&root.join("cleaned up"));
+    what_was_given_up_for_a_version_of_1_1_1(&root.join("1.1.1"));
+    what_steam_did_before_it_was_taken_over(&root.join("before it was taken over"));
+    an_older_one_is_back_without_the_cloud(&root.join("an older one is back"));
     taking_over(root, &runner);
     without_steam_cloud(root, &runner);
     batches(root);
@@ -918,13 +966,12 @@ fn about_to_hand_over(root: &Path, name: &str, before: Before, way: Way) -> (Dev
     if before == Before::TwoWait {
         pause::pause().unwrap();
         for progress in ["v2", "v3"] {
-            d.steam.save("slot1.sav", progress);
-            assert!(matches!(d.sync(), Outcome::Queued { .. }));
+            assert!(matches!(d.play(progress), Outcome::Queued { .. }));
         }
         pause::resume().unwrap();
     }
     if before != Before::BackedUp {
-        d.steam.save("slot1.sav", "now");
+        d.played("now");
     }
     if way == Way::File {
         d.steam.set_shared(ALL_OFF);
@@ -1437,7 +1484,7 @@ fn nothing_new(then: &Things, now: &Things) -> Vec<String> {
 /// Then the user plays on and backs up by hand while syncing is paused, and
 /// what waits goes up: no count of this device is given twice.
 fn counted_once(d: &Device, said: &str) {
-    d.steam.save("slot1.sav", "later");
+    d.played("later");
     pause::pause().unwrap();
     assert!(matches!(sync::backup_now(&d.ctx(), &d.entry(), "by hand").unwrap(), Outcome::Queued { .. }), "{said}");
     pause::resume().unwrap();
@@ -2178,8 +2225,9 @@ fn backup_only(root: &Path) {
     assert_eq!(a.files_of(&first), ["steamuser/1000/remote/slot1.sav"]);
 
     // B: Steam in another place, the same account. Its saves differ from
-    // the cloud's (Steam Cloud brought it further): uploaded on top without
-    // a question, and none of its files changes.
+    // the cloud's, and nobody knows what they went on from: uploaded beside
+    // A's, as one more newest version, without a question; none of its
+    // files changes.
     let b = Device::new(root, &store, "B");
     b.add();
     b.steam.save("slot1.sav", "b1");
@@ -2195,10 +2243,11 @@ fn backup_only(root: &Path) {
     assert!(state::game(KEY).conflict.is_none());
     assert_eq!((b.steam.read_save("slot1.sav").as_deref(), b.steam.read_save("slot2.sav").as_deref()), (Some("b1"), Some("b2")));
 
-    // A has older saves than the cloud: left as they are, nothing fetched,
-    // and said as such (not "up to date").
+    // A's saves still are a newest version too: nothing to do, nothing
+    // fetched, and the page says they are in the cloud.
     store.take();
-    assert!(matches!(a.sync(), Outcome::Skipped { why: Skip::SteamCloud, ref cloud } if cloud.id == from_b));
+    assert!(matches!(a.sync(), Outcome::UpToDate));
+    assert_eq!(sync::check(&a.ctx(), &a.entry()).status, sync::Status::Synced);
     assert!(store.take().iter().all(|r| !r.starts_with("download ")));
     assert_eq!(a.steam.read_save("slot1.sav").as_deref(), Some("a1"));
     assert_eq!(a.steam.read_save("slot2.sav"), None);
@@ -2206,10 +2255,14 @@ fn backup_only(root: &Path) {
     assert!(matches!(a.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { ref id, .. } if *id == from_b));
     assert_eq!((a.steam.read_save("slot1.sav").as_deref(), a.steam.read_save("slot2.sav").as_deref()), (Some("b1"), Some("b2")));
 
-    // B plays on; Steam Cloud brings the same saves to A, which then counts
-    // as synced to B's version without a transfer.
-    b.steam.save("slot1.sav", "b1-next");
-    let next = uploaded(b.sync());
+    // B plays on, and is watched as it does: from its own version, which A's user
+    // has made the newest again. Steam Cloud brings the same saves to A, which then counts as
+    // synced to B's version without a transfer.
+    let chosen = head(&b);
+    assert_eq!((chosen.content_hash.clone(), chosen.device_name.as_str()), (b.versions().into_iter().find(|v| v.id == from_b).unwrap().content_hash, "A"));
+    let next = uploaded(b.play("b1-next"));
+    assert_eq!(b.versions().iter().find(|v| v.id == next).unwrap().parent, Some(from_b));
+    assert_eq!(b.versions().iter().filter(|v| v.head).count(), 1);
     a.steam.save("slot1.sav", "b1-next");
     let versions = a.versions().len();
     store.take();
@@ -2223,6 +2276,413 @@ fn backup_only(root: &Path) {
     c.add();
     assert!(matches!(c.sync(), Outcome::Skipped { why: Skip::SteamCloud, .. }));
     assert!(!c.steam.userdata().join(APPID.to_string()).exists());
+}
+
+/// S, a device Ludonimbus syncs, and K, one whose saves Steam keeps, and may
+/// change between two sessions.
+fn synced_and_kept(root: &Path, store: &Logged) -> (Device, Device) {
+    let s = synced(root, store, "Synced");
+    let k = Device::new(root, store, "Kept");
+    k.add();
+    (s, k)
+}
+
+/// A device that Ludonimbus syncs the game on.
+fn synced(root: &Path, store: &Logged, name: &str) -> Device {
+    let d = Device::new(root, store, name);
+    d.add();
+    config::update(|c| {
+        c.game_mut(KEY).unwrap().store.as_mut().unwrap().mode = StoreMode::Managed;
+        Ok(())
+    })
+    .unwrap();
+    d.steam.set_shared(GAME_OFF);
+    d
+}
+
+/// A version of a game Steam Cloud keeps names the one it went on from only
+/// where somebody saw it.
+fn what_was_seen(root: &Path) {
+    let store = Logged::default();
+    let (s, k) = synced_and_kept(root, &store);
+    let on = |id: &str| k.versions().into_iter().find(|v| v.id == id).unwrap().parent;
+    // What S says of K's version `id`: it takes it as it starts the game, or
+    // the user is asked, with it as the cloud's.
+    let taken = |id: &str| match s.sync_as(Trigger::PreLaunch) {
+        Outcome::Pulled { id: got, .. } => assert_eq!(got, id),
+        other => panic!("expected a pull, got {other:?}"),
+    };
+    let asked = |id: &str| {
+        match s.sync_as(Trigger::PreLaunch) {
+            Outcome::Conflict { cloud, .. } => assert_eq!(cloud.id, id),
+            other => panic!("expected a question, got {other:?}"),
+        }
+        // The user keeps S's.
+        uploaded(s.sync_with(Resolution::UseLocal(None)))
+    };
+
+    // S's saves are the newest: that is the one they go on from elsewhere.
+    let of_s = || {
+        s.activate();
+        let at = state::game(KEY).last_synced_id;
+        assert_eq!(Some(head(&s).id), at);
+        at
+    };
+
+    s.steam.save("slot1.sav", "s1");
+    let s1 = uploaded(s.sync());
+
+    // Steam brought S's saves to K, and K was seen to start with them.
+    k.steam.save("slot1.sav", "s1");
+    let k1 = uploaded(k.play("k1"));
+    assert_eq!(on(&k1), Some(s1.clone()));
+    taken(&k1);
+
+    // S plays on. Steam doesn't bring that to K but puts back what K had
+    // before: what K synced last says nothing, and nobody watched.
+    s.steam.save("slot1.sav", "s2");
+    let s2 = uploaded(s.sync());
+    k.steam.save("slot1.sav", "s2");
+    assert!(matches!(k.sync(), Outcome::UpToDate));
+    k.steam.save("slot1.sav", "k1 again");
+    let unseen = uploaded(k.sync());
+    assert_eq!(on(&unseen), None);
+    asked(&unseen);
+    k.steam.save("slot1.sav", "k1 once more");
+    let waited = k.waits(Device::sync);
+    assert!(matches!(k.sync(), Outcome::UpToDate));
+    assert_eq!(on(&waited), None, "made without the cloud");
+    let s3 = asked(&waited);
+
+    // Seen to start with saves the cloud has none of: the same.
+    k.steam.save("slot1.sav", "Steam's own");
+    let unknown = uploaded(k.play("on from Steam's own"));
+    assert_eq!(on(&unknown), None);
+    let s4 = asked(&unknown);
+
+    // Seen to start with what an older version of S's has: that they look the
+    // same doesn't say that they are from there.
+    k.steam.save("slot1.sav", "s1");
+    let older = uploaded(k.play("on from s1"));
+    assert_eq!(on(&older), None);
+    let s5 = asked(&older);
+    assert!(s2 != s3 && s3 != s4 && s4 != s5);
+    // Uploaded while it is played, too.
+    k.steam.save("slot1.sav", "s1");
+    sync::note_start(&k.entry(), chrono::Utc::now());
+    k.steam.save("slot1.sav", "on from s1 again");
+    let done_writing = Terms { quiet: Duration::ZERO, largest: u64::MAX };
+    assert_eq!(sync::checkpoint(&k.ctx(), &k.entry(), done_writing, None).unwrap().kept, Kept::Uploaded);
+    let half = head(&k).id;
+    assert_eq!(on(&half), None);
+    asked(&half);
+
+    // A session whose end nobody saw says nothing of what is here later.
+    k.steam.save("slot1.sav", "s2");
+    let since = chrono::Utc::now();
+    sync::note_start(&k.entry(), since);
+    state::update_game(KEY, |g| g.watched.as_mut().unwrap().since = since - chrono::Duration::hours(1)).unwrap();
+    k.steam.save("slot1.sav", "long after");
+    let later = uploaded(k.sync());
+    assert_eq!(on(&later), None);
+    asked(&later);
+
+    // Nor does one the process that watched it lost sight of.
+    k.steam.save("slot1.sav", "s2");
+    let since = chrono::Utc::now();
+    sync::note_start(&k.entry(), since);
+    k.steam.save("slot1.sav", "lost sight of");
+    sync::note_looked(std::iter::empty());
+    let lost = uploaded(k.sync());
+    assert_eq!(on(&lost), None);
+    asked(&lost);
+
+    // Nor do saves that were put here while it is played: the game goes on
+    // with those it has loaded.
+    k.steam.save("slot1.sav", "s2");
+    let since = chrono::Utc::now();
+    sync::note_start(&k.entry(), since);
+    sync::restore(&k.ctx(), &k.entry(), &older).unwrap();
+    k.steam.save("slot1.sav", "what it had loaded");
+    sync::note_end(&k.entry(), &Sitting::new(since));
+    let later = uploaded(k.sync());
+    assert_eq!(on(&later), None);
+    asked(&later);
+
+    // What a session left is noted as it ends, before the cloud is asked.
+    // It holds for as long as the saves are that, and not for others.
+    let no_cloud = |d: &Device| {
+        let ctx = d.no_cloud();
+        assert!(matches!(sync::sync(&ctx, &d.entry(), Resolution::Auto, Trigger::Passive).unwrap(), Outcome::NoCloud));
+    };
+    for steam_changes_them in [false, true] {
+        // S's newest, as Steam brings it.
+        k.steam.save("slot1.sav", &s.steam.read_save("slot1.sav").unwrap());
+        let from = of_s();
+        let since = chrono::Utc::now();
+        sync::note_start(&k.entry(), since);
+        k.steam.save("slot1.sav", &format!("left {steam_changes_them}"));
+        sync::note_end(&k.entry(), &Sitting::new(since));
+        no_cloud(&k);
+        if steam_changes_them {
+            k.steam.save("slot1.sav", "Steam's again");
+            let later = uploaded(k.sync());
+            assert_eq!(on(&later), None);
+            asked(&later);
+        } else {
+            let later = uploaded(k.sync());
+            assert_eq!(on(&later), from);
+            taken(&later);
+        }
+    }
+
+    // The background gives the game a moment to finish writing, and whoever
+    // makes a version waits for that.
+    let mut noted = String::new();
+    for by_hand in [false, true] {
+        k.steam.save("slot1.sav", &s.steam.read_save("slot1.sav").unwrap());
+        let from = of_s();
+        let since = chrono::Utc::now();
+        sync::note_start(&k.entry(), since);
+        k.steam.save("slot1.sav", "almost done");
+        sync::note_end_soon(&k.entry(), &Sitting::new(since));
+        sync::note_looked(std::iter::empty());
+        std::thread::sleep(Duration::from_millis(100));
+        k.steam.save("slot1.sav", &format!("noted in the background, by hand {by_hand}"));
+        noted = uploaded(if by_hand { sync::backup_now(&k.ctx(), &k.entry(), "by hand").unwrap() } else { k.sync() });
+        assert_eq!(on(&noted), from);
+        taken(&noted);
+    }
+
+    // A game that the launch wrapper started is uploaded by the background
+    // while it is played: that goes by the wrapper's marker.
+    let since = chrono::Utc::now();
+    sync::note_start(&k.entry(), since);
+    sync::note_looked(std::iter::empty());
+    let marker = catchup::marker_file(KEY);
+    catchup::write_marker(&marker, "playing", Some(&Sitting::new(since))).unwrap();
+    k.steam.save("slot1.sav", "the wrapper watches");
+    let while_playing = uploaded(k.sync());
+    assert_eq!(on(&while_playing), Some(noted));
+    fs::remove_file(&marker).unwrap();
+
+    // What is noted first counts: Steam's next change isn't what the game
+    // left, whoever sees its end later.
+    let since = chrono::Utc::now();
+    sync::note_start(&k.entry(), since);
+    k.steam.save("slot1.sav", "what the game left");
+    sync::note_end(&k.entry(), &Sitting::new(since));
+    k.steam.save("slot1.sav", "Steam's once more");
+    sync::note_end(&k.entry(), &Sitting::new(since));
+    let later = uploaded(k.sync());
+    assert_eq!(on(&later), None);
+    asked(&later);
+
+    // Nothing was played yet: K is at what Steam brought, and that is noted
+    // here, whatever becomes of the session.
+    k.steam.save("slot1.sav", &s.steam.read_save("slot1.sav").unwrap());
+    s.activate();
+    let newest = state::game(KEY).last_synced_id;
+    sync::note_start(&k.entry(), chrono::Utc::now());
+    assert!(matches!(k.sync(), Outcome::UpToDate));
+    assert_eq!(state::game(KEY).last_synced_id, newest);
+    sync::note_looked(std::iter::empty());
+
+    // A backup by hand is no different: it is backed up, and S asks.
+    k.steam.save("slot1.sav", "nobody saw this one");
+    let by_hand = uploaded(sync::backup_now(&k.ctx(), &k.entry(), "by hand").unwrap());
+    assert_eq!(on(&by_hand), None);
+    assert_eq!(sync::check(&k.ctx(), &k.entry()).status, sync::Status::Synced);
+    assert_eq!(head(&k).id, by_hand);
+    asked(&by_hand);
+
+    // What this device uploaded while the game is played counts for the
+    // rest of that session.
+    let since = chrono::Utc::now();
+    sync::note_start(&k.entry(), since);
+    k.steam.save("slot1.sav", "half way");
+    let half = uploaded(k.sync());
+    k.steam.save("slot1.sav", "to the end");
+    sync::note_end(&k.entry(), &Sitting::new(since));
+    let end = uploaded(k.sync());
+    assert_eq!(on(&end), Some(half));
+
+    // S's saves are gone. The one it was at is still a newest one, and so is
+    // K's: the user is shown one after the other, first the one that goes when
+    // the next is made here.
+    s.activate();
+    let last = state::game(KEY).last_synced_id.unwrap();
+    fs::remove_file(s.steam.userdata().join(APPID.to_string()).join("remote").join("slot1.sav")).unwrap();
+    assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Conflict { local_files: 0, cloud, .. } if cloud.id == last));
+    assert!(matches!(s.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { id, .. } if id == last));
+    assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Conflict { local_files: 1, cloud, .. } if cloud.id == end));
+}
+
+/// Steam is often faster than the other device's upload: K goes on from
+/// saves of S that aren't in the cloud yet. K's version says what they were.
+/// Once S's is there while K's still waits, K's went on from it.
+fn what_is_still_on_its_way(root: &Path) {
+    let store = Logged::default();
+    let (s, k) = synced_and_kept(root, &store);
+    s.steam.save("slot1.sav", "s1");
+    uploaded(s.sync());
+    let waits = |d: &Device, text: &str| d.waits(|d| d.play(text));
+    let manifest =
+        |id: &str| -> serde_json::Value { serde_json::from_slice(&store.inner.read(&format!("games/{KEY}/saves/main/{id}.json")).unwrap().unwrap()).unwrap() };
+    let from_steam = |text: &str| k.steam.save("slot1.sav", text);
+
+    let s2 = waits(&s, "s2");
+    from_steam("s2");
+    let k3 = waits(&k, "k3");
+    assert!(matches!(s.sync(), Outcome::UpToDate));
+    assert!(matches!(k.sync(), Outcome::UpToDate));
+    let m = manifest(&k3);
+    assert_eq!((m["parent"].as_str(), m["info"].get("saw")), (Some(s2.as_str()), None), "{m}");
+    k.activate();
+    let noted = serde_json::to_value(state::game(KEY).last_synced_knows).unwrap();
+    assert_eq!(noted, m["info"]["knows"], "S's too, for when that one is cleaned up");
+    assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Pulled { id, .. } if id == k3));
+
+    // K's goes up first: nobody can connect the two afterwards, and S asks.
+    let s4 = waits(&s, "s4");
+    from_steam("s4");
+    let k5 = uploaded(k.play("k5"));
+    assert!(matches!(s.sync(), Outcome::Conflict { cloud, .. } if cloud.id == k5));
+    let (k5, s4) = (manifest(&k5), manifest(&s4));
+    assert_eq!((k5.get("parent"), &k5["info"]["saw"]), (None, &s4["contentHash"]), "{k5}");
+}
+
+/// K's newest version is cleaned up once S has it, and Steam puts older saves
+/// back on K. What is played on those doesn't have it in it. Nothing in the
+/// cloud tells that there was one: K counted it.
+fn what_was_cleaned_up_since(root: &Path) {
+    let store = Logged::default();
+    let (s, k) = synced_and_kept(root, &store);
+    uploaded(k.play("k1"));
+    let k2 = uploaded(k.play("k2"));
+    assert!(matches!(s.sync(), Outcome::Pulled { id, .. } if id == k2));
+    store.inner.remove(&format!("games/{KEY}/saves/main/{k2}.json")).unwrap();
+    k.steam.save("slot1.sav", "k1");
+    let k3 = uploaded(k.play("on from k1"));
+    assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Conflict { cloud, .. } if cloud.id == k3));
+    assert_eq!(s.steam.read_save("slot1.sav").as_deref(), Some("k2"));
+}
+
+/// K runs 1.1.1. It puts its version on top of the newest one, whatever its
+/// saves are, and doesn't say what is in it. The user of S gives up S's for
+/// it. What is played on there has both sides in it then: T, which is still
+/// at S's old version, isn't asked the same again.
+///
+/// S and T are told that it is for K's older one, whether or not K was updated
+/// since. K itself, set up anew by now, isn't.
+fn what_was_given_up_for_a_version_of_1_1_1(root: &Path) {
+    let store = Logged::default();
+    let (s, k) = synced_and_kept(root, &store);
+    let t = synced(root, &store, "Third");
+    let anew = synced(&root.join("anew"), &store, "Kept");
+    s.steam.save("slot1.sav", "s1");
+    let s1 = uploaded(s.sync());
+    for d in [&t, &anew] {
+        assert!(matches!(d.sync(), Outcome::Pulled { id, .. } if id == s1));
+    }
+    k.steam.save("slot1.sav", "k1");
+    let k1 = uploaded(k.sync());
+    let line = |file: &str| format!("games/{KEY}/saves/main/{file}.json");
+    let read = |id: &str| -> serde_json::Value { serde_json::from_slice(&store.inner.read(&line(id)).unwrap().unwrap()).unwrap() };
+    let mut made = read(&k1);
+    made.as_object_mut().unwrap().remove("info");
+    made["parent"] = s1.as_str().into();
+    made["vv"].as_object_mut().unwrap().extend(read(&s1)["vv"].as_object().unwrap().clone());
+    store.inner.write(&line(&k1), made.to_string().as_bytes()).unwrap();
+    store.inner.remove(&line("index")).unwrap();
+
+    let to_update = |d: &Device| {
+        let Outcome::Conflict { cloud, older_app, .. } = d.sync_as(Trigger::PreLaunch) else { panic!("not asked") };
+        let page = sync::check(&d.ctx(), &d.entry());
+        assert_eq!((&cloud.id, page.status, &page.older_app), (&k1, sync::Status::Conflict, &older_app));
+        older_app
+    };
+    assert_eq!([&s, &t, &anew].map(to_update), [Some("Kept".to_string()), Some("Kept".to_string()), None]);
+    assert!(matches!(s.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { id, .. } if id == k1));
+    s.steam.save("slot1.sav", "s2");
+    let s2 = uploaded(s.sync());
+    assert!(matches!(t.sync_as(Trigger::PreLaunch), Outcome::Pulled { id, .. } if id == s2));
+}
+
+/// K is taken over from Steam while its saves aren't what it synced last:
+/// that they went on from there is as little known afterwards as before.
+fn what_steam_did_before_it_was_taken_over(root: &Path) {
+    for steam_changes_them in [false, true] {
+        let store = Logged::default();
+        let (s, k) = synced_and_kept(&root.join(format!("changes them {steam_changes_them}")), &store);
+        k.steam.save("slot1.sav", "k1");
+        uploaded(k.sync());
+        let k2 = uploaded(k.play("k2"));
+        assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Pulled { id, .. } if id == k2));
+        if steam_changes_them {
+            k.steam.save("slot1.sav", "k1");
+        }
+        k.steam.set_sync_state("synchronized");
+        k.steam.set_shared(GAME_OFF);
+        k.take_over(false).unwrap();
+        assert_eq!(k.versions().len(), 2, "what is here is a version already");
+        k.steam.save("slot1.sav", "played on");
+        let after = k.sync();
+        match steam_changes_them {
+            false => assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Pulled { id, .. } if id == uploaded(after))),
+            true => {
+                assert!(matches!(after, Outcome::Conflict { cloud, .. } if cloud.id == k2));
+                assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::UpToDate));
+                // The user keeps K's: what is played next goes on from that.
+                uploaded(k.sync_with(Resolution::UseLocal(None)));
+                k.steam.save("slot1.sav", "and on");
+                let on = uploaded(k.sync());
+                assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Pulled { id, .. } if id == on));
+            }
+        }
+    }
+}
+
+/// An older version is back on K, put there by Steam or by hand, and the cloud can't say
+/// so: it goes beside the history once it can, before Ludonimbus takes the game over or
+/// after. Whose saves are to stay is asked then. Nobody knows what K's go on from, and
+/// the user never said that they begin anew, unless they do after that. K has synced what
+/// it has synced, also when more was played meanwhile.
+fn an_older_one_is_back_without_the_cloud(root: &Path) {
+    for (over_first, then) in [(true, "nothing"), (true, "played on"), (true, "begun anew"), (false, "nothing")] {
+        let case = format!("taken over first {over_first}, then {then}");
+        let store = Logged::default();
+        let (_s, k) = synced_and_kept(&root.join(&case), &store);
+        uploaded(k.play("k1"));
+        let k2 = uploaded(k.play("k2"));
+        let take_over = || {
+            k.steam.set_sync_state("synchronized");
+            k.steam.set_shared(GAME_OFF);
+            k.take_over(false).unwrap();
+        };
+        k.steam.save("slot1.sav", "k1");
+        if over_first {
+            take_over();
+        }
+        k.waits(Device::sync);
+        if then == "begun anew" {
+            sync::play_without(KEY).unwrap();
+        }
+        if then != "nothing" {
+            k.played(then);
+            k.waits(Device::sync);
+        }
+        if !over_first {
+            k.sync();
+            take_over();
+        }
+        let because = if then == "begun anew" { WhoChanged::Anew } else { WhoChanged::Unknown };
+        match k.sync() {
+            Outcome::Conflict { cloud, who_changed, .. } => assert_eq!((cloud.id, who_changed), (k2.clone(), because), "{case}"),
+            other => panic!("expected a question, got {other:?}: {case}"),
+        }
+        assert_eq!(state::game(KEY).last_synced_id, Some(k2), "{case}");
+    }
 }
 
 /// Taking a game over from Steam Cloud: refused until it is safe, with
@@ -2278,8 +2738,9 @@ fn taking_over(root: &Path, runner: &Path) {
     // game was started without Steam) leaves it in the cloud.
     let u = Device::new(root, &store, "U");
     u.add();
-    u.steam.save("slot1.sav", "u1");
-    let from_u = uploaded(u.sync());
+    // Steam brought T's saves here, and the user plays on from them.
+    u.steam.save("slot1.sav", "t1");
+    let from_u = uploaded(u.play("u1"));
     assert!(matches!(t.sync(), Outcome::Skipped { why: Skip::NotByItself, ref cloud } if cloud.id == from_u));
     assert_eq!(t.steam.read_save("slot1.sav").as_deref(), Some("t1"));
     assert!(matches!(t.sync_as(Trigger::PreLaunch), Outcome::Pulled { ref id, .. } if *id == from_u));
@@ -2288,8 +2749,7 @@ fn taking_over(root: &Path, runner: &Path) {
     // Steam Cloud is turned on again in Steam. The next sync goes back to
     // backup only by itself and writes nothing; the wrapper stays.
     t.steam.set_shared("");
-    u.steam.save("slot1.sav", "u2");
-    uploaded(u.sync());
+    uploaded(u.play("u2"));
     assert!(matches!(t.sync(), Outcome::Skipped { why: Skip::SteamCloud, .. }));
     assert_eq!(t.steam.read_save("slot1.sav").as_deref(), Some("u1"));
     assert_eq!(t.mode(), StoreMode::Backup);
@@ -2338,8 +2798,7 @@ fn taking_over(root: &Path, runner: &Path) {
     let link = entry.store.unwrap();
     assert_eq!((link.mode, link.wrapper), (StoreMode::Managed, false));
     assert_eq!(t.steam.local(), original);
-    u.steam.save("slot1.sav", "u3");
-    let latest = uploaded(u.sync());
+    let latest = uploaded(u.play("u3"));
     match steamcloud::poll(&t.ctx(), &t.entry()).unwrap() {
         Polled::Synced(Outcome::Pulled { id, .. }) => assert_eq!(id, latest),
         other => panic!("expected a pull, got {other:?}"),
@@ -2350,6 +2809,17 @@ fn taking_over(root: &Path, runner: &Path) {
     assert!(matches!(steamcloud::poll(&ctx, &t.entry()).unwrap(), Polled::Nothing));
     let requests = store.take();
     assert!(only_reads(&requests) && requests.iter().filter(|r| r.starts_with("list ")).count() == 1, "{requests:?}");
+    // Both went on: nothing is written, and what waits for the user is found
+    // once, to be told.
+    t.steam.save("slot1.sav", "mine");
+    let theirs = uploaded(u.play("u4"));
+    match steamcloud::poll(&t.ctx(), &t.entry()).unwrap() {
+        Polled::Synced(Outcome::Conflict { cloud, .. }) => assert_eq!(cloud.id, theirs),
+        other => panic!("expected a question, got {other:?}"),
+    }
+    assert_eq!(state::game(KEY).conflict.map(|c| c.cloud_id), Some(theirs));
+    assert!(matches!(steamcloud::poll(&t.ctx(), &t.entry()).unwrap(), Polled::Nothing));
+    assert_eq!(t.steam.read_save("slot1.sav").as_deref(), Some("mine"));
     t.steam.set_shared("");
     assert!(matches!(steamcloud::poll(&t.ctx(), &t.entry()).unwrap(), Polled::Demoted(_)));
     assert_eq!(t.mode(), StoreMode::Backup);
@@ -2410,6 +2880,673 @@ fn without_steam_cloud(root: &Path, runner: &Path) {
     // Handed back: no launch options again, as before the wrapper.
     steamcloud::hand_back(&n.ctx(), &key).unwrap();
     assert_eq!(steam::launch_options(&n.steam.root, ACCOUNT, OTHER).unwrap(), None);
+}
+
+/// A device where Steam installed another game, which keeps its saves in a
+/// folder of its own, with `save` as the one it has: the device, the game's
+/// key and the save.
+fn with_another_game(root: &Path, store: &Logged, name: &str, only_backed_up: bool, save: Option<&str>) -> (Device, String, PathBuf) {
+    let d = Device::new(root, store, name);
+    let file = d.steam.root.join("steamapps").join("common").join("Other Game").join("save").join("slot1.sav");
+    if let Some(save) = save {
+        write(&file, save);
+    }
+    let choice = FoundChoice { saves: vec!["{install}/save/**".to_string()], ..Default::default() };
+    let game = steamcloud::add(&d.cfg(), ACCOUNT, OTHER, choice, only_backed_up).unwrap();
+    assert_eq!(game.backup_only(), only_backed_up);
+    (d, game.key, file)
+}
+
+/// A has come far in the game. B, which only backs it up, still has an old
+/// save, and nobody can tell what that went on from. It goes up beside A's,
+/// also when that takes another try, and replaces nothing before the user
+/// has seen both. What they pick on A is what B gets once it is synced.
+#[test]
+fn an_old_save_on_a_device_that_only_backs_up_replaces_nothing() {
+    let (_one, tmp, _) = bench();
+    for breaks_off in [false, true] {
+        let root = tmp.path().join(format!("breaks off {breaks_off}"));
+        let store = Logged::default();
+        let add = |name: &str, only_backed_up: bool, level: &str| with_another_game(&root, &store, name, only_backed_up, Some(level));
+        let sync_with = |d: &Device, key: &str, resolution: Resolution| {
+            let ctx = d.ctx();
+            sync::sync(&ctx, &ctx.game(key).unwrap(), resolution, Trigger::Passive).unwrap()
+        };
+        let sync = |d: &Device, key: &str| sync_with(d, key, Resolution::Auto);
+        // The versions of the game, whether each is a newest one, and what waits on `d`.
+        let line = |d: &Device, key: &str| {
+            let versions = d.ctx().cloud().unwrap().list_snapshots(key).unwrap();
+            let mut all: Vec<(String, bool)> = versions.into_iter().map(|v| (v.id, v.head)).collect();
+            all.sort();
+            (all, sync::pending_metas(key).len())
+        };
+
+        let (a, key, far) = add("A", false, "level 90");
+        let of_a = uploaded(sync(&a, &key));
+        let (b, _, old) = add("B", true, "level 1");
+        if breaks_off {
+            store.fail(nth(1, |r| r.starts_with("upload ")), Failure::Away);
+        }
+        let of_b = match sync(&b, &key) {
+            Outcome::Uploaded { id } if !breaks_off => id,
+            Outcome::Queued { id, .. } if breaks_off => id,
+            other => panic!("{other:?}"),
+        };
+        if breaks_off {
+            assert_eq!(line(&b, &key), (vec![(of_a.clone(), true)], 1));
+            assert!(matches!(sync(&b, &key), Outcome::UpToDate));
+        }
+        let both = (vec![(of_a.clone(), true), (of_b.clone(), true)], 0);
+        assert_eq!(line(&b, &key), both);
+
+        // Whenever each of them looks again.
+        for _ in 0..2 {
+            assert!(matches!(sync(&a, &key), Outcome::Conflict { cloud, older_app: None, .. } if cloud.id == of_b));
+            assert!(matches!(sync(&b, &key), Outcome::UpToDate));
+            assert_eq!((fs::read_to_string(&far).unwrap().as_str(), fs::read_to_string(&old).unwrap().as_str()), ("level 90", "level 1"));
+            assert_eq!((line(&a, &key), line(&b, &key)), (both.clone(), both.clone()));
+        }
+
+        // A third one with other saves. The user keeps A's over those: what B
+        // has wasn't shown, stays a newest version and is asked about next.
+        // C says that both of them are newer than what it has.
+        let (c, _, _) = add("C", true, "level 5");
+        let of_c = uploaded(sync(&c, &key));
+        assert!(matches!(sync(&a, &key), Outcome::Conflict { cloud, .. } if cloud.id == of_c));
+        let first = uploaded(sync_with(&a, &key, Resolution::UseLocal(None)));
+        let all = |newest: &[&String]| [&of_a, &of_b, &of_c, &first].map(|id| (id.clone(), newest.contains(&id))).to_vec();
+        assert_eq!(line(&a, &key), (all(&[&of_b, &first]), 0));
+        assert!(matches!(sync(&b, &key), Outcome::UpToDate));
+        assert!(matches!(sync(&c, &key), Outcome::Skipped { why: Skip::SteamCloud, cloud } if cloud.id == first));
+        assert!(matches!(sync(&a, &key), Outcome::Conflict { cloud, .. } if cloud.id == of_b));
+
+        // The user keeps A's again. Nothing is written on B until it is synced.
+        let kept = uploaded(sync_with(&a, &key, Resolution::UseLocal(None)));
+        assert!(matches!(sync(&b, &key), Outcome::Skipped { why: Skip::SteamCloud, cloud } if cloud.id == kept));
+        assert_eq!(fs::read_to_string(&old).unwrap(), "level 1");
+        config::update(|c| {
+            c.game_mut(&key).unwrap().store.as_mut().unwrap().mode = StoreMode::Managed;
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(sync(&b, &key), Outcome::Pulled { id, .. } if id == kept));
+        assert_eq!(fs::read_to_string(&old).unwrap(), "level 90");
+        assert!(matches!(sync(&a, &key), Outcome::UpToDate));
+        let mut line_now = all(&[]);
+        line_now.push((kept, true));
+        assert_eq!(line(&a, &key), (line_now, 0));
+    }
+
+    // Tower goes on from level 1, and Steam brings that to Laptop, which uploads it first.
+    // Handheld's user doesn't want it and keeps level 1: a copy of that is the newest version
+    // then. Tower doesn't bring it back, also where the level 1 it went on from waited, and
+    // is next to that copy by now.
+    for the_first_waits in [false, true] {
+        println!("--- the first waits {the_first_waits}");
+        let (root, store) = (tmp.path().join(format!("given up {the_first_waits}")), Logged::default());
+        let hand = synced(&root, &store, "Handheld");
+        hand.steam.save("slot1.sav", "level 1");
+        uploaded(hand.sync());
+        let [tower, laptop] = ["Tower", "Laptop"].map(|name| {
+            let d = Device::new(&root, &store, name);
+            d.add();
+            d.steam.save("slot1.sav", "level 1");
+            if name == "Tower" && the_first_waits {
+                d.waits(|d| d.play("level 1"));
+            } else {
+                assert!(matches!(d.sync(), Outcome::UpToDate));
+            }
+            d
+        });
+        tower.activate();
+        tower.played("level 2");
+        laptop.steam.save("slot1.sav", "level 2");
+        uploaded(laptop.sync());
+        assert!(matches!(hand.sync_as(Trigger::PreLaunch), Outcome::Conflict { .. }));
+        uploaded(hand.sync_with(Resolution::UseLocal(None)));
+        let of_tower = tower.sync();
+        assert!(matches!(&of_tower, Outcome::Skipped { why: Skip::SteamCloud, cloud } if cloud.device_name == "Handheld"), "{of_tower:?}");
+        assert!(queued().is_empty());
+        assert!(matches!(hand.sync_as(Trigger::PreLaunch), Outcome::UpToDate));
+        assert_eq!(hand.steam.read_save("slot1.sav").as_deref(), Some("level 1"));
+    }
+
+    // Steam brought S's level 2 to K, which goes on from it without the cloud. C has what K
+    // played there, by hand, and its user gives that up for level 2 and deletes what was
+    // kept of it. S brings level 2 once more: K's saves don't go over that unasked. They do
+    // where it was something else that C's user gave up.
+    for given_up in ["level 3", "another run"] {
+        println!("--- {given_up} was given up and deleted");
+        let (root, store) = (tmp.path().join(given_up), Logged::default());
+        let (s, k) = synced_and_kept(&root, &store);
+        uploaded(s.play("level 1"));
+        k.steam.save("slot1.sav", "level 1");
+        assert!(matches!(k.sync(), Outcome::UpToDate));
+        uploaded(s.play("level 2"));
+        k.steam.save("slot1.sav", "level 2");
+        k.activate();
+        k.played("level 3");
+
+        let c = synced(&root, &store, "Third");
+        c.steam.save("slot1.sav", given_up);
+        assert!(matches!(c.sync_as(Trigger::PreLaunch), Outcome::Conflict { .. }));
+        assert!(matches!(c.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { .. }));
+        let kept = c.versions().into_iter().find(|v| v.side).unwrap().id;
+        sync::delete_snapshot(&c.ctx(), &c.entry(), &kept).unwrap();
+        let once_more = || {
+            s.steam.save("slot1.sav", "level 2");
+            Ok(())
+        };
+        uploaded(sync::apply_external(&s.ctx(), &s.entry(), "a file", None, once_more).unwrap());
+        uploaded(k.sync());
+        let is_this = given_up == "level 3";
+        assert_eq!(s.versions().iter().filter(|v| v.head).count(), if is_this { 2 } else { 1 });
+        assert_eq!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Conflict { .. }), is_this);
+        assert_eq!(s.steam.read_save("slot1.sav").as_deref(), Some(if is_this { "level 2" } else { "level 3" }));
+    }
+}
+
+/// The page of a game that is only backed up here shows one of the cloud's
+/// newest versions: the one that goes on from these saves, or is them. What
+/// the user chooses there is done, though the other devices would be asked
+/// about another one. So it is with files that are missing here: they are
+/// written back, or given up.
+#[test]
+fn what_the_page_shows_can_be_chosen() {
+    let (_one, tmp, _) = bench();
+    let store = Logged::default();
+    // The game keeps saves in a folder of its own too.
+    let profile = |name: &str| tmp.path().join(format!("profile {name}"));
+    let [a, b, c] = ["A", "B", "C"].map(|name| {
+        let d = Device::new(tmp.path(), &store, name);
+        d.add();
+        write(&profile(name).join("profile.dat"), "the profile");
+        games::update_game(KEY, |g| {
+            g.saves.push("{profile}/**".into());
+            g.roots.insert("profile".into(), profile(name).to_string_lossy().into_owned());
+            Ok(())
+        })
+        .unwrap();
+        d
+    });
+    let page = |d: &Device| {
+        let page = sync::check(&d.ctx(), &d.entry());
+        (page.status, Seen { cloud: page.head.unwrap().id, local: page.local_hash.unwrap() })
+    };
+    let newest = |d: &Device| d.versions().into_iter().filter(|v| v.head).map(|v| v.id).collect::<Vec<_>>();
+
+    // B goes on from what A has, C from nothing that is in the cloud.
+    a.activate();
+    uploaded(a.play("a1"));
+    b.activate();
+    b.steam.save("slot1.sav", "a1");
+    let on = uploaded(b.play("b2"));
+    c.activate();
+    c.steam.save("slot1.sav", "c3");
+    let beside = uploaded(c.sync());
+    a.activate();
+    assert_eq!(newest(&a), [on.clone(), beside.clone()]);
+    let (status, shown) = page(&a);
+    assert_eq!((status, &shown.cloud), (Status::CloudNewer, &on));
+    assert!(matches!(a.sync_with(Resolution::UseCloud(Some(shown))), Outcome::Pulled { id, .. } if id == on));
+    assert_eq!((a.steam.read_save("slot1.sav").unwrap().as_str(), page(&a).0), ("b2", Status::Synced));
+
+    // One of the folders is gone.
+    let missing = || {
+        fs::remove_dir_all(profile("A")).unwrap();
+        let (status, shown) = page(&a);
+        assert_eq!((status, &shown.cloud), (Status::SavesMissing, &on));
+        Some(shown)
+    };
+    assert!(matches!(a.sync_with(Resolution::UseCloud(missing())), Outcome::Pulled { id, .. } if id == on));
+    assert!(profile("A").join("profile.dat").is_file());
+    assert_eq!(page(&a).0, Status::Synced);
+    let without = uploaded(a.sync_with(Resolution::UseLocal(missing())));
+    assert_eq!((page(&a).0, a.files_of(&without).len()), (Status::Synced, 1));
+    assert_eq!(newest(&a), [beside, without.clone()]);
+
+    // Chosen without saying which: what the page shows, and where that is what
+    // is here already, the other one.
+    c.activate();
+    c.steam.save("slot1.sav", "c5");
+    let beside = uploaded(c.sync());
+    b.activate();
+    assert_eq!((newest(&b), page(&b).1.cloud), (vec![without.clone(), beside], without.clone()));
+    assert!(matches!(b.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { id, .. } if id == without));
+    let last = uploaded(b.sync_with(Resolution::UseLocal(None)));
+    assert_eq!(newest(&b), [last]);
+}
+
+/// Two devices are played in turn, and each goes on with the other's saves. A
+/// third one that Ludonimbus syncs has the newest every time: nobody is asked,
+/// and nothing goes apart. Where Steam keeps the saves of both, and they sleep in the
+/// middle of a session, Steam may have put others in: the third one's user is asked once
+/// for each, and its saves stay until then.
+#[test]
+fn played_in_turn() {
+    let (_one, tmp, _) = bench();
+    /// How the saves get to the other one.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Comes {
+        /// Steam brings them once they are in the cloud.
+        WithSteam,
+        /// Steam brings them while they still wait for it.
+        WithSteamFirst,
+        /// A memory card with them moves over. Ludonimbus syncs both devices.
+        OnACard,
+    }
+    for (comes, asleep) in [Comes::WithSteam, Comes::WithSteamFirst, Comes::OnACard].into_iter().flat_map(|c| [(c, 0), (c, 3600)]) {
+        println!("--- {comes:?}, asleep for {asleep} s");
+        let (root, store) = (tmp.path().join(format!("{comes:?} {asleep}")), Logged::default());
+        let third = synced(&root, &store, "Third");
+        let two = ["One", "Two"].map(|name| match comes {
+            Comes::OnACard => synced(&root, &store, name),
+            Comes::WithSteam | Comes::WithSteamFirst => {
+                let d = Device::new(&root, &store, name);
+                d.add();
+                d
+            }
+        });
+        let third_has = |level: usize| {
+            if asleep > 0 && comes != Comes::OnACard && level > 1 {
+                let out = third.sync_as(Trigger::PreLaunch);
+                assert!(matches!(out, Outcome::Conflict { .. }), "level {level}: {out:?}");
+                assert_eq!(third.steam.read_save("slot1.sav"), Some(format!("level {}", level - 1)));
+                assert!(matches!(third.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { .. }));
+                assert_eq!(third.steam.read_save("slot1.sav"), Some(format!("level {level}")));
+                return;
+            }
+            assert!(matches!(third.sync_as(Trigger::PreLaunch), Outcome::Pulled { .. }), "level {level}");
+            assert_eq!(third.steam.read_save("slot1.sav"), Some(format!("level {level}")));
+            assert_eq!(third.versions().iter().filter(|v| v.head).count(), 1);
+        };
+        for level in 1..=10 {
+            let (d, other) = (&two[level % 2], &two[(level + 1) % 2]);
+            d.activate();
+            if comes == Comes::OnACard {
+                assert!(matches!(d.sync_as(Trigger::PreLaunch), Outcome::NothingToSave | Outcome::UpToDate));
+            }
+            let save = format!("level {level}");
+            let play = |d: &Device| {
+                d.played_asleep_for(&save, Duration::from_secs(asleep));
+                d.sync()
+            };
+            if comes == Comes::WithSteamFirst {
+                d.waits(play);
+                // It tells the others every few hours that Steam keeps its saves.
+                other.activate();
+                state::update(|s| s.device_seen_at = None).unwrap();
+                assert!(matches!(other.sync(), Outcome::UpToDate | Outcome::NothingToSave));
+            } else {
+                uploaded(play(d));
+            }
+            other.steam.save("slot1.sav", &save);
+            match level - usize::from(comes == Comes::WithSteamFirst) {
+                0 => {}
+                there => third_has(there),
+            }
+        }
+        if comes == Comes::WithSteamFirst {
+            assert!(matches!(two[0].sync(), Outcome::UpToDate));
+            third_has(10);
+        }
+    }
+}
+
+/// S and K by turns. Steam brings K what was played on S, and K is offline as its sessions
+/// end. Nobody is asked where K was awake. Where it slept nobody can tell whether Steam put in
+/// what somebody gave up for what was played on S: S is asked, once in every turn.
+#[test]
+fn asked_once_a_turn_where_the_device_slept_and_was_offline() {
+    let (_one, tmp, _) = bench();
+    for asleep in [0, 3600] {
+        println!("--- asleep for {asleep} s");
+        let (s, k) = synced_and_kept(&tmp.path().join(asleep.to_string()), &Logged::default());
+        uploaded(s.play("on S, before"));
+        k.steam.save("slot1.sav", "on S, before");
+        assert!(matches!(k.sync(), Outcome::UpToDate));
+        for turn in 1..=3 {
+            s.activate();
+            uploaded(s.play(&format!("on S, {turn}")));
+            k.activate();
+            k.steam.save("slot1.sav", &format!("on S, {turn}"));
+            for text in ["on K", "on K again"] {
+                k.waits(|k| {
+                    k.played_asleep_for(&format!("{text}, {turn}"), Duration::from_secs(asleep));
+                    k.sync()
+                });
+            }
+            assert!(matches!(k.sync(), Outcome::UpToDate));
+            let mut out = s.sync_as(Trigger::PreLaunch);
+            if asleep > 0 {
+                assert!(matches!(out, Outcome::Conflict { .. }), "{turn}: {out:?}");
+                assert_eq!(s.steam.read_save("slot1.sav").unwrap(), format!("on S, {turn}"));
+                out = s.sync_with(Resolution::UseCloud(None));
+            }
+            assert!(matches!(out, Outcome::Pulled { .. }), "{turn}: {out:?}");
+            assert_eq!(s.steam.read_save("slot1.sav").unwrap(), format!("on K again, {turn}"));
+        }
+    }
+}
+
+/// Steam brings K what was played on S (level 2), and into the session that K sleeps in just
+/// what the user of S gives up for that. What K leaves waits meanwhile. However little is
+/// left in the cloud of what was given up, S isn't gone over unasked.
+#[test]
+fn what_was_given_up_doesnt_come_back_with_what_waited() {
+    let (_one, tmp, _) = bench();
+    /// What is left of it.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Left {
+        Beside,
+        BesideUnreadable,
+        Deleted,
+        DeletedUnreadable,
+        Nothing,
+        /// 1.1.1 asked before the game started, and says that its own goes on from the other.
+        By111,
+    }
+    let all = [Left::Beside, Left::BesideUnreadable, Left::Deleted, Left::DeletedUnreadable, Left::Nothing, Left::By111];
+    let (broken, dir) = (b"{\"newer\": ", format!("games/{KEY}/saves/main"));
+    // `two`: K was awake in a session before that, which waits as well. `again`: the newest
+    // is K's own, and the game was removed there since and added again.
+    let mut wrong = Vec::new();
+    for (left, two, again) in all.into_iter().flat_map(|left| [(left, false, false), (left, true, false), (left, false, true)]) {
+        if left == Left::By111 && again {
+            continue;
+        }
+        println!("--- {left:?}, two wait {two}, added again {again}");
+        let (root, store) = (tmp.path().join(format!("{left:?} {two} {again}")), Logged::default());
+        let (s, k) = synced_and_kept(&root, &store);
+        let file = |id: &str| format!("{dir}/{id}.json");
+        let read = |id: &str| -> serde_json::Value { serde_json::from_slice(&store.inner.peek(&file(id)).unwrap()).unwrap() };
+        let write = |path: &str, text: &[u8]| {
+            store.inner.put(path, text);
+            store.inner.remove(&file("index")).unwrap();
+        };
+        uploaded(s.play("level 1"));
+        k.steam.save("slot1.sav", "level 1");
+        assert!(matches!(k.sync(), Outcome::UpToDate));
+        let newest = match left {
+            Left::By111 => {
+                let t = synced(&root, &store, "Third");
+                assert!(matches!(t.sync(), Outcome::Pulled { .. }));
+                let other = uploaded(t.play("level 3, on T"));
+                s.activate();
+                s.played("level 2");
+                assert!(matches!(s.sync(), Outcome::Conflict { .. }));
+                let own = uploaded(s.sync_with(Resolution::UseLocal(None)));
+                let (mut made, device) = (read(&own), s.cfg().device.id);
+                let count = made["vv"][&device].clone();
+                made.as_object_mut().unwrap().remove("info");
+                (made["parent"], made["vv"]) = (other.as_str().into(), read(&other)["vv"].clone());
+                made["vv"][&device] = count;
+                write(&file(&own), made.to_string().as_bytes());
+                for beside in s.versions().into_iter().filter(|v| v.side) {
+                    store.inner.remove(&file(&beside.id)).unwrap();
+                }
+                own
+            }
+            _ if again => {
+                let own = uploaded(k.play("level 2"));
+                assert!(matches!(s.sync(), Outcome::Pulled { .. }));
+                k.activate();
+                games::remove(KEY).unwrap();
+                k.add();
+                own
+            }
+            _ => {
+                s.activate();
+                uploaded(s.play("level 2"))
+            }
+        };
+        k.activate();
+        k.steam.save("slot1.sav", "level 2");
+        if two {
+            k.waits(|k| k.play("level 3, on K"));
+        }
+        k.waits(|k| {
+            k.played_asleep_for("level 4, on K", Duration::from_secs(3600));
+            k.sync()
+        });
+        if left != Left::By111 {
+            let before = s.versions();
+            s.steam.save("slot1.sav", "level 3, from Steam");
+            assert!(matches!(sync::restore(&s.ctx(), &s.entry(), &newest).unwrap(), Outcome::Pulled { .. }));
+            let given_up = s.versions().into_iter().find(|v| before.iter().all(|b| b.id != v.id)).unwrap();
+            assert!(given_up.side);
+            if [Left::Deleted, Left::DeletedUnreadable, Left::Nothing].contains(&left) {
+                sync::delete_snapshot(&s.ctx(), &s.entry(), &given_up.id).unwrap();
+            }
+            match left {
+                Left::BesideUnreadable => write(&file(&given_up.id), broken),
+                Left::DeletedUnreadable => store.inner.put(&v2::trash_path(&dir, &given_up.id), broken),
+                Left::Nothing => sync::purge_deleted(&s.ctx(), &s.entry(), &given_up.id).unwrap(),
+                Left::Beside | Left::Deleted | Left::By111 => {}
+            }
+        }
+        assert_eq!(k.sends_what_waits(), if two { 2 } else { 1 });
+        let out = s.sync_as(Trigger::PreLaunch);
+        // Of a device that had synced nothing it goes beside the history instead.
+        let right = if again { matches!(out, Outcome::UpToDate) } else { matches!(out, Outcome::Conflict { .. }) };
+        if !right || s.steam.read_save("slot1.sav").unwrap() != "level 2" {
+            wrong.push((left, two, again, out));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The game was removed on K, which leaves its saves to Steam, and added again. K sleeps in the
+/// next sessions and is offline as they end. Nobody can tell what they go on from: each goes
+/// beside the history and stays there, and nobody is asked. What K has is the newest once it
+/// ends a session online, and S is asked about that once.
+#[test]
+fn what_waited_since_the_game_was_added_again_stays_beside_the_history() {
+    let (_one, tmp, _) = bench();
+    for next in ["level 4", "level 5"] {
+        println!("--- {next} as it is online again");
+        let (s, k) = synced_and_kept(&tmp.path().join(next), &Logged::default());
+        uploaded(k.play("level 1"));
+        assert!(matches!(s.sync(), Outcome::Pulled { .. }));
+        k.activate();
+        games::remove(KEY).unwrap();
+        k.add();
+        let waited = ["level 2", "level 3", "level 4"].map(|level| {
+            let id = k.waits(|k| {
+                k.played_asleep_for(level, Duration::from_secs(3600));
+                k.sync()
+            });
+            assert_eq!(k.sends_what_waits(), 1);
+            assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::UpToDate), "{level}");
+            assert_eq!(s.steam.read_save("slot1.sav").unwrap(), "level 1");
+            (id, level)
+        });
+
+        k.activate();
+        let newest = uploaded(k.play(next));
+        assert_eq!(head(&s).id, newest);
+        assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Conflict { .. }));
+        assert!(matches!(s.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { .. }));
+        assert_eq!(s.steam.read_save("slot1.sav").unwrap(), next);
+        assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::UpToDate));
+
+        // None of them is lost.
+        for (id, level) in &waited {
+            assert!(s.versions().iter().any(|v| v.id == *id && v.side), "{level}");
+            sync::restore(&s.ctx(), &s.entry(), id).unwrap();
+            assert_eq!(s.steam.read_save("slot1.sav").unwrap(), *level);
+        }
+    }
+}
+
+/// K leaves its saves to Steam and sleeps in the middle of a session. Steam may have
+/// brought other ones meanwhile, for the game to go on with.
+#[test]
+fn a_device_that_slept_in_the_middle_of_a_session() {
+    let (_one, tmp, _) = bench();
+    // S and K have level 1. K hears of the level 2 that was played on T since, and Steam
+    // hasn't brought that yet. It can only bring what `another` device leaves to it.
+    let begins = |root: &Path, store: &Logged, another: bool| {
+        let (s, k) = synced_and_kept(root, store);
+        let t = synced(root, store, "Third");
+        s.steam.save("slot1.sav", "level 1");
+        let first = uploaded(s.sync());
+        assert!(matches!(t.sync(), Outcome::Pulled { .. }));
+        if another {
+            let d = Device::new(root, store, "Another");
+            d.add();
+            d.steam.save("slot1.sav", "level 1");
+            assert!(matches!(d.sync(), Outcome::UpToDate));
+        }
+        k.steam.save("slot1.sav", "level 1");
+        assert!(matches!(k.sync(), Outcome::UpToDate));
+        uploaded(t.play("level 2, on T"));
+        assert!(matches!(k.sync(), Outcome::Skipped { why: Skip::SteamCloud, .. }));
+        (s, k, first)
+    };
+
+    // What K left still goes on from what was there as it began, so nobody is asked for
+    // that alone. But the newest version may be in it. Where a user has given that up for
+    // the saves that K went on from, K doesn't bring it back unasked. While K is awake
+    // Steam brings nothing into a session: it isn't in there then, as K knew of it before.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Goes {
+        /// K's version goes up at once.
+        AtOnce,
+        /// It waits.
+        Waits,
+        /// Another one waits, of a session that K was awake for.
+        AfterOneThatWaits,
+    }
+    for (slept, another, goes) in [
+        (false, true, Goes::AtOnce),
+        (false, true, Goes::Waits),
+        (false, true, Goes::AfterOneThatWaits),
+        (true, true, Goes::AtOnce),
+        (true, true, Goes::Waits),
+        (true, true, Goes::AfterOneThatWaits),
+        (true, false, Goes::AtOnce),
+        // While it waits nobody knows what else Steam brought: a device may have no record yet.
+        (true, false, Goes::Waits),
+    ] {
+        println!("--- slept {slept}, another device {another}, goes {goes:?}");
+        let (root, store) = (tmp.path().join(format!("{slept} {another} {goes:?}")), Logged::default());
+        let asleep = Duration::from_secs(if slept { 3600 } else { 0 });
+        let (s, k, first) = begins(&root, &store, another);
+
+        if goes != Goes::AtOnce {
+            k.waits(|k| {
+                k.played_asleep_for("level 3, on K", if goes == Goes::Waits { asleep } else { Duration::ZERO });
+                k.sync()
+            });
+        }
+        assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Pulled { .. }));
+        uploaded(sync::restore(&s.ctx(), &s.entry(), &first).unwrap());
+        k.activate();
+        if goes != Goes::Waits {
+            k.played_asleep_for("level 4, on K", asleep);
+        }
+        let synced = k.sync();
+        assert_eq!(matches!(synced, Outcome::UpToDate), goes == Goes::Waits, "{synced:?}");
+        assert_eq!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Conflict { .. }), slept && (another || goes == Goes::Waits));
+    }
+
+    // K's user gives up what another device played, and what was played on K after
+    // that: level 1 is here again. To Steam it is what it brought there last, so it
+    // may still put the other's in while K sleeps, though K had known of it before it
+    // was played here. What K leaves then doesn't go over that choice unasked.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Back {
+        Restored,
+        /// What that makes current has to wait.
+        RestoredLate,
+        FromAFile,
+        /// The user of S goes back, and K's takes that.
+        TookTheClouds,
+    }
+    // Whether K is looked at between that and the next session.
+    let ways = [
+        (Back::Restored, true, true),
+        (Back::Restored, false, true),
+        (Back::Restored, true, false),
+        (Back::RestoredLate, true, true),
+        (Back::RestoredLate, false, true),
+        (Back::FromAFile, false, true),
+        (Back::TookTheClouds, true, true),
+        (Back::TookTheClouds, true, false),
+    ];
+    for (way, looked, slept) in ways {
+        println!("--- {way:?}, looked at {looked}, slept {slept}");
+        let (root, store) = (tmp.path().join(format!("{way:?} {looked} {slept}")), Logged::default());
+        let (s, k, first) = begins(&root, &store, true);
+        k.activate();
+        uploaded(k.play("level 2, on K"));
+
+        let restore = |d: &Device| sync::restore(&d.ctx(), &d.entry(), &first).unwrap();
+        match way {
+            Back::Restored => drop(uploaded(restore(&k))),
+            Back::RestoredLate => {
+                store.fail(nth(1, |r| r.starts_with("upload ")), Failure::Away);
+                assert!(matches!(restore(&k), Outcome::Queued { .. }));
+            }
+            Back::FromAFile => {
+                let game = k.entry();
+                let from_a_file = || {
+                    k.steam.save("slot1.sav", "level 1");
+                    Ok(())
+                };
+                uploaded(sync::apply_external(&k.ctx(), &game, "a file", None, from_a_file).unwrap());
+            }
+            Back::TookTheClouds => {
+                uploaded(restore(&s));
+                assert!(matches!(k.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { .. }));
+            }
+        }
+        assert_eq!(k.steam.read_save("slot1.sav").as_deref(), Some("level 1"));
+        if looked {
+            assert!(matches!(k.sync(), Outcome::UpToDate));
+        }
+        let asleep = Duration::from_secs(if slept { 3600 } else { 0 });
+        k.activate();
+        k.played_asleep_for("level 3", asleep);
+        uploaded(k.sync());
+        assert_eq!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Conflict { .. }), slept);
+        // They are asked once for each session that K slept in.
+        if slept {
+            assert!(matches!(s.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { .. }));
+            assert!(matches!(k.sync(), Outcome::UpToDate));
+        }
+        k.activate();
+        k.played_asleep_for("level 4", asleep);
+        uploaded(k.sync());
+        assert_eq!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Conflict { .. }), slept);
+        assert_eq!(s.steam.read_save("slot1.sav").as_deref(), Some(if slept { "level 3" } else { "level 4" }));
+    }
+
+    // A device that is new to the game uploads in its first session, sleeps, and
+    // goes on. What it leaves goes on from that upload, which nobody chose over
+    // anything: nobody is asked. Nor when the session after that begins with it.
+    let store = Logged::default();
+    let (s, k) = synced_and_kept(&tmp.path().join("new"), &store);
+    uploaded(s.play("level 1"));
+    k.steam.save("slot1.sav", "level 1");
+    k.activate();
+    let mut sitting = Sitting::new(chrono::Utc::now());
+    sync::note_start(&k.entry(), sitting.since);
+    k.steam.save("slot1.sav", "level 2");
+    let done_writing = Terms { quiet: Duration::ZERO, largest: u64::MAX };
+    assert_eq!(sync::checkpoint(&k.ctx(), &k.entry(), done_writing, None).unwrap().kept, Kept::Uploaded);
+    k.steam.save("slot1.sav", "level 3");
+    sitting.slept(Duration::from_secs(3600));
+    sync::note_end(&k.entry(), &sitting);
+    for level in [3, 4] {
+        if level == 4 {
+            k.activate();
+            k.played_asleep_for("level 4", Duration::from_secs(3600));
+        }
+        uploaded(k.sync());
+        assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Pulled { .. }), "level {level}");
+    }
 }
 
 /// Where the saves are when nothing else knows: the files Steam notes it

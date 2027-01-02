@@ -29,9 +29,9 @@ import { steamable } from "../components/gameTags";
 import { cmpOf, ConvertChip, Delta, DeviceChip, learnDeviceKinds, Pill, PlatformMark, PlayDelta, playedOf, SaveCard, SaveCompare, Side, Stat, When } from "../components/kit";
 import { Badge, Icon, Spinner, useUi } from "../components/ui";
 import { useUpdates } from "../components/updates";
-import { bytes, dateTime, duration, outcomeText, statusInfo } from "../format";
+import { bytes, conflictWords, dateTime, duration, outcomeText, statusInfo } from "../format";
 import { currentLang, msg, useT } from "../i18n";
-import { sceneIs } from "../scene";
+import { scene, sceneIs } from "../scene";
 import { notBackedUp } from "../syncRule";
 import { useTauriEvent } from "../useTauriEvent";
 import { useWindowVisible } from "../useWindowVisible";
@@ -84,10 +84,17 @@ function Shell({ onDesktop }: { onDesktop: () => void }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Browser preview: ?handheld&scene=handheld-game opens a game with saves from elsewhere
-  // (handheld-unplaced: whose saves have no folder here yet), handheld-cloud the cloud's
+  // (handheld-unplaced: whose saves have no folder here yet), handheld-conflict one with
+  // two saves to choose between (and its kinds, mock.ts), handheld-cloud the cloud's
   // options (docs screenshots); handheld-guide the guide (below).
   const [screen, setScreen] = useState<Screen>(() =>
-    sceneIs("handheld-game", "handheld-unplaced") ? { name: "game", key: "celeste", from: "library" } : sceneIs("handheld-cloud") ? { name: "cloud" } : { name: "library" },
+    sceneIs("handheld-game", "handheld-unplaced")
+      ? { name: "game", key: "celeste", from: "library" }
+      : scene()?.startsWith("handheld-conflict")
+        ? { name: "game", key: "bloodborne-lantern", from: "library" }
+        : sceneIs("handheld-cloud")
+          ? { name: "cloud" }
+          : { name: "library" },
   );
 
   const reload = useCallback(async () => {
@@ -630,6 +637,7 @@ function Game({
   // How the game stands, looked at when the screen opens and after each action: what a choice is made from.
   const [check, setCheck] = useState<StatusReport | null>(game?.lastCheck ?? null);
   const conflict = !!game?.conflict || check?.status === "conflict";
+  const noneHere = check?.localFiles === 0;
   const newer = newerGone ? undefined : sources?.newer;
   // Who it syncs with (switched in its settings).
   const links = useGameSync({ overview, current: gameKey, disabled: !!game?.running, onChanged, onOpen, onConvert: () => undefined });
@@ -943,55 +951,70 @@ function Game({
               </div>
             )}
             {game && conflict && (
-              // Both changed: the two saves with the same facts, as on the desktop; each choice carries them.
+              // The saves differ, and why: the two with the same facts, as on the desktop; each choice carries them.
               <div className="hh-banner warn">
                 <p>
-                  <b>{t.game.conflictTitle}</b>
+                  <b>{conflictWords(check).title}</b>
                 </p>
+                {check?.olderApp && (
+                  <>
+                    <p>{t.game.unsure.older(check.olderApp)}</p>
+                    <p className="muted">{t.game.unsure.olderHint}</p>
+                  </>
+                )}
+                {conflictWords(check).why && <p className="muted">{conflictWords(check).why}</p>}
                 {check?.head && (
                   <SaveCompare
-                    arrow={false}
+                    arrow={noneHere}
                     there={{
                       ...snapSide(t.game.cloudSide, check.head, null, marks, overview.deviceId),
                       byPlace: true,
                       newer: !!check.localAt && Date.parse(check.head.createdAt) > Date.parse(check.localAt),
                       plain: true,
                     }}
-                    here={{
-                      name: t.game.localSide,
-                      byPlace: true,
-                      mark: marks[sources?.herePlatform ?? ""],
-                      device: overview.deviceName,
-                      mine: true,
-                      at: check.localAt ?? null,
-                      playtime: game.playtime.totalSecs || null,
-                      size: check.localSize,
-                      files: check.localFiles,
-                      newer: !!check.localAt && Date.parse(check.head.createdAt) <= Date.parse(check.localAt),
-                      plain: true,
-                    }}
+                    here={
+                      noneHere
+                        ? { name: t.game.localSide, byPlace: true, empty: true, emptyText: t.kit.noSavesHere }
+                        : {
+                            name: t.game.localSide,
+                            byPlace: true,
+                            mark: marks[sources?.herePlatform ?? ""],
+                            device: overview.deviceName,
+                            mine: true,
+                            at: check.localAt ?? null,
+                            playtime: game.playtime.totalSecs || null,
+                            size: check.localSize,
+                            files: check.localFiles,
+                            newer: !!check.localAt && Date.parse(check.head.createdAt) <= Date.parse(check.localAt),
+                            plain: true,
+                          }
+                    }
                   />
                 )}
                 {/* What matters for writing the cloud's saves here, said before the choice. */}
-                {game.xboxContainers && <p className="muted">{t.saves.xboxNote}</p>}
+                {game.xboxContainers && <p className="muted">{noneHere ? t.saves.xboxNoteNone : t.saves.xboxNote}</p>}
                 {check?.tooNew && <p className="muted">{t.saves.tooNew(check.tooNew)}</p>}
                 {game.store && game.store.mode !== "managed" && <p className="muted">{t.steamCloud.restoreNote}</p>}
                 <div className="hh-row">
                   <button data-nav data-autofocus onClick={() => sync("cloud")} disabled={busy || game.running || !check?.head}>
                     {h.useCloud}
                   </button>
-                  <button data-nav onClick={() => sync("local")} disabled={busy || game.running || !check?.head}>
-                    {h.useLocal}
-                  </button>
+                  {!noneHere && (
+                    <button data-nav onClick={() => sync("local")} disabled={busy || game.running || !check?.head}>
+                      {h.useLocal}
+                    </button>
+                  )}
                 </div>
                 <p className="hh-caption">
                   <Icon name="shield" size={20} />
-                  {h.useCloud}: {t.game.useCloudNote}
+                  {h.useCloud}: {noneHere ? t.game.apart.noneNote : t.game.useCloudNote}
                 </p>
-                <p className="hh-caption">
-                  <Icon name="shield" size={20} />
-                  {h.useLocal}: {t.game.useLocalNote}
-                </p>
+                {!noneHere && (
+                  <p className="hh-caption">
+                    <Icon name="shield" size={20} />
+                    {h.useLocal}: {t.game.useLocalNote}
+                  </p>
+                )}
               </div>
             )}
             {game && !conflict && check?.status === "savesMissing" && check.localFiles > 0 && check.head && (

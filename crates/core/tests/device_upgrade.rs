@@ -227,9 +227,12 @@ fn files_of(key: &str, id: &str, scratch: &Path) -> Value {
 #[test]
 fn a_device_from_an_older_release() {
     // A conflict 0.6 noted was between the saves here and one version in
-    // the cloud: the saves here are one of its sides.
-    let from_0_6 = vec![("/games/duel-game/conflict/localIsCandidate".to_string(), json!(true))];
-    for (sample, version, new_in_state) in [("device-0.6", 1, from_0_6), ("device-1.1", 2, vec![])] {
+    // the cloud: the saves here are one of its sides. Neither said who had
+    // changed their saves.
+    let of_the_conflict = |what: &str, is: Value| (format!("/games/duel-game/conflict/{what}"), is);
+    let from_1_1 = vec![of_the_conflict("whoChanged", json!("unknown"))];
+    let from_0_6 = vec![of_the_conflict("localIsCandidate", json!(true)), from_1_1[0].clone()];
+    for (sample, version, new_in_state) in [("device-0.6", 1, from_0_6), ("device-1.1", 2, from_1_1)] {
         let dev = Device::set_up(sample);
         settings_are_kept(&dev, version);
         state_is_kept(&dev, new_in_state);

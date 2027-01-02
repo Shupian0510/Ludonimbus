@@ -10,14 +10,16 @@
 //!   such, with the reason, never as "nothing to do".
 //! - "Current" is the version whose content the saves here have, nothing
 //!   else.
+//! - Saves the user keeps are the newest from then on, and those of an older
+//!   version just as well.
 //!
 //! One test, because the data directory is chosen through an environment
 //! variable.
 
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::snapshot::Trigger;
-use ludonimbus_core::state;
 use ludonimbus_core::sync::{self, Ctx, LineKind, Outcome, Resolution, Seen, Skip, Status, StatusReport};
+use ludonimbus_core::{games, pause, state};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -107,6 +109,25 @@ impl Device {
     fn versions(&self) -> usize {
         self.ctx().cloud().unwrap().list_snapshots(&self.key).unwrap().len()
     }
+
+    /// The newest versions of the line, oldest first.
+    fn newest(&self) -> Vec<String> {
+        let list = self.ctx().cloud().unwrap().list_snapshots(&self.key).unwrap();
+        list.into_iter().filter(|s| s.head).map(|s| s.id).collect()
+    }
+
+    /// The game is taken out of the library and added again: nothing is known
+    /// here of what was synced last.
+    fn add_again(&self) {
+        let game = self.ctx().game(&self.key).unwrap();
+        games::remove(&self.key).unwrap();
+        config::update(|c| {
+            c.games.push(game);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(state::game(&self.key).last_synced_id, None);
+    }
 }
 
 fn uploaded(o: Outcome) -> String {
@@ -145,6 +166,7 @@ fn what_is_shown_is_what_runs() {
     choices_turned_back_when_anything_changed(tmp.path());
     syncs_say_what_they_left_in_the_cloud(tmp.path());
     current_is_what_the_saves_here_are(tmp.path());
+    an_older_version_that_is_kept_is_the_newest(tmp.path());
 }
 
 /// The end-to-end case: device A opens the conflict, device B uploads a
@@ -350,4 +372,61 @@ fn current_is_what_the_saves_here_are(root: &Path) {
 
     // Making a version current reaches whoever follows the line.
     assert_eq!(sync::line_kind(&ctx.cfg, &ctx.game("tale").unwrap()), LineKind::Shared);
+}
+
+/// A has the saves of an older version (they were put back) and doesn't know
+/// what it synced last, while two versions are newest. The user keeps the ones
+/// here, first against B's version, then against A's own. They are the newest
+/// from then on and nothing is asked again, as after a restore of that version.
+/// The same goes for saves the user puts here from elsewhere.
+fn an_older_version_that_is_kept_is_the_newest(root: &Path) {
+    let cloud = root.join("cloud-older");
+    fs::create_dir_all(&cloud).unwrap();
+    let a = Device::new(root, &cloud, "O-A", "tale");
+    let b = Device::new(root, &cloud, "O-B", "tale");
+    a.write("v1");
+    let v1 = uploaded(a.sync(Trigger::AutoExit));
+    pulled(b.sync(Trigger::PreLaunch));
+    // Both played, B while its syncing was paused.
+    b.activate();
+    pause::pause().unwrap();
+    b.write("b2");
+    assert!(matches!(b.sync(Trigger::AutoExit), Outcome::Queued { .. }));
+    a.write("a2");
+    let a2 = uploaded(a.sync(Trigger::AutoExit));
+    b.activate();
+    pause::resume().unwrap();
+    assert!(matches!(b.sync(Trigger::AutoExit), Outcome::Conflict { cloud, .. } if cloud.id == a2));
+
+    a.add_again();
+    a.write("v1");
+    let mut kept = v1;
+    for left in [2, 1] {
+        assert!(matches!(a.sync(Trigger::PreLaunch), Outcome::Conflict { .. }));
+        let card = a.check();
+        assert_eq!((card.status, a.newest().len()), (Status::Conflict, 2));
+        let shown = Device::seen(&card);
+        let id = uploaded(a.keep_local(shown.clone()));
+        let newest = a.newest();
+        assert!(newest.contains(&id) && !newest.contains(&shown.cloud), "{left} to answer: {newest:?}");
+        kept = id;
+    }
+    assert_eq!((a.check().status, a.newest()), (Status::Synced, vec![kept.clone()]));
+    assert!(matches!(a.sync(Trigger::PreLaunch), Outcome::UpToDate));
+    // B's saves are the ones that were given up for them.
+    assert_eq!(pulled(b.sync(Trigger::PreLaunch)), kept);
+    assert_eq!(b.read(), "v1");
+
+    b.write("b3");
+    uploaded(b.sync(Trigger::AutoExit));
+    a.add_again();
+    let ctx = a.ctx();
+    let put_back = sync::apply_external(&ctx, &ctx.game("tale").unwrap(), "from a file", None, || {
+        a.write("v1");
+        Ok(())
+    });
+    let put_back = uploaded(put_back.unwrap());
+    assert_eq!((a.check().status, a.newest()), (Status::Synced, vec![put_back.clone()]));
+    assert_eq!(pulled(b.sync(Trigger::PreLaunch)), put_back);
+    assert_eq!(b.read(), "v1");
 }

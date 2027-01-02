@@ -251,6 +251,8 @@ fn sync_on_layout_2() {
     requests(root);
     offline_fork(root);
     from_06(root);
+    rested_on_a_version_of_06(root);
+    kept_before_the_upgrade(root);
     managing_versions(root);
     own_lines(root);
     from_another_line(root);
@@ -584,6 +586,111 @@ fn from_06(root: &Path) {
     assert_eq!(status(), Status::Synced);
 }
 
+/// A device last synced what 0.6 had made, and then nobody used it for long. By now
+/// that version is deleted, and so is the one that names it. The newest one was played
+/// on from there: the device gets it, and nobody is asked.
+fn rested_on_a_version_of_06(root: &Path) {
+    let cloud = root.join("rested-cloud");
+    fs::create_dir_all(&cloud).unwrap();
+    let folder = || CloudConfig::LocalFolder { path: cloud.clone() };
+    let desk = Device::new(root, "RESTED-DESK", folder());
+    desk.write("s1");
+    let (s1, zip) = snapshot_06(None, ("d-old", "OLD-PC"));
+    let repo = Repo::new(LocalFolder::new(cloud.clone()));
+    repo.upload(&s1, &zip).unwrap();
+    repo.put_game(&CloudGame::from(&Ctx::load().unwrap().game(KEY).unwrap())).unwrap();
+
+    let deck = Device::new(root, "RESTED-DECK", folder());
+    assert_eq!(pulled(run(Trigger::Manual)), s1.id);
+    desk.activate();
+    assert!(matches!(run(Trigger::Manual), Outcome::UpToDate));
+    desk.write("p1");
+    let p1 = uploaded(run(Trigger::AutoExit));
+    desk.write("p2");
+    let p2 = uploaded(run(Trigger::AutoExit));
+    let ctx = Ctx::load().unwrap();
+    sync::delete_snapshots(&ctx, &ctx.game(KEY).unwrap(), &[s1.id, p1]).unwrap();
+    assert_eq!(ids(&versions()), vec![p2.clone()]);
+
+    deck.activate();
+    assert_eq!(status(), Status::CloudNewer);
+    assert_eq!(pulled(run(Trigger::PreLaunch)), p2);
+    assert_eq!(deck.read(), "p2");
+}
+
+/// Another device is still on 0.6, and nobody has upgraded the cloud yet. What was
+/// played here waits for that, and so does that its user keeps it over theirs before
+/// playing on: twice the same saves. After the game both go up, and the user isn't
+/// asked about those again. When they went back meanwhile to what was played on from
+/// here, each decided something without knowing of the other: the user is asked. And
+/// when they played on instead and the user takes that, it goes over what waits as
+/// well. The cloud has the saves here already by then: nothing upgrades it before the
+/// game, to put them away.
+fn kept_before_the_upgrade(root: &Path) {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum They {
+        DoNothing,
+        GoBack,
+        PlayOn,
+    }
+    for they in [They::DoNothing, They::GoBack, They::PlayOn] {
+        let name = format!("KEPT-{they:?}");
+        let cloud = root.join(format!("cloud-{name}"));
+        fs::create_dir_all(&cloud).unwrap();
+        let at = || CloudConfig::LocalFolder { path: cloud.clone() };
+        let d = Device::new(root, &name, at());
+        let repo = Repo::new(LocalFolder::new(cloud.clone()));
+        let they_upload = |text: &str, on: Option<&str>| {
+            let here = d.read();
+            d.write(text);
+            let (theirs, zip) = snapshot_06(on.map(String::from), ("d-old", "OLD-PC"));
+            repo.upload(&theirs, &zip).unwrap();
+            if here.is_empty() {
+                fs::remove_dir_all(d.game.join("save")).unwrap();
+            } else {
+                d.write(&here);
+            }
+            theirs.id
+        };
+        let waiting = || state::game(KEY).pending.len();
+        let keeps = |trigger| sync_with(&Ctx::load().unwrap(), Resolution::UseLocal(None), trigger);
+        let takes_theirs = |trigger| sync_with(&Ctx::load().unwrap(), Resolution::UseCloud(None), trigger);
+
+        let first = they_upload("theirs 1", None);
+        repo.put_game(&CloudGame::from(&Ctx::load().unwrap().game(KEY).unwrap())).unwrap();
+        assert_eq!(pulled(run(Trigger::PreLaunch)), first);
+        d.write("played here");
+        queued(run(Trigger::PreLaunch));
+        let second = they_upload("theirs 2", Some(&first));
+        assert_eq!(conflict(run(Trigger::PreLaunch)).id, second);
+        queued(keeps(Trigger::PreLaunch));
+        assert!(waiting() == 2 && !cloud.join("format.json").exists());
+
+        match they {
+            They::DoNothing => assert!(matches!(run(Trigger::PreLaunch), Outcome::UpToDate)),
+            They::GoBack => {
+                let third = they_upload("theirs 1", Some(&second));
+                assert_eq!(conflict(run(Trigger::AutoExit)).id, third);
+                assert_eq!((waiting(), heads().len()), (0, 2));
+                uploaded(keeps(Trigger::SyncNow));
+            }
+            They::PlayOn => {
+                d.write("theirs 1");
+                let third = they_upload("theirs 3", Some(&second));
+                assert_eq!(conflict(run(Trigger::PreLaunch)).id, third);
+                assert_eq!(pulled(takes_theirs(Trigger::PreLaunch)), third);
+                assert_eq!(waiting(), 3);
+            }
+        }
+        assert!(matches!(run(Trigger::AutoExit), Outcome::UpToDate));
+        assert!(cloud.join("format.json").exists());
+        assert_eq!((waiting(), heads().len()), (0, 1));
+        let another = Device::new(root, &format!("{name}-2"), at());
+        pulled(run(Trigger::PreLaunch));
+        assert_eq!(another.read(), if they == They::PlayOn { "theirs 3" } else { "played here" });
+    }
+}
+
 /// Keeping, deleting, putting back and exporting versions.
 fn managing_versions(root: &Path) {
     let cloud = root.join("manage-cloud");
@@ -782,6 +889,9 @@ fn own_lines(root: &Path) {
     assert_eq!(chosen().as_deref(), Some("main"));
     assert_eq!(kid.read(), "k3");
     assert_eq!(status(), Status::Conflict);
+    // What went up to the other line didn't go up here.
+    let here = state::game(KEY);
+    assert_eq!((here.last_synced_id.as_deref(), here.went_up(), here.counter > 0), (None, 0, true));
     assert_eq!(pulled(sync_with(&Ctx::load().unwrap(), Resolution::UseCloud(None), Trigger::Manual)), d2);
     assert_eq!(kid.read(), "d2");
     let list = versions();

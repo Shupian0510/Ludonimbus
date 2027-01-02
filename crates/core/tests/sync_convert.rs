@@ -628,9 +628,12 @@ fn the_switch_version_comes_to_the_pc(root: &Path) {
     assert_eq!(nx.switches(), [off("pc")]);
     assert!(!nx.home.join("converted").join(&nx.key).exists(), "nothing is kept for a conversion that is off");
 
-    // On again, from the PC this time: it comes to Eden's line, which went
-    // on from what the PC has, so there is nothing to ask.
-    pulled(pc.turn("emu:eden", true).unwrap());
+    // On again, from the PC this time: it comes to Eden's line, where it has
+    // synced nothing yet, with other saves than the newest there. Once asked, it
+    // has those.
+    asked(pc.turn("emu:eden", true).unwrap());
+    assert_eq!(pc.farm("Farm_2").as_deref(), Some("summer 1"));
+    pulled(pc.sync_as(Resolution::UseCloud(None)));
     let codec = Codec::Convert { line: "stardew-switch".into(), own: "stardew-pc".into() };
     assert_eq!(pc.entry().bind, vec![Bind { codec, ..Bind::some(NX, PC, "*/*") }]);
     assert_eq!((pc.line(), pc.farm("Farm_2").as_deref()), (nx.line(), Some("summer 2")));

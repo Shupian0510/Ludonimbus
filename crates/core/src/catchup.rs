@@ -91,6 +91,22 @@ pub fn runner_sitting(key: &str) -> Option<Sitting> {
     }
 }
 
+/// The session of the game that began at `since`, when a wrapper runs it and
+/// said so only a moment ago ([`MARKER_EVERY`]). A process with its number
+/// isn't enough here: the number may be another program's by now, and inside
+/// Flatpak it says nothing.
+pub(crate) fn wrapper_watches(key: &str, since: DateTime<Utc>) -> Option<Sitting> {
+    watches_at(&marker_file(key), since)
+}
+
+fn watches_at(marker: &Path, since: DateTime<Utc>) -> Option<Sitting> {
+    let lately = |t: DateTime<Utc>| Utc::now() - t < chrono::Duration::from_std(MARKER_EVERY * 3).unwrap_or_default();
+    match read_marker(marker) {
+        Marker::Read { pid, sitting, alive: Some(alive), .. } => sitting.filter(|s| s.since == since && lately(alive) && wrapper_alive(pid)),
+        _ => None,
+    }
+}
+
 /// Process names that mean "this game is running": its `waitFor` and its
 /// program (not the Xbox app's launch helper, which every Xbox game shares).
 pub fn watch_names(g: &crate::config::GameEntry) -> Vec<String> {
@@ -346,6 +362,28 @@ mod tests {
         let old = std::time::SystemTime::now() - Duration::from_secs(120);
         std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
         assert!(matches!(wrapper_at(&path), Wrapper::Gone { sitting: None, .. }));
+    }
+
+    #[test]
+    fn only_a_wrapper_that_spoke_lately_watches_its_own_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("celeste.json");
+        let since = Utc::now() - chrono::Duration::hours(2);
+        assert!(watches_at(&path, since).is_none());
+        let slept = Sitting { since, asleep: chrono::Duration::minutes(90) };
+        write_marker(&path, "playing", Some(&slept)).unwrap();
+        assert_eq!(watches_at(&path, since), Some(slept));
+        assert!(watches_at(&path, since - chrono::Duration::hours(3)).is_none());
+        // Terminated: no process has its number any more, or another program does.
+        let marker = |pid: u32, quiet: i64| {
+            let alive = Utc::now() - chrono::Duration::seconds(quiet);
+            let text = serde_json::json!({ "pid": pid, "phase": "playing", "startedAt": since, "asleepSecs": 0, "aliveAt": alive });
+            std::fs::write(&path, text.to_string()).unwrap();
+            watches_at(&path, since).is_some()
+        };
+        assert!(!marker(4_000_000_000, 0));
+        assert!(marker(std::process::id(), 90));
+        assert!(!marker(std::process::id(), 600));
     }
 
     #[test]

@@ -408,7 +408,7 @@ export function SaveCard({ side, made }: { side: Side; made?: boolean }) {
 /**
  * Two saves side by side: the one offered on the left, the one here on the
  * right, an arrow between when one goes to the other, or a neutral diverge
- * emblem when both sides changed (conflict). Versions that sync with each
+ * emblem when the user has two to weigh (conflict). Versions that sync with each
  * other share one history, so the two can be of different ones, on one
  * device even: a side named by its place says which then.
  */

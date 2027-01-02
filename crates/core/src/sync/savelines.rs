@@ -3,7 +3,7 @@
 //! ([`other_saves`]), taking one of those as the progress here
 //! ([`take_from`]), and following another line ([`use_line`]).
 
-use super::carry::{carrying_from, with_carried};
+use super::carry::{carrying_from, local_here, with_carried};
 use super::gate::Gate;
 use super::housekeeping::{best_effort_housekeeping, tell_base};
 use super::incomplete::{incomplete_error, note_missing};
@@ -12,8 +12,9 @@ use super::publish::{flush, ready_to_write};
 use super::queue::{queued, Played, Shot};
 use super::run::{fresh, sync};
 use super::session::Session;
-use super::{base_manifest, local_of, log, note_replaced, platform, remember_base, Ctx, Outcome, Resolution};
+use super::{base_manifest, local_of, log, note_replaced, note_synced, platform, remember_base, Ctx, Outcome, Resolution};
 use crate::cloud::decide::{self, Action};
+use crate::cloud::lineage::LeftAt;
 use crate::cloud::saves;
 use crate::cloud::v2::{self, Manifest, Origin};
 use crate::cloud::{self, library, packs, Cloud};
@@ -21,8 +22,8 @@ use crate::config::{self, GameEntry};
 use crate::moment;
 use crate::paths;
 use crate::snapshot::{self, SnapshotMeta, SnapshotSummary, Trigger};
-use crate::state;
-use crate::vv::{self, Vv};
+use crate::state::{self, Synced};
+use crate::vv;
 use anyhow::{anyhow, bail, Result};
 use chrono::Utc;
 use serde::Serialize;
@@ -72,11 +73,13 @@ impl StartOver {
     pub(crate) fn apply(self) -> Result<()> {
         state::update_game(&self.key, |g| {
             g.counter = g.counter.max(self.given);
-            g.last_synced_id = None;
-            g.last_synced_hash = None;
-            g.last_synced_vv = Vv::new();
-            g.last_synced_device = None;
-            g.last_sync_at = None;
+            g.watched = None;
+            g.was_steams = false;
+            g.set_synced(Synced::default());
+            g.left_at = None;
+            // None of its versions went up where it comes to.
+            g.published = Some(0);
+            g.answered = vv::Vv::default();
             g.line = None;
             g.conflict = None;
             g.last_error = None;
@@ -103,22 +106,23 @@ pub(crate) fn start_over_at(key: &str, change: impl FnOnce(&mut GameEntry)) -> R
     crate::join::change(key, change)
 }
 
-/// The game is back on a line it left ([`crate::versions`]), which had the
-/// version `left` as its newest then. When that is still so, nobody went on
-/// there, and the saves here are what came after it: the next sync uploads
-/// them on top, without a question. Otherwise it is a first sync like any
+/// Whether the saves here are just the version this device is at, and nothing waits or
+/// is to be chosen.
+pub(crate) fn is_settled(game: &GameEntry) -> Result<bool> {
+    let st = state::game(&game.key);
+    let Some(at) = st.base().filter(|_| st.conflict.is_none() && st.pending.is_empty()) else { return Ok(false) };
+    Ok(local_here(None, game, None, false)?.hash == at.content_hash)
+}
+
+/// The game is back on the line it left at `left` ([`crate::versions`]), and the
+/// saves here came after that. While the line still is as it was then, the next sync
+/// uploads them on top, without a question. Otherwise it is a first sync like any
 /// other.
-pub(crate) fn resume(cloud: &Cloud, key: &str, left: Option<&str>) -> Result<()> {
-    let Some(left) = left else { return Ok(()) };
+pub(crate) fn resume(cloud: &Cloud, key: &str, left: &LeftAt) -> Result<()> {
     let line = cloud.open(key)?;
-    let usable = line.view.usable();
-    let heads: Vec<_> = usable.head_entries().collect();
-    if let [head] = heads[..] {
-        if head.id == left {
-            super::mark_synced(key, &head.id, &head.vv, &head.content_hash, &head.device_name, cloud.device_id(), &[])?;
-        }
-    }
-    Ok(())
+    let Some(at) = line.view.get(&left.id).filter(|_| left.is_newest(&line.view)) else { return Ok(()) };
+    let base = decide::Base::of(at, &line.view.usable());
+    state::update_game(key, |g| note_synced(g, &base, &at.device_name, cloud.device_id(), &[]))
 }
 
 /// A save line a game on this device can follow.
@@ -331,7 +335,7 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
     }
     let local = s.local()?;
     let before = state::game(&game.key).last_synced_id;
-    let back = s.protect(&local, Trigger::PreRestore)?;
+    let (back, had) = s.put_away(&local)?;
     let manifest = saves::manifest(cloud.files(), &place, &view, id)?;
     let meta = SnapshotMeta::of(&manifest, &game.key, None);
     let all = meta.files.clone();
@@ -371,10 +375,11 @@ pub fn take_from(ctx: &Ctx, game: &GameEntry, line: &str, id: &str) -> Result<Ou
         None => carrying_from(Some(cloud), game, Some((&place, &view)), &manifest, &left_out, &[], true, snapshot::local_state(game)?)?,
     };
     let loc = local_of(&after, &state::game(&game.key));
-    let Action::Push { bases, parent } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
+    let Action::Push { bases, parent, mut knows } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
+    knows.join(&had);
     let origin = Origin { game: place.game.clone(), line: place.line.clone(), snapshot: id.to_string(), how: "copy".to_string(), extra: v2::Extra::new() };
     let played = Played::Was(target.playtime());
-    let outcome = s.push(&after, Shot { bases, parent, trigger: Some(Trigger::Restore), origin: Some(origin), played, ..Shot::default() }, false)?;
+    let outcome = s.push(&after, Shot { bases, knows, parent, trigger: Some(Trigger::Restore), origin: Some(origin), played, ..Shot::default() }, false)?;
     if let Outcome::Uploaded { id: made } | Outcome::Queued { id: made, .. } = &outcome {
         note_replaced(&game.key, back, made, &target.device_name);
     }
@@ -449,10 +454,10 @@ pub fn use_line(ctx: &Ctx, game: &GameEntry, choice: LineChoice) -> Result<Outco
             bail!(crate::tr!("云端没有这份存档了", "The cloud doesn't have these saves any more"));
         }
         let st = state::game(key);
-        let origin = st.last_synced_id.clone().map(|snapshot| Origin {
+        let origin = st.base().map(|b| Origin {
             game: old.place.game.clone(),
             line: old.place.line.clone(),
-            snapshot,
+            snapshot: b.id,
             how: "copy".to_string(),
             extra: v2::Extra::new(),
         });
@@ -478,9 +483,9 @@ pub fn use_line(ctx: &Ctx, game: &GameEntry, choice: LineChoice) -> Result<Outco
             let loc = local_of(&local, &state::game(key));
             match decide::decide(&loc, &s.line.view) {
                 Action::Push { .. } | Action::Conflict { .. } if !staying => match decide::settle(&loc, &s.line.view) {
-                    Action::Push { bases, parent } => {
+                    Action::Push { bases, parent, knows } => {
                         let (origin, base) = carried;
-                        let pushed = s.push(&local, Shot { bases, parent, trigger: Some(Trigger::SyncNow), origin, base, ..Shot::default() }, false)?;
+                        let pushed = s.push(&local, Shot { bases, knows, parent, trigger: Some(Trigger::SyncNow), origin, base, ..Shot::default() }, false)?;
                         best_effort_housekeeping(ctx, cloud, game);
                         pushed
                     }

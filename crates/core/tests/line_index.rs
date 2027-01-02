@@ -2,6 +2,7 @@
 //! requests it takes (docs/archive/plan-v2.md, sections 3.8 and 5.6).
 
 use chrono::{TimeZone, Utc};
+use ludonimbus_core::cloud::decide::Base;
 use ludonimbus_core::cloud::line::{self, LineCache, LineView};
 use ludonimbus_core::cloud::memory::{Counts, Memory};
 use ludonimbus_core::cloud::store::Store;
@@ -167,6 +168,40 @@ fn the_listing_decides_what_exists() {
     let (view, c) = read(&store, &mut LineCache::default());
     assert_eq!(requests(c), (1, 1));
     assert_eq!(view.snapshots.len(), 9);
+}
+
+/// 1.1.1 doesn't say what is in a version: that is looked up in the one it
+/// names, and on from there. It stays known when that one is cleaned up, to
+/// whoever read the line before, and to whoever finds it in an index that is
+/// from before.
+#[test]
+fn what_a_version_went_on_from_is_known_after_it_was_cleaned_up() {
+    for read_before in [true, false] {
+        let store = Memory::new();
+        let on = |n: u64, parent: Option<u64>, vv: &[(&str, u64)]| {
+            let vv = vv.iter().fold(Vv::new(), |vv, (device, n)| Vv::next([&vv], device, n - 1));
+            let m = Manifest { parent: parent.map(id), ..manifest(n, vv.iter().last().unwrap().0, vv.clone()) };
+            line::write_manifest(&store, DIR, &m).unwrap();
+        };
+        on(1, None, &[("d-b", 1)]);
+        on(2, Some(1), &[("d-b", 2)]);
+        on(3, Some(1), &[("d-b", 1), ("d-c", 1)]);
+        on(4, Some(2), &[("d-b", 3)]);
+        // Over d-c's as well: by counting alone it may be either's.
+        let last = Manifest { parent: Some(id(4)), device_id: "d-b".into(), ..manifest(5, "d-b", Vv::next([&Vv::next([], "d-c", 0)], "d-b", 3)) };
+        line::write_manifest(&store, DIR, &last).unwrap();
+        let mut writer = Writer::new(&store);
+        writer.index();
+        let mut cache = LineCache::default();
+        if read_before {
+            read(&store, &mut cache);
+        }
+        store.remove(&v2::manifest_path(DIR, &id(4))).unwrap();
+        let (view, _) = read(&store, &mut cache);
+        assert_eq!(view.head_entries().map(|h| h.id.clone()).collect::<Vec<_>>(), [id(5)]);
+        let has = |n: u64| view.has(&id(5), &Base::of(view.get(&id(n)).unwrap(), &view));
+        assert_eq!((has(1), has(2), has(3)), (true, true, false), "read before: {read_before}");
+    }
 }
 
 #[test]

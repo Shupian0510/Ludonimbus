@@ -43,8 +43,12 @@ enum Change {
     /// Who does the first does the second instead.
     Instead(Act, Act),
     /// Another device is asked and answers this right before the step that
-    /// goes wrong.
+    /// goes wrong. One that leaves its saves to Steam goes to sync for that.
     Before(Act),
+    /// Who does this looks at the page right after, and so Ludonimbus sees what became of the
+    /// saves there. Who takes them away quits the game first, as nobody looks while it runs,
+    /// and doesn't do so in the middle of a step.
+    Seen(Act),
     /// Nothing like this happens in the middle of a step. `None`: it doesn't
     /// come to what the row says any more, so the row explains nothing.
     Calm(Option<Cause>),
@@ -61,6 +65,8 @@ struct Cause {
     /// The file that is held from the moment on when it was to be written:
     /// nobody can read it either then.
     holds: Option<String>,
+    /// It comes in the middle of a restore.
+    restores: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -115,10 +121,16 @@ fn read(lines: &[&str]) -> Result<Row> {
             _ => Change::Synced,
         });
     }
+    // The step before a line.
+    let after = |line: &str| lines.windows(2).find(|two| std::ptr::eq(&two[1][1..], line)).map(|two| two[0]);
     let mut steps = lines.iter().filter(|l| l.starts_with(['*', '+']) && story::is_step(&l[1..])).map(|l| l.split_at(1)).peekable();
     while let Some((mark, line)) = steps.next() {
         let step = |line: &str| story::step(line.trim(), &story.devices);
         changes.push(match (mark, step(line)?) {
+            ("+", Step::Do { act: Act::Look, .. }) => match step(after(line).context("what is seen there?")?)? {
+                Step::Do { act, .. } => Change::Seen(act),
+                Step::Days(_) => bail!("who sees that?"),
+            },
             ("+", Step::Do { act, .. }) => Change::Before(act),
             (_, Step::Do { act, trouble: None, .. }) => match steps.next_if(|(mark, _)| *mark == "+") {
                 Some((_, line)) => match step(line)? {
@@ -130,7 +142,12 @@ fn read(lines: &[&str]) -> Result<Row> {
             (_, Step::Do { act, who, trouble: Some((_, trouble)) }) => {
                 let ran = run(&story);
                 let this = |step: &Step| matches!(step, Step::Do { act: a, who: w, trouble: Some((_, t)) } if (a, w, t) == (&act, &who, &trouble));
-                Change::Calm(ran.story.steps.iter().enumerate().filter(|(_, step)| this(step)).find_map(|(n, step)| cause(&ran, n, step)))
+                let mut cause = ran.story.steps.iter().enumerate().filter(|(_, step)| this(step)).find_map(|(n, step)| cause(&ran, n, step));
+                // Files that are half in place are the same whatever put them there.
+                if let Some(cause) = cause.as_mut().filter(|_| matches!(breaks, Rule::Mixed | Rule::Torn)) {
+                    cause.restores = false;
+                }
+                Change::Calm(cause)
             }
             (_, Step::Days(_)) => bail!("days can't be marked"),
         });
@@ -161,13 +178,14 @@ fn one_of(story: Story, breaks: Rule) -> Story {
 
 /// What happened in the middle of this step, the one with the number `at`.
 fn cause(ran: &Ran, at: usize, step: &Step) -> Option<Cause> {
-    let Step::Do { trouble: Some((when, what)), .. } = step else { return None };
+    let Step::Do { act, trouble: Some((when, what)), .. } = step else { return None };
     let (of, _) = ran.seen.get(at)?.iter().find(|(_, w)| w == when)?;
-    let When::Named(name, _) = when else { return Some(Cause { what: what.clone(), of: *of, reads: None, holds: None }) };
+    let restores = matches!(act, Act::Restore(_));
+    let When::Named(name, _) = when else { return Some(Cause { what: what.clone(), of: *of, reads: None, holds: None, restores }) };
     let (does, file) = name.split_once(' ').unwrap_or((name, ""));
     let reads = matches!(does, "read" | "list" | "check").then(|| if *of == Group::Requests { "the cloud" } else { file }.to_string());
     let holds = (*what == Trouble::Held && reads.is_none()).then(|| file.to_string());
-    Some(Cause { what: what.clone(), of: *of, reads, holds })
+    Some(Cause { what: what.clone(), of: *of, reads, holds, restores })
 }
 
 /// The same thing done, whatever the save, and whatever a sync began with.
@@ -195,12 +213,13 @@ impl Cause {
     /// the same why. That something can't be read is a cause of its own,
     /// though, for each file: only a row where the same can't be read explains
     /// it. With the cloud out of reach nothing can be read there either, nor a
-    /// file that is held.
+    /// file that is held. What the user restored and isn't noted explains nothing
+    /// where nobody restored anything.
     fn is(&self, row: &Cause) -> bool {
         match (&self.what, &row.what) {
             (Trouble::Meanwhile(_, a), Trouble::Meanwhile(_, b)) => alike(a, b),
             (Trouble::Meanwhile(..), _) | (_, Trouble::Meanwhile(..)) => false,
-            _ if self.of != row.of => false,
+            _ if self.of != row.of || (row.restores && !self.restores) => false,
             (Trouble::Offline, _) => true,
             _ => match row.unread() {
                 None => self.unread().is_none(),
@@ -261,7 +280,7 @@ impl Row {
 
     /// One of the ways of [`Row::change`].
     fn changed(&self, ran: &Ran, at: usize, way: Way) -> Changed {
-        let (mut story, mut open) = (ran.story.clone(), vec![at]);
+        let (mut story, mut open, mut first) = (ran.story.clone(), vec![at], 0);
         for change in &self.changes {
             let steps = story.steps.iter_mut().enumerate().take(at + 1);
             match change {
@@ -331,16 +350,36 @@ impl Row {
                         }
                     }
                 }
+                Change::Seen(this) => {
+                    for n in (0..at).rev() {
+                        let Step::Do { who, act, trouble } = &story.steps[n] else { continue };
+                        let (who, before, step) = match trouble {
+                            Some((_, Trouble::Meanwhile(other, gone))) if alike(gone, this) => {
+                                open.retain(|&o| o != n);
+                                (*other, Some(Step::plain(*who, act.clone())), Step::plain(*other, gone.clone()))
+                            }
+                            _ if alike(act, this) => (*who, None, story.steps[n].clone()),
+                            _ => continue,
+                        };
+                        let quits = matches!(this, Act::Delete | Act::CardOut).then(|| Step::plain(who, Act::Exit));
+                        let seen = [step, Step::plain(who, Act::Look)];
+                        story.steps.splice(n..=n, before.into_iter().chain(quits).chain(seen));
+                    }
+                }
                 Change::Before(act) => {
                     if let Way::By(other) = way {
-                        story.steps.insert(at, Step::plain(other, act.clone()));
+                        // Who leaves the saves to Steam isn't asked.
+                        let steams = ran.steams.get(at).is_some_and(|steams| steams.contains(&other));
+                        let before = [steams.then_some(Act::ToSync), Some(act.clone())].into_iter().flatten();
+                        first = at + before.clone().count();
+                        story.steps.splice(at..at, before.map(|act| Step::plain(other, act)));
                     }
                 }
             }
         }
         // What nobody does any more.
         story.steps.retain(|step| *step != Step::Days(0));
-        Changed { story, steps: open, first: if matches!(way, Way::By(_)) { at + 1 } else { 0 } }
+        Changed { story, steps: open, first }
     }
 }
 
@@ -380,7 +419,14 @@ pub fn past(rows: &[Row], mut ran: Ran) -> Past {
     let mut met = Vec::new();
     for _ in 0..20 {
         let Some((wrong, at)) = ran.wrong.clone() else { break };
-        let Some((next, by)) = without(rows, &ran, &wrong, at) else { break };
+        // It went wrong as it was told first: what else there is in it when it is told
+        // the other way is no part of that.
+        let as_told = || {
+            let alone = run(&Story { same: None, ..ran.story.clone() });
+            let (_, at) = alone.wrong.clone().filter(|(w, _)| ran.story.same.is_some() && *w == wrong)?;
+            without(rows, &alone, &wrong, at)
+        };
+        let Some((next, by)) = without(rows, &ran, &wrong, at).or_else(as_told) else { break };
         met.extend(by.into_iter().map(|n| (n, wrong.rule)));
         ran = next;
     }
@@ -394,9 +440,6 @@ fn looks_like(breaks: Rule, seen: Rule) -> bool {
         (Rule::Apart, Rule::Differs) | (Rule::Differs, Rule::Apart) => true,
         // What was gone over may be let go at once.
         (Rule::GoneOver | Rule::Older, Rule::GoneOver | Rule::Older | Rule::Lost) => true,
-        // The answer to a question that doesn't show everything goes over the
-        // rest.
-        (Rule::Question, Rule::GoneOver) => true,
         _ => breaks == seen,
     }
 }

@@ -20,6 +20,11 @@ convert: string,
  */
 notes: Array<string>, 
 /**
+ * The two are called by where they are ("云端", "本机"), not by their
+ * versions.
+ */
+byPlace: boolean, 
+/**
  * Both saves changed (a conflict): neither is offered, no answer is
  * stressed, and the newer of the two (`Side::newer`) shows only by its
  * badge.

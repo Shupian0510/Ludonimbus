@@ -27,7 +27,8 @@ use super::publish::flush;
 use super::queue::{with_queue, Played, Shot};
 use super::run::{fresh, steam_decided};
 use super::session::Session;
-use super::{holding, local_of, log, must_wait, Ctx, Outcome};
+use super::watched::{local_in, note_gone, steam_brings};
+use super::{holding, log, must_wait, Ctx, Outcome};
 use crate::cloud;
 use crate::cloud::decide::{self, Action};
 use crate::config::GameEntry;
@@ -182,7 +183,10 @@ pub fn checkpoint(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Si
     // version this device is at wasn't kept): the saves alone then, which
     // count as changed, and the cloud says the rest below.
     let found = match local_here(None, game, None, false) {
-        Ok(found) => found,
+        Ok(found) => {
+            note_gone(game, &found, || false);
+            found
+        }
         Err(_) => match snapshot::local_state(game) {
             Err(_) if crate::bind::converts(&game.bind) => return only(Kept::Writing),
             found => found?,
@@ -197,7 +201,7 @@ pub fn checkpoint(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Si
 /// something to.
 fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, found: LocalState, marks: &Marks) -> Result<Kept> {
     let st = state::game(&game.key);
-    if found.is_empty() || st.last_synced_hash.as_deref() == Some(found.hash.as_str()) {
+    if found.is_empty() || st.base().is_some_and(|b| b.content_hash == found.hash) {
         return Ok(Kept::Unchanged);
     }
     if marks.size() > terms.largest {
@@ -232,20 +236,30 @@ fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, fo
         true => s.local()?,
         false => with_carried(Some(cloud), game, Some((&s.line.place, &s.line.view)), true, found)?,
     };
-    let look = crate::otherversion::look(&ctx.cfg, cloud, game, &s.line.place, with_queue(&s.line.view, &s.line.place, &game.key, ctx.device().0)?, &local);
+    let brings = steam_brings(cloud, &s.line);
+    let look = crate::otherversion::look(
+        &ctx.cfg,
+        cloud,
+        game,
+        &s.line.place,
+        with_queue(&s.line.view, &s.line.place, &game.key, Some(game), ctx.device().0, &brings)?,
+        &local,
+    );
     if look.wrong.is_some() {
         return Ok(Kept::Held);
     }
     let seen = look.view;
-    let loc = local_of(&local, &state::game(&game.key));
+    let loc = local_in(game, &local, &state::game(&game.key), &seen, &brings);
     let mut action = holding(decide::decide(&loc, &seen), &loc, &seen);
+    // Steam Cloud decided that these saves are current here; that says
+    // nothing about the other devices' ([`super::run`]).
     if game.backup_only() && matches!(action, Action::Conflict { .. }) {
         action = steam_decided(game, &loc, &seen);
     }
-    let (bases, parent) = match action {
-        Action::Push { mut bases, parent } => {
+    let (bases, parent, knows) = match action {
+        Action::Push { mut bases, parent, knows } => {
             bases.extend(look.over);
-            (bases, parent)
+            (bases, parent, knows)
         }
         Action::Nothing | Action::Adopt { .. } => return Ok(Kept::Unchanged),
         Action::Pull { .. } | Action::Conflict { .. } => return Ok(Kept::Held),
@@ -262,7 +276,7 @@ fn keep(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Sitting>, fo
         }
         None => Played::Now,
     };
-    let shot = Shot { bases, parent, trigger: Some(Trigger::Playing), played, ..Shot::default() };
+    let shot = Shot { bases, knows, parent, trigger: Some(Trigger::Playing), played, ..Shot::default() };
     match s.push(&local, shot, false)? {
         Outcome::Uploaded { id } => {
             log(format!("{}: uploaded {id} while it is being played", game.key));

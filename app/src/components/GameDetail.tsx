@@ -26,7 +26,7 @@ import { TakeOverDialog } from "./SteamCloud";
 import { SteamGamePanel, useOf, useSteamUse } from "./SteamGames";
 import { SyncRow, useGameSync } from "./SyncRow";
 import { GameAchievements } from "./Achievements";
-import { useSaveActions } from "./saveActions";
+import { useSaveActions, writeNotes } from "./saveActions";
 import { withActivity } from "../activity";
 
 type Tab = "versions" | "files" | "config" | "screenshots" | "achievements";
@@ -217,16 +217,11 @@ export function GameDetail({
   const choose = (side: "local" | "cloud") =>
     run(() => working(side === "cloud" ? t.hub.activity.syncing : t.hub.activity.uploading, () => api.sync(game.key, side, seenOf(check))), after);
 
-  /** Warnings that matter for writing the cloud's saves here: said in the question before it is done. */
-  const writeNotes = (tooNew?: string | null) =>
-    [
-      game.xboxContainers ? t.saves.xboxNote : "",
-      tooNew ? t.saves.tooNew(tooNew) : "",
-      game.store && game.store.mode !== "managed" ? t.steamCloud.restoreNote : "",
-    ].filter(Boolean);
-  const confirmWrite = async (title: string, notes: string[]) =>
-    notes.length === 0 ||
-    (await ui.confirm({
+  /** Before the cloud's saves are written here: what matters for that is read first, in the question. */
+  const confirmWrite = async (title: string) => {
+    const notes = check ? writeNotes(game, check) : [];
+    if (notes.length === 0) return true;
+    return ui.confirm({
       title,
       text: (
         <>
@@ -236,18 +231,21 @@ export function GameDetail({
               {n}
             </p>
           ))}
-          <p className="caption">
-            <Icon name="shield" size={14} />
-            {t.kit.keptFirst}
-          </p>
+          {check && check.localFiles > 0 && (
+            <p className="caption">
+              <Icon name="shield" size={14} />
+              {t.kit.keptFirst}
+            </p>
+          )}
         </>
       ),
       confirm: title,
-    }));
+    });
+  };
 
   /** The cloud's saves (the version on the card) replace the ones here; what matters for that write is read first. */
   const takeCloud = async () => {
-    if (!(await confirmWrite(g.useCloud, writeNotes(check?.tooNew)))) return;
+    if (!(await confirmWrite(g.useCloud))) return;
     await choose("cloud");
   };
 
@@ -259,7 +257,7 @@ export function GameDetail({
    * user has read what that means.
    */
   const takeNewer = async () => {
-    if (!(await confirmWrite(t.policy.take, writeNotes(check?.tooNew)))) return;
+    if (!(await confirmWrite(t.policy.take))) return;
     await choose("cloud");
   };
   // Saves missing here (deleted, or on a drive that isn't there): taking them back is the way too.

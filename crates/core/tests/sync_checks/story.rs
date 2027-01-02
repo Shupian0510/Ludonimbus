@@ -14,10 +14,12 @@
 //! A device's line says what it has the game in and the game's id there; of a
 //! game installed through Steam it says `synced` when Ludonimbus syncs it, not
 //! Steam's own cloud. A save is called by who made it and a number that grows
-//! (`a1`, `b2`). What goes wrong in a step stands behind it, with the moment
-//! it happens at.
+//! (`a1`, `b2`). One that came out just like another, file by file, has that one in
+//! its name: `c5=a3` is what Cat played, and looks like `a3`. What goes wrong in a
+//! step stands behind it, with the moment it happens at.
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use std::collections::BTreeSet;
 use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
 
@@ -35,10 +37,13 @@ pub enum Kind {
     /// Installed through Steam, whose own cloud keeps the saves until the user
     /// lets Ludonimbus ([`Act::ToSync`]).
     Steam,
+    /// Installed on a PC, from a store that Steam's own cloud knows nothing of. It keeps
+    /// the very files the one from Steam does.
+    Epic,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Switch, Kind::Eden, Kind::Ryujinx, Kind::Pc, Kind::Snes9x, Kind::Steam];
+    pub const ALL: [Kind; 7] = [Kind::Switch, Kind::Eden, Kind::Ryujinx, Kind::Pc, Kind::Snes9x, Kind::Steam, Kind::Epic];
 
     /// Who can go on from whose saves: the kinds with the same answer.
     pub fn saves(self) -> &'static str {
@@ -46,7 +51,7 @@ impl Kind {
             Kind::Switch | Kind::Eden | Kind::Ryujinx => "Switch",
             Kind::Pc => "PC",
             Kind::Snes9x => "SNES",
-            Kind::Steam => "Steam",
+            Kind::Steam | Kind::Epic => "Steam",
         }
     }
 }
@@ -100,8 +105,15 @@ pub enum Act {
     Keep,
     /// The saves are uploaded while the game is played.
     Checkpoint,
+    /// The device sleeps for an hour with the game open. Where Steam's own cloud
+    /// keeps the saves, that brings what was played elsewhere until then, and the
+    /// game goes on from it.
+    Sleep,
     /// A version is restored: the one with this save.
     Restore(String),
+    /// The user puts these saves in the place of what is here, by hand: from
+    /// another device, or a copy of before. Ludonimbus isn't told.
+    Bring(String),
     /// The save folder is deleted.
     Delete,
     /// The card or drive the saves are on is taken out, and put back.
@@ -130,6 +142,9 @@ pub enum Act {
     /// This one is there: played after the last that was played here, or a
     /// copy of one there was before.
     Pick(String),
+    /// For a while Ludonimbus 1.1.1 is used, and it writes the record of what this
+    /// device synced anew: with what it knows of, and nothing else.
+    OldRelease,
     /// The user doesn't wait for the sync before playing any longer: the game
     /// starts while it is still under way.
     StopWaiting,
@@ -221,6 +236,17 @@ pub struct Story {
     pub steps: Vec<Step>,
 }
 
+impl Story {
+    /// All that is done, also in the middle of something else.
+    pub fn acts(&self) -> impl Iterator<Item = &Act> {
+        self.steps.iter().flat_map(|step| match step {
+            Step::Do { act, trouble: Some((_, Trouble::Meanwhile(_, other))), .. } => vec![act, other],
+            Step::Do { act, .. } => vec![act],
+            Step::Days(_) => vec![],
+        })
+    }
+}
+
 impl Step {
     pub fn plain(who: usize, act: Act) -> Step {
         Step::Do { who, act, trouble: None }
@@ -250,7 +276,7 @@ impl FromStr for Kind {
 }
 
 /// The acts that are always said in the same words.
-const WORDS: [(&str, Act); 35] = [
+const WORDS: [(&str, Act); 37] = [
     ("launches", Act::Launch(None)),
     ("launches, takes the cloud's", Act::Launch(Some(Side::Cloud))),
     ("launches, keeps its own", Act::Launch(Some(Side::Own))),
@@ -266,6 +292,7 @@ const WORDS: [(&str, Act); 35] = [
     ("answers the page, keeps its own", Act::Answer(Side::Own)),
     ("keeps its saves", Act::Keep),
     ("uploads while playing", Act::Checkpoint),
+    ("sleeps", Act::Sleep),
     ("deletes its saves", Act::Delete),
     ("takes the card out", Act::CardOut),
     ("puts the card back", Act::CardIn),
@@ -286,6 +313,7 @@ const WORDS: [(&str, Act); 35] = [
     ("pauses auto-sync", Act::Pause(true)),
     ("resumes auto-sync", Act::Pause(false)),
     ("stops waiting", Act::StopWaiting),
+    ("uses 1.1.1 for a while", Act::OldRelease),
 ];
 
 impl Display for Act {
@@ -294,6 +322,7 @@ impl Display for Act {
             Act::Play(save) => write!(f, "plays {save}"),
             Act::Pick(save) => write!(f, "picks the folder with {save}"),
             Act::Restore(save) => write!(f, "restores {save}"),
+            Act::Bring(save) => write!(f, "brings {save} by hand"),
             Act::Turn(kind, on) => write!(f, "turns {kind} {}", if *on { "on" } else { "off" }),
             act => f.write_str(WORDS.iter().find(|(_, a)| a == act).map_or("does something", |(words, _)| words)),
         }
@@ -311,6 +340,7 @@ impl FromStr for Act {
             ["plays", save] => Ok(Act::Play(save.to_string())),
             ["picks", "the", "folder", "with", save] => Ok(Act::Pick(save.to_string())),
             ["restores", save] => Ok(Act::Restore(save.to_string())),
+            ["brings", save, "by", "hand"] => Ok(Act::Bring(save.to_string())),
             ["turns", kind, on @ ("on" | "off")] => Ok(Act::Turn(kind.parse()?, on == "on")),
             _ => bail!("nobody does this: {s:?}"),
         }
@@ -456,6 +486,10 @@ pub fn read<'a>(lines: impl IntoIterator<Item = &'a str>) -> Result<Story> {
             line => story.steps.push(step(line, &story.devices)?),
         }
     }
+    let mut played = BTreeSet::new();
+    for save in story.acts().filter_map(|act| if let Act::Play(save) = act { Some(save) } else { None }) {
+        ensure!(played.insert(save), "{save} was played already. One that comes out just like it has a name of its own, too: c5={save}");
+    }
     Ok(story)
 }
 
@@ -485,6 +519,7 @@ Dan: Steam sky, synced
   Bob syncs; at read index #?: fails
   Bob exits; at own file #3: held
   Cat restores a1; at request #13: refused
+  Bob plays b2=a1
   Bob turns Eden off
   Bob picks the folder with b2
   40 days pass
@@ -494,4 +529,5 @@ Dan: Steam sky, synced
     for (words, act) in WORDS {
         assert_eq!((act.to_string().as_str(), words.parse::<Act>().unwrap()), (words, act));
     }
+    assert!(read(["Ann: Pc sky", "Bob: Pc sky", "Ann plays a1", "Bob plays a1"]).is_err(), "whose is it?");
 }

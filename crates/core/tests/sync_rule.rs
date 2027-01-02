@@ -18,16 +18,17 @@ use ludonimbus_core::cloud::library::{self, LibraryCache};
 use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::v2::GameRecord;
-use ludonimbus_core::cloud::{Cloud, CloudGame};
+use ludonimbus_core::cloud::{Cloud, CloudGame, Unavailable};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::join::{self, Fit};
 use ludonimbus_core::snapshot::{self, Trigger};
 use ludonimbus_core::switch::{self, SaveKind};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
-use ludonimbus_core::versions;
+use ludonimbus_core::{games, versions};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The game's rule: Stardew Valley's layout (a folder per farm, its version
@@ -57,16 +58,26 @@ const PC: &str = "data/TestFarm/Saves";
 /// The Eden profile's UUID bytes 01..10.
 const EDEN_USER: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 
-/// A store in memory that writes down every request.
+/// A store in memory that writes down every request, and can be out of
+/// reach.
 #[derive(Clone, Default)]
 struct Logged {
     inner: Arc<Memory>,
     log: Arc<Mutex<Vec<String>>>,
+    down: Arc<AtomicBool>,
 }
 
 impl Logged {
-    fn note(&self, what: &str, path: &str) {
+    fn note(&self, what: &str, path: &str) -> Result<()> {
         self.log.lock().unwrap().push(format!("{what} {path}"));
+        match self.down.load(Ordering::SeqCst) {
+            true => Err(Unavailable("the test took it away".into()).into()),
+            false => Ok(()),
+        }
+    }
+
+    fn down(&self, down: bool) {
+        self.down.store(down, Ordering::SeqCst);
     }
 
     /// The requests since the last call.
@@ -98,27 +109,27 @@ impl Store for Logged {
         Ok(())
     }
     fn list(&self, dir: &str) -> Result<Vec<Entry>> {
-        self.note("list", dir);
+        self.note("list", dir)?;
         self.inner.list(dir)
     }
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
-        self.note("read", path);
+        self.note("read", path)?;
         self.inner.read(path)
     }
     fn download(&self, path: &str, dest: &Path) -> Result<()> {
-        self.note("download", path);
+        self.note("download", path)?;
         self.inner.download(path, dest)
     }
     fn write(&self, path: &str, data: &[u8]) -> Result<()> {
-        self.note("write", path);
+        self.note("write", path)?;
         self.inner.write(path, data)
     }
     fn upload(&self, path: &str, src: &Path) -> Result<()> {
-        self.note("upload", path);
+        self.note("upload", path)?;
         self.inner.upload(path, src)
     }
     fn remove(&self, path: &str) -> Result<()> {
-        self.note("remove", path);
+        self.note("remove", path)?;
         self.inner.remove(path)
     }
     fn cache_scope(&self) -> Option<String> {
@@ -362,6 +373,7 @@ fn a_game_with_the_same_files_shares_one_line_between_pc_and_switch() {
     pc_first(root);
     switch_first(root);
     on_by_default(root);
+    added_again(root);
     from_06(root);
     stardew_valley_is_not_offered(root);
 }
@@ -712,6 +724,48 @@ fn on_by_default(root: &Path) {
     assert!(matches!(versions::turn(&ctx, &game, &row.versions[0].id, true).unwrap(), Outcome::UpToDate));
     let entry = p20.entry();
     assert!(!entry.bind.is_empty() && entry.declined.is_empty());
+}
+
+/// The PC version is taken out of the library and added again while the line
+/// has two newest versions, its own and one the Switch version made since. Its
+/// saves are the version it made, although the other one has newer files of the
+/// Switch's: the user chooses between them and the Switch's, once.
+fn added_again(root: &Path) {
+    let store = Logged::default();
+    let s30 = Device::switch(root, &store, "S30", "stardew-eden");
+    s30.farm("Farm_1", "<SaveGame>farm</SaveGame>", "1.6.15");
+    write(&s30.saves().join("startup_preferences"), b"switch settings");
+    uploaded(s30.sync());
+    let p30 = Device::pc(root, &store, "P30", "stardew");
+    let added = p30.entry();
+    p30.farm("Farm_1", "<SaveGame>farm</SaveGame>", "1.6.15");
+    assert!(matches!(p30.sync(), Outcome::UpToDate));
+    p30.farm("Farm_1", "<SaveGame>farm, pc day 2</SaveGame>", "1.6.15");
+    let from_pc = uploaded(p30.sync());
+    store.down(true);
+    s30.farm("Farm_1", "<SaveGame>farm, switch day 2</SaveGame>", "1.6.15");
+    write(&s30.saves().join("startup_preferences"), b"switch settings 2");
+    assert!(matches!(s30.sync(), Outcome::Queued { .. }));
+    store.down(false);
+    assert!(matches!(s30.sync(), Outcome::Conflict { .. }));
+
+    p30.activate();
+    games::remove(&p30.key).unwrap();
+    config::update(|c| {
+        c.games.push(added.clone());
+        Ok(())
+    })
+    .unwrap();
+    match p30.sync() {
+        Outcome::Conflict { cloud, .. } => assert_eq!((cloud.device_name.as_str(), cloud.id == from_pc), ("S30", false), "its own version against itself"),
+        other => panic!("expected a question, got {other:?}"),
+    }
+    let page = p30.check();
+    assert_eq!((page.status, page.head.unwrap().device_name.as_str()), (Status::Conflict, "S30"));
+    let kept = uploaded(p30.sync_with(Resolution::UseLocal(None)));
+    assert!(matches!(p30.sync(), Outcome::UpToDate), "asked once");
+    assert_eq!(pulled(s30.sync()), kept);
+    assert_eq!(s30.read_farm("Farm_1").as_deref(), Some("<SaveGame>farm, pc day 2</SaveGame>"));
 }
 
 /// The Switch version uploads first, with files that are no PC version's;

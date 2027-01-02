@@ -15,12 +15,13 @@ use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::Store;
 use ludonimbus_core::cloud::{self, Cloud, CloudGame};
 use ludonimbus_core::cloudimport;
-use ludonimbus_core::config::{self, AppConfig, GameEntry};
+use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::discover::Found;
 use ludonimbus_core::games::{self, FoundChoice};
+use ludonimbus_core::played::Sitting;
 use ludonimbus_core::snapshot::{SnapshotSummary, Trigger};
 use ludonimbus_core::switch::{self, SaveKind};
-use ludonimbus_core::sync::{self, Ctx, Gate, Outcome, Resolution, Seen, Status, StatusReport, Terms};
+use ludonimbus_core::sync::{self, Ctx, Gate, Outcome, Resolution, Seen, Status, StatusReport, Terms, WhoChanged};
 use ludonimbus_core::{moment, paths, pause, saveplaces, state, steam, steamcloud, versions};
 use serde_json::Value;
 use std::cell::RefCell;
@@ -42,10 +43,16 @@ const EDEN_USER: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 
 
 // ------------------------------------------------------------------ the saves
 
+/// The save that has the very files of this one: itself, unless it came out just
+/// like another (`c5=a3`).
+pub fn looks(save: &str) -> &str {
+    save.split_once('=').map_or(save, |(_, other)| other)
+}
+
 /// The files a save consists of. Every third save has one more, so going from
 /// one save to another also adds and removes files.
 pub fn files_of(save: &str) -> &'static [&'static str] {
-    let number: usize = save.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or_default();
+    let number: usize = looks(save).trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or_default();
     if number.is_multiple_of(3) {
         &["a.sav", "b.sav", "c.sav"]
     } else {
@@ -55,7 +62,7 @@ pub fn files_of(save: &str) -> &'static [&'static str] {
 
 /// What is in such a file.
 pub fn text_of(save: &str, file: &str) -> String {
-    format!("{save}\n{file}\n")
+    format!("{}\n{file}\n", looks(save))
 }
 
 /// What is in a save folder.
@@ -205,6 +212,8 @@ pub struct Asked {
     pub shown: String,
     /// What the user took: `None` when they left it at that.
     pub took: Option<Side>,
+    /// What they are told of how the two came to differ.
+    pub says: Option<WhoChanged>,
     /// What was done then; `None` when it came to no end.
     pub done: Option<Outcome>,
     /// The page showed that in an earlier step.
@@ -226,6 +235,9 @@ pub struct Said {
     pub outcome: Option<Outcome>,
     pub asked: Vec<Asked>,
     pub page: Option<StatusReport>,
+    /// What the user chose on the page was turned back, and the page still
+    /// shows the same.
+    pub for_nothing: bool,
     /// The saves the game wrote, and what was there before.
     pub played: Option<(String, Here)>,
     /// What was here once the user had done something by hand: deleted the
@@ -234,8 +246,16 @@ pub struct Said {
     pub by_hand: Option<Here>,
     pub stopped: Option<Stop>,
     pub steam: Option<Steam>,
-    /// The version restored.
+    /// The launch wrapper started the game, and watches it from here on.
+    pub starts: bool,
+    /// It did so with none of its saves: the user leaves the cloud's where they
+    /// are, and begins anew.
+    pub begins_anew: bool,
+    /// What the game left wasn't noted: something came right then.
+    pub unnoted: bool,
+    /// The saves restored ([`looks`]), and the id of the version they were in.
     pub restored: Option<String>,
+    pub restored_id: Option<String>,
     pub error: Option<String>,
     /// The program ended before it was done.
     pub ended: bool,
@@ -287,6 +307,8 @@ pub struct Device {
     /// What this device's Steam and Steam's cloud agreed on last.
     steam_base: Arc<Mutex<Option<String>>>,
     offline: Arc<AtomicBool>,
+    /// The game that the launch wrapper started and watches, as long as it runs.
+    sitting: Arc<Mutex<Option<Sitting>>>,
     /// The program ended during the sync after playing: the background sees
     /// that and does it.
     cut_short: Arc<AtomicBool>,
@@ -350,6 +372,11 @@ impl Device {
                 let game = GameEntry { saves: vec![format!("{{steamuser}}/{APPID}/remote/**")], ..Default::default() };
                 (user.join(APPID.to_string()).join("remote"), game)
             }
+            Kind::Epic => {
+                let roots = BTreeMap::from([("steamuser".to_string(), at(dir.join("Epic")))]);
+                let game = GameEntry { saves: vec![format!("{{steamuser}}/{APPID}/remote/**")], roots, ..Default::default() };
+                (dir.join("Epic").join(APPID.to_string()).join("remote"), game)
+            }
         };
         fs::create_dir_all(&saves).unwrap();
         let mut cfg = AppConfig::default();
@@ -358,6 +385,8 @@ impl Device {
         // at random.
         cfg.device.id = format!("d-{:0>26}", who.name.to_lowercase());
         cfg.language = "en".into();
+        // It has a cloud, which the one in memory stands for.
+        cfg.cloud = CloudConfig::LocalFolder { path: root.join("cloud") };
         if tidy {
             cfg.retention.keep_recent = 1;
             cfg.retention.keep_daily_days = 0;
@@ -378,6 +407,7 @@ impl Device {
             steam: steam.clone(),
             steam_base: Arc::default(),
             offline: Arc::default(),
+            sitting: Arc::default(),
             cut_short: Arc::default(),
             half_added: Arc::default(),
             page: Arc::default(),
@@ -420,7 +450,7 @@ impl Device {
                 let found = Found { name: GAME.into(), source: "emulator".into(), exe, adapter, saves: saves.clone(), ..Default::default() };
                 games::add_found(&found, FoundChoice::default())?
             }
-            (Kind::Pc | Kind::Snes9x, None) => games::add_custom(GAME, exe, saves, None, None)?,
+            (Kind::Pc | Kind::Snes9x | Kind::Epic, None) => games::add_custom(GAME, exe, saves, None, None)?,
         };
         self.tells_of(&added.key)
     }
@@ -430,7 +460,7 @@ impl Device {
         let (saves, roots) = (self.place.lock().unwrap().patterns.clone(), self.game.roots.clone());
         games::update_game(key, |game| {
             (game.key, game.saves, game.roots) = (self.who.key.clone(), saves, roots);
-            if matches!(self.who.kind, Kind::Pc | Kind::Steam) {
+            if matches!(self.who.kind, Kind::Pc | Kind::Steam | Kind::Epic) {
                 game.ludusavi_title = Some(GAME.into());
             }
             Ok(())
@@ -463,6 +493,21 @@ impl Device {
     /// Its save folder.
     fn saves(&self) -> PathBuf {
         self.place.lock().unwrap().folder.clone()
+    }
+
+    /// The game that runs here was started so much earlier, and the launch wrapper
+    /// that watches it since then goes on doing so.
+    fn began_earlier(&self, time: Duration) {
+        let mut sitting = self.sitting.lock().unwrap();
+        let Some(sitting) = sitting.as_mut() else { return };
+        sitting.since -= time;
+        let key = &self.who.key;
+        self.here(|| {
+            let watched = state::game(key).watched.filter(|watched| watched.after.is_none());
+            let Some(before) = watched.and_then(|watched| watched.before) else { return };
+            sync::note_start_as(&self.now().entry.clone().unwrap(), sitting.since, &before);
+            sync::note_looked(std::iter::once((key.as_str(), *sitting)));
+        });
     }
 
     /// What is in its save folder. What a restore that was cut short left
@@ -533,6 +578,11 @@ impl Device {
             Act::AddAgain | Act::Import => self.half_added.store(said.ended || said.error.is_some(), Ordering::SeqCst),
             _ => {}
         }
+        // The launch wrapper is gone, and with it what only it saw.
+        if *act == Act::Exit || said.ended {
+            self.sitting.lock().unwrap().take();
+            self.here(|| sync::note_looked(std::iter::empty()));
+        }
         (said.seen, said.came) = (moments.seen(), moments.came());
         said
     }
@@ -553,8 +603,9 @@ impl Device {
         };
         let came = |out: Outcome| {
             // What it says of a question that waits for the user now.
-            if let Outcome::Conflict { cloud, .. } = &out {
-                said.borrow_mut().asked.push(Asked { mine: self.read(), shown: cloud.id.clone(), took: None, done: None, before: false });
+            if let Outcome::Conflict { cloud, who_changed, .. } = &out {
+                let asked = Asked { mine: self.read(), shown: cloud.id.clone(), took: None, says: Some(*who_changed), done: None, before: false };
+                said.borrow_mut().asked.push(asked);
             }
             said.borrow_mut().outcome = Some(out);
         };
@@ -581,20 +632,44 @@ impl Device {
                 said.played = Some((name.clone(), at));
                 said.stopped = Some(Stop::There(self.in_cloud()));
             }
-            Act::Launch(side) => {
-                let (ctx, game) = open()?;
-                // Steam brings the saves of a game it keeps; no sync before it.
-                if game.backup_only() {
-                    said.borrow_mut().steam = self.steam_at_launch();
-                    return Ok(());
-                }
-                if !game.auto_sync {
+            Act::Bring(name) => {
+                if self.is_out() || self.read() == Here::One(looks(name).to_string()) {
                     return idle();
                 }
-                self.sync(&ctx, &game, *side, Trigger::PreLaunch, said)?;
+                save(&self.saves(), name);
+                said.borrow_mut().by_hand = Some(self.read());
+            }
+            Act::Launch(side) => {
+                let (ctx, game) = open()?;
+                let starts = match () {
+                    // Steam brings the saves of a game it keeps; no sync before
+                    // it.
+                    _ if game.backup_only() => {
+                        said.borrow_mut().steam = self.steam_syncs();
+                        true
+                    }
+                    _ if !game.auto_sync => {
+                        said.borrow_mut().idle = true;
+                        true
+                    }
+                    _ => self.sync(&ctx, &game, *side, Trigger::PreLaunch, said)?,
+                };
+                if starts {
+                    let since = Utc::now();
+                    *self.sitting.lock().unwrap() = Some(Sitting::new(since));
+                    let read = said.borrow().outcome.as_ref().and_then(|out| out.saves_here(key));
+                    match read {
+                        Some(saves) => sync::note_start_as(&game, since, &saves),
+                        None => sync::note_start(&game, since),
+                    }
+                    said.borrow_mut().starts = true;
+                }
             }
             Act::Exit => {
                 let (ctx, game) = open()?;
+                let sitting = *self.sitting.lock().unwrap();
+                sitting.iter().for_each(|sitting| moments.while_noting(|| sync::note_end(&game, sitting)));
+                said.borrow_mut().unnoted = moments.came().is_some();
                 if game.backup_only() {
                     self.steam_at_exit();
                 }
@@ -602,6 +677,15 @@ impl Device {
                     return idle();
                 }
                 came(sync::sync(&ctx, &game, Resolution::Auto, Trigger::AutoExit)?);
+            }
+            Act::Sleep => {
+                let (_, game) = open()?;
+                let Some(sitting) = &mut *self.sitting.lock().unwrap() else { return idle() };
+                sitting.slept(std::time::Duration::from_secs(3600));
+                sync::note_looked(std::iter::once((key.as_str(), *sitting)));
+                if game.backup_only() {
+                    said.borrow_mut().steam = self.steam_syncs();
+                }
             }
             Act::Sync(side) => {
                 let (ctx, game) = open()?;
@@ -647,14 +731,19 @@ impl Device {
                 let older = matches!(page.status, Status::CloudNewer | Status::CanRestore | Status::SavesMissing);
                 let Some(head) = page.head.filter(|_| asks || (older && *side == Side::Cloud)) else { return idle() };
                 let seen = page.local_hash.map(|local| Seen { cloud: head.id.clone(), local });
+                let shown = (page.status, head.id.clone(), seen.clone().map(|s| s.local));
                 if asks {
-                    said.borrow_mut().asked.push(Asked { mine, shown: head.id, took: Some(*side), done: None, before: true });
+                    said.borrow_mut().asked.push(Asked { mine, shown: head.id, took: Some(*side), says: page.who_changed, done: None, before: true });
                 }
                 let choice = match side {
                     Side::Cloud => Resolution::UseCloud(seen),
                     Side::Own => Resolution::UseLocal(seen),
                 };
                 let done = sync::sync(&ctx, &game, choice, Trigger::SyncNow)?;
+                if matches!(done, Outcome::Changed { .. }) {
+                    let now = sync::check(&ctx, &game);
+                    said.borrow_mut().for_nothing = now.head.map(|h| (now.status, h.id, now.local_hash)) == Some(shown);
+                }
                 if let Some(asked) = said.borrow_mut().asked.last_mut() {
                     asked.done = Some(done.clone());
                 }
@@ -674,7 +763,8 @@ impl Device {
             Act::Restore(save) => {
                 let (ctx, game) = open()?;
                 let Some(id) = version_of(ctx.cloud()?, key, save)? else { return idle() };
-                said.borrow_mut().restored = Some(save.clone());
+                said.borrow_mut().restored = Some(looks(save).to_string());
+                said.borrow_mut().restored_id = Some(id.clone());
                 came(sync::restore(&ctx, &game, &id)?);
             }
             Act::Delete | Act::CardOut | Act::CardIn => {
@@ -686,6 +776,11 @@ impl Device {
                         put(&card, &saves);
                     }
                     (Act::CardOut, false) => {
+                        // An hour after it was written to.
+                        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+                        for file in fs::read_dir(&saves).into_iter().flatten().flatten().filter(|e| e.path().is_file()) {
+                            fs::File::options().write(true).open(file.path())?.set_modified(then)?;
+                        }
                         put(&saves, &card);
                         put(&under, &saves);
                     }
@@ -722,6 +817,14 @@ impl Device {
                 let mut said = said.borrow_mut();
                 said.by_hand = Some(self.read());
                 said.stopped = Some(Stop::Waiting);
+            }
+            // A launch wrapper that watches the game would write it as well.
+            Act::OldRelease => {
+                let record = paths::state_file();
+                if !record.exists() || self.sitting.lock().unwrap().is_some() {
+                    return idle();
+                }
+                fs::write(&record, as_1_1_1_writes_it(&fs::read(&record)?)?)?;
             }
             Act::Offline => self.offline.store(true, Ordering::SeqCst),
             Act::Online => self.offline.store(false, Ordering::SeqCst),
@@ -805,48 +908,67 @@ impl Device {
 
     /// A sync that can ask which saves to go on from. The user answers for
     /// what they are shown; when that changed meanwhile, they are asked again.
-    /// One they don't wait for asks nothing: the game has started.
-    fn sync(&self, ctx: &Ctx, game: &GameEntry, side: Option<Side>, trigger: Trigger, said: &RefCell<Said>) -> Result<()> {
-        let sync = |choice: Resolution| {
+    /// One they don't wait for asks nothing: the game has started. Before it
+    /// starts they are asked until nothing is left to ask. Whether it starts:
+    /// not when they left a question open.
+    fn sync(&self, ctx: &Ctx, game: &GameEntry, side: Option<Side>, trigger: Trigger, said: &RefCell<Said>) -> Result<bool> {
+        let plays = trigger == Trigger::PreLaunch;
+        // Before a launch, once they chose, the game stays on its line.
+        let sync = |choice: Resolution, asked: bool| {
             let gate = Gate::new();
             *self.gate.lock().unwrap() = Some(gate.clone());
-            let done = sync::sync_with(ctx, game, choice, trigger, &gate);
+            let done = match choice == Resolution::Auto && asked && plays {
+                true => sync::sync_again(ctx, game, &gate),
+                false => sync::sync_with(ctx, game, choice, trigger, &gate),
+            };
             self.gate.lock().unwrap().take();
             anyhow::Ok((done?, !gate.given_up()))
         };
-        let (mut out, mut waits) = sync(Resolution::Auto)?;
-        for _ in 0..3 {
-            said.borrow_mut().outcome = Some(out.clone());
-            let Outcome::Conflict { cloud, local_hash, .. } = &out else { return Ok(()) };
-            if !waits {
-                return Ok(());
+        let (mut out, mut waits) = sync(Resolution::Auto, false)?;
+        for nth in 0..8 {
+            // What the user chose was done right before.
+            if nth == 0 || !matches!(out, Outcome::UpToDate) {
+                said.borrow_mut().outcome = Some(out.clone());
             }
-            said.borrow_mut().asked.push(Asked { mine: self.read(), shown: cloud.id.clone(), took: side, done: None, before: false });
+            let Outcome::Conflict { cloud, local_files, local_hash, who_changed, .. } = &out else { return Ok(true) };
+            if !waits {
+                return Ok(true);
+            }
+            // With none here there is nothing of their own to go on with: the
+            // game starts anew, and a page only has the cloud's.
+            let without = *local_files == 0 && side == Some(Side::Own);
+            let took = side.filter(|_| !without);
+            said.borrow_mut().asked.push(Asked { mine: self.read(), shown: cloud.id.clone(), took, says: Some(*who_changed), done: None, before: false });
             let seen = Some(Seen { cloud: cloud.id.clone(), local: local_hash.clone() });
-            let choice = match side {
-                None => return Ok(()),
+            let choice = match took {
+                None if without && plays => {
+                    sync::play_without(&self.who.key)?;
+                    said.borrow_mut().begins_anew = true;
+                    return Ok(true);
+                }
+                None => return Ok(false),
                 Some(Side::Cloud) => Resolution::UseCloud(seen),
                 Some(Side::Own) => Resolution::UseLocal(seen),
             };
-            let (done, waited) = sync(choice)?;
+            let (done, waited) = sync(choice, true)?;
             if let Some(asked) = said.borrow_mut().asked.last_mut() {
                 asked.done = Some(done.clone());
             }
-            match done {
-                Outcome::Changed { .. } if waited => (out, waits) = sync(Resolution::Auto)?,
-                done => {
-                    said.borrow_mut().outcome = Some(done);
-                    return Ok(());
-                }
+            said.borrow_mut().outcome = Some(done.clone());
+            let changed = matches!(done, Outcome::Changed { .. });
+            let is_done = !changed && !matches!(done, Outcome::Offline { .. } | Outcome::Queued { .. });
+            if !waited || !(changed || (is_done && plays)) {
+                return Ok(true);
             }
+            (out, waits) = sync(Resolution::Auto, true)?;
         }
-        Ok(())
+        Ok(true)
     }
 
-    /// Steam syncs before the game starts. What another device played comes;
-    /// what was played here since goes up. When there is both, Steam asks, and
-    /// here the user stays with their own.
-    fn steam_at_launch(&self) -> Option<Steam> {
+    /// Steam syncs before the game starts, and when the device slept in the middle
+    /// of it. What another device played comes; what was played here since goes up.
+    /// When there is both, Steam asks, and here the user stays with their own.
+    fn steam_syncs(&self) -> Option<Steam> {
         if self.is_offline() {
             return None;
         }
@@ -886,6 +1008,45 @@ impl Device {
             }
         }
     }
+}
+
+/// What Ludonimbus 1.1.1 knows of a game's record (`state.json`), and of an open
+/// question in it. What else is there, it doesn't write back.
+const KNOWN_TO_1_1_1: [&str; 22] = [
+    "lastSyncedId",
+    "lastSyncedHash",
+    "lastSyncAt",
+    "lastSyncedDevice",
+    "lastSyncedVv",
+    "counter",
+    "line",
+    "auto",
+    "cleanedAt",
+    "madePlaying",
+    "conflict",
+    "lastError",
+    "pending",
+    "cloudDefUploaded",
+    "lastCheck",
+    "artPushed",
+    "artPulled",
+    "artCheckedAt",
+    "artAuto",
+    "newerDismissed",
+    "replaced",
+    "unsent",
+];
+const KNOWN_OF_A_QUESTION: [&str; 7] = ["cloudId", "cloudDevice", "cloudCreatedAt", "localHash", "detectedAt", "candidates", "localIsCandidate"];
+
+fn as_1_1_1_writes_it(record: &[u8]) -> Result<Vec<u8>> {
+    let mut record: Value = serde_json::from_slice(record)?;
+    for game in record["games"].as_object_mut().into_iter().flat_map(|games| games.values_mut()).filter_map(Value::as_object_mut) {
+        game.retain(|name, _| KNOWN_TO_1_1_1.contains(&name.as_str()));
+        if let Some(question) = game.get_mut("conflict").and_then(Value::as_object_mut) {
+            question.retain(|name, _| KNOWN_OF_A_QUESTION.contains(&name.as_str()));
+        }
+    }
+    Ok(serde_json::to_vec_pretty(&record)?)
 }
 
 /// The launch wrapper, which a game is only handed over to when it is there.
@@ -982,28 +1143,42 @@ impl World {
         World { cloud, devices, tidy: story.tidy, _dir: dir }
     }
 
-    /// So many days go by: every time in the cloud and in what the devices
-    /// remember is that much longer ago, and the copies of lists they keep are
-    /// made anew.
+    /// So many days go by, and the copies of lists that the cloud and the
+    /// devices keep are made anew.
     pub fn days(&self, days: i64) {
-        for path in self.cloud.paths().into_iter().filter(|p| p.ends_with(".json")) {
-            match path.ends_with("/index.json") {
-                true => self.cloud.remove(&path).unwrap(),
-                false => {
-                    let mut value: Value = serde_json::from_slice(&self.cloud.peek(&path).unwrap()).unwrap();
-                    earlier(&mut value, days);
-                    self.cloud.put(&path, &serde_json::to_vec(&value).unwrap());
-                }
-            }
+        self.pass(Duration::days(days));
+        for path in self.cloud.paths().into_iter().filter(|p| p.ends_with("/index.json")) {
+            self.cloud.remove(&path).unwrap();
         }
         for device in &self.devices {
-            let _ = fs::remove_dir_all(device.home.join("lines"));
-            let file = device.home.join("state.json");
-            if let Ok(bytes) = fs::read(&file) {
-                let mut value: Value = serde_json::from_slice(&bytes).unwrap();
-                earlier(&mut value, days);
-                fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+            // The version it is at is no copy of a list.
+            let lists = fs::read_dir(device.home.join("lines")).into_iter().flatten().flatten().map(|e| e.path());
+            lists.filter(|p| !p.to_string_lossy().ends_with(".base.json")).for_each(|p| fs::remove_file(p).unwrap());
+        }
+    }
+
+    /// So much time goes by: every time in the cloud, in what the devices
+    /// remember and of their files is that much longer ago. So is the start of a
+    /// game that runs.
+    pub fn pass(&self, time: Duration) {
+        for path in self.cloud.paths().into_iter().filter(|p| p.ends_with(".json")) {
+            if let Some(older) = earlier(&self.cloud.peek(&path).unwrap(), time) {
+                self.cloud.put(&path, &older);
             }
+        }
+        let files = |dir: &Path| walkdir::WalkDir::new(dir).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.into_path());
+        for device in &self.devices {
+            for path in files(&device.home).filter(|p| p.extension().is_some_and(|ext| ext == "json")) {
+                if let Some(older) = earlier(&fs::read(&path).unwrap(), time) {
+                    fs::write(&path, older).unwrap();
+                }
+            }
+            for path in files(&device.dir) {
+                let file = fs::File::options().write(true).open(path).unwrap();
+                let written = file.metadata().unwrap().modified().unwrap();
+                file.set_modified(written - time.to_std().unwrap()).unwrap();
+            }
+            device.began_earlier(time);
         }
     }
 
@@ -1020,15 +1195,26 @@ impl World {
     }
 }
 
-fn earlier(value: &mut Value, days: i64) {
+/// These JSON bytes with every time in them so much earlier; `None` for
+/// others.
+fn earlier(bytes: &[u8], time: Duration) -> Option<Vec<u8>> {
+    let mut value: Value = serde_json::from_slice(bytes).ok()?;
+    set_back(&mut value, time);
+    serde_json::to_vec(&value).ok()
+}
+
+fn set_back(value: &mut Value, time: Duration) {
     match value {
         Value::String(text) => {
             if let Ok(at) = DateTime::parse_from_rfc3339(text) {
-                *text = (at.with_timezone(&Utc) - Duration::days(days)).to_rfc3339_opts(SecondsFormat::AutoSi, true);
+                *text = (at.with_timezone(&Utc) - time).to_rfc3339_opts(SecondsFormat::AutoSi, true);
             }
         }
-        Value::Array(all) => all.iter_mut().for_each(|v| earlier(v, days)),
-        Value::Object(all) => all.values_mut().for_each(|v| earlier(v, days)),
+        Value::Array(all) => all.iter_mut().for_each(|v| set_back(v, time)),
+        Value::Object(all) => all.iter_mut().for_each(|(name, value)| match value.as_i64().filter(|_| name == "mtime") {
+            Some(at) => *value = (at - time.num_seconds()).into(),
+            None => set_back(value, time),
+        }),
         _ => {}
     }
 }

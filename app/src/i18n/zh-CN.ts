@@ -93,6 +93,10 @@ export const format = {
     queued: (name?: string) => `${q(name)}云端暂时无法访问，存档已保存在本机，稍后自动上传`,
     pulled: (name: string | undefined, device: string) => `${q(name)}已同步 ${device} 的存档`,
     conflict: (name?: string) => `${q(name)}本机和云端都有新改动，请选择要保留哪一份`,
+    /** As `game.apart`: only the cloud's differ. */
+    apart: (name?: string) => `${q(name)}云端有几份不同的进度，请选择接着玩哪一份`,
+    /** As `game.unsure`: not known whether both changed, or begun anew here. */
+    unsure: (name?: string) => `${q(name)}本机和云端的存档不一样，请选择要保留哪一份`,
     nothingToSave: (name?: string) => `${q(name)}没有找到存档文件`,
     noCloud: "还没有连接云盘",
     offline: (message: string) => `云端暂时无法访问：${message}`,
@@ -1257,6 +1261,8 @@ export const saves = {
   madeCurrentQueued: (shared: boolean): string =>
     shared ? "已在这台设备恢复；云端暂时连不上，连上后其他设备才会拿到" : "已在这台设备恢复；云端暂时连不上，稍后上传",
   xboxNote: "写入 Xbox 版是实验性的（Xbox 应用的云同步可能把存档换回去），这里现在的存档会先保留一份。",
+  /** The same without saves here. */
+  xboxNoteNone: "写入 Xbox 版是实验性的（Xbox 应用的云同步可能把存档换回去）。",
   tooNew: (version: string) => `这份存档是游戏 ${version} 存的，比这里的新。旧版本的游戏读不了新版本的存档：先把这里的游戏更新到 ${version}。`,
   madeCurrent: "已恢复",
   undo: "撤销",
@@ -1782,7 +1788,25 @@ export const game = {
     pickTitle: "这台设备上放这个游戏存档的文件夹",
   },
   conflictTitle: "两边都改过",
-  conflictHint: "这台设备和别的设备各玩过，存档各不相同。选一份接着玩；没选的那份也会留在「存档」里，随时可以恢复。",
+  conflictHint: "这台设备和别的设备各玩过，存档各不相同。云端那份如果是拷过去、或由 Steam 带过去接着玩的，里面已经有这台设备的进度。选一份接着玩；没选的那份也会留在「存档」里，随时可以恢复。",
+  /** Only the cloud's newest saves differ (`StatusReport.whoChanged`): nothing new here, or no saves at all (`none…`). */
+  apart: {
+    title: "云端有几份不同的进度",
+    why: "看不出哪一份接着哪一份玩的，这台设备没有新的进度。",
+    noneWhy: "看不出哪一份接着哪一份玩的，这台设备没有存档。",
+    noneNote: "云端这份会写到本机",
+  },
+  /** Whether both changed can't be told. `older`: because an older Ludonimbus on another device made its saves and didn't say what they went on from (`StatusReport.olderApp`). That device may be up to date by now, what it made before is asked about all the same, and that version may be cleaned up: say no more than that it made some with one, and "update it if you haven't". */
+  unsure: {
+    title: "两边的存档不一样",
+    why: "看不出一份是不是接着另一份玩的。",
+    /** `whoChanged` is `anew`: the saves here were gone, and others were begun since. Also where the user chose 「不用存档，直接玩」 (the launch wrapper's `ask_which`): say nothing that is only so for one of the two. */
+    anew: "这台的存档没了以后，又从头玩过。",
+    older: (device: string) => `「${device}」用旧版本的 Ludonimbus 存过存档，所以要你选。那台设备还没更新的话，请更新`,
+    olderHint: "旧版本存的存档没有写明是接着哪一份玩的，看不出里面有没有这台设备的进度。",
+  },
+  /** After why they differ, when that isn't that both changed (`conflictHint`). */
+  choose: (why: string) => `${why}选一份接着玩；没选的也会留在「存档」里，随时可以恢复。`,
   cloudSide: "云端",
   localSide: "本机",
   useCloud: "使用云端存档",
@@ -2117,7 +2141,6 @@ export const addGame = {
     cloudTake: "取回",
     cloudOnly: "云端有这个游戏的存档，本机还没有",
     cloudNewer: "云端的存档比本机的新",
-    cloudBoth: "本机和云端各有新进度",
     cloudBothHint: "打开游戏后并排对比，由你选留哪一份；另一份会保留下来，可以撤销。",
     cloudCompare: "对比",
     cloudNone: "云端还没有，会自动上传",
@@ -2203,7 +2226,7 @@ export const onboarding = {
     from: "以后这样同步",
     joinedTitle: "这台设备接上了",
     joined: (n: number) => `恢复了 ${n} 个游戏的进度`,
-    conflicts: (n: number) => `${n} 个游戏两边都改过，在游戏页里选用哪一份`,
+    conflicts: (n: number) => `${n} 个游戏和云端不一样，在游戏页里选用哪一份`,
     readyTitle: "设置完成",
     ready: "随时在游戏库里点「添加游戏」。",
     noCloudTitle: "还没有连接云盘",
@@ -2306,7 +2329,7 @@ export const policy = {
   dialogTitle: "和云端不一样的游戏",
   dialogLead: "替换之前，这里现在的存档会先保留。",
   dialogHint:
-    "云端有更新：别的设备玩过，这里还是旧的存档。两边都改过：这里和别的设备各玩了。「同步」换成云端最新的，「用本机的」把这里的传成最新，「关掉同步」以后这个游戏的进度只留在这台设备上。同步前这里现在的存档会先保留，可以撤销。",
+    "云端有更新：别的设备玩过，这里还是旧的存档。其他几种要你选用哪一份，点「查看对比」并排看两边。「同步」换成云端最新的，「用本机的」把这里的传成最新，「关掉同步」以后这个游戏的进度只留在这台设备上。同步前这里现在的存档会先保留，可以撤销。",
   take: "同步",
   takeTitle: "换成云端最新的存档，这里现在的先保留，可以撤销",
   takeAll: (n: number) => `全部同步（${n}）`,

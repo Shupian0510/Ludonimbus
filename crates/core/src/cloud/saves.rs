@@ -83,6 +83,7 @@
 //!   then had to wait may find a borrowed pack gone: pass [`publish`] the
 //!   save files as they are then, so it can put the pack back.
 
+use super::known::Known;
 use super::line::{self, LineCache, LineView};
 use super::packs::{self, LocalFile};
 use super::retention::{self, DeviceBase};
@@ -225,6 +226,10 @@ pub struct Draft {
     /// vector of the base the saves were made from, unchanged (it is never
     /// compared, and says what the saves contained).
     pub vv: Vv,
+    /// What is known to be in it ([`Info::knows`]). That it has itself in it
+    /// is added as it goes up ([`Known::go_on`]). None for a snapshot on the
+    /// side.
+    pub knows: Option<Known>,
     pub parent: Option<String>,
     pub side: bool,
     pub trigger: String,
@@ -313,7 +318,7 @@ pub fn draft_with(place: &Place, draft: &Draft, files: &[LocalFile], carried: &[
         files: plan.files,
         game_version: draft.game_version.clone(),
         installed_version: draft.installed_version.clone(),
-        info: draft.info.clone(),
+        info: Info::that_knows(draft.info.clone(), draft.knows.clone()),
         origin: draft.origin.clone(),
         requires: Vec::new(),
         app_version: crate::APP_VERSION.to_string(),
@@ -1276,6 +1281,21 @@ pub fn trashed(store: &dyn Store, place: &Place) -> Result<Vec<Trashed>> {
         }
     }
     out.sort_by_key(|a| std::cmp::Reverse(a.deleted_at));
+    Ok(out)
+}
+
+/// The versions in "recently deleted", from the history and from beside it, but
+/// for those the caller has (`known`): one listing for each folder, and one
+/// read for each version it doesn't have. Records that can't be understood are
+/// skipped, as with [`trashed`].
+pub fn trashed_besides(store: &dyn Store, place: &Place, known: impl Fn(&str) -> bool) -> Result<Vec<IndexEntry>> {
+    let mut out = Vec::new();
+    for dir in &place.dirs {
+        for id in store.list(&v2::trash_dir(dir))?.iter().filter_map(record_id).filter(|id| !known(id)) {
+            let record = store.read(&v2::trash_path(dir, id))?.and_then(|bytes| parse_record(&bytes, id));
+            out.extend(record.map(|r| r.meta.summary()));
+        }
+    }
     Ok(out)
 }
 

@@ -874,7 +874,7 @@ pub fn take_over(ctx: &Ctx, key: &str, wrapper: bool) -> Result<GameEntry> {
         let options = steam::wrapper_options(&runner, key, original.as_deref().unwrap_or_default());
         steam::set_launch_options(&root, &link.account, link.appid, Some(&options))?;
     }
-    let entry = match set_managed(&game, wrapper, &original) {
+    let entry = match sync::taken_over(&game).and_then(|()| set_managed(&game, wrapper, &original)) {
         Ok(entry) => entry,
         Err(e) => {
             if wrapper {
@@ -1055,7 +1055,7 @@ pub fn take_over_through(ctx: &Ctx, key: &str, wrapper: bool, hands: &dyn SteamH
             return Err(with_cloud_off(e, turned && !cloud_on_again(hands, key, &link)));
         }
     }
-    let entry = match set_managed(&game, wrapper, &original) {
+    let entry = match sync::taken_over(&game).and_then(|()| set_managed(&game, wrapper, &original)) {
         Ok(entry) => entry,
         Err(e) => {
             let cloud_off = turned && !cloud_on_again(hands, key, &link);
@@ -1418,8 +1418,9 @@ pub enum Polled {
 /// wrapper (anti-cheat, a launcher of its own): nothing syncs before it is
 /// played, so a newer version in the cloud is pulled while it isn't
 /// running, and saves changed meanwhile are uploaded. Steam Cloud is checked
-/// again first. One listing of the save line when there is nothing to do;
-/// a conflict is left for the user.
+/// again first. One listing of the save line when there is nothing to do.
+/// A conflict is noted, for the user to hear of and to settle, and then left
+/// alone.
 pub fn poll(ctx: &Ctx, game: &GameEntry) -> Result<Polled> {
     if let Some(entry) = recheck(&ctx.cfg, game)? {
         return Ok(Polled::Demoted(entry));
@@ -1430,7 +1431,8 @@ pub fn poll(ctx: &Ctx, game: &GameEntry) -> Result<Polled> {
     }
     match sync::check(ctx, game).status {
         Status::Offline => Ok(Polled::Offline),
-        Status::CloudNewer | Status::CanRestore | Status::LocalChanged | Status::NotUploaded => {
+        Status::Conflict if state::game(&game.key).conflict.is_some() => Ok(Polled::Nothing),
+        Status::CloudNewer | Status::CanRestore | Status::LocalChanged | Status::NotUploaded | Status::Conflict => {
             Ok(Polled::Synced(sync::sync(ctx, game, Resolution::Auto, Trigger::Passive)?))
         }
         _ => Ok(Polled::Nothing),

@@ -424,7 +424,7 @@ impl Device {
 
     fn local(&self) -> Local {
         let files = self.files();
-        Local { content_hash: (!files.is_empty()).then(|| saves::content_hash(&files)), base: self.base.clone() }
+        Local { content_hash: (!files.is_empty()).then(|| saves::content_hash(&files)), base: self.base.clone(), ..Local::default() }
     }
 
     fn open(&mut self, store: &dyn Store, place: &Place) -> LineView {
@@ -453,7 +453,13 @@ impl Device {
     }
 
     fn synced_to(&mut self, m: &Manifest) {
-        self.base = Some(Base { id: m.id.clone(), vv: m.vv.clone(), content_hash: m.content_hash.clone() });
+        self.base = Some(Base {
+            id: m.id.clone(),
+            vv: m.vv.clone(),
+            content_hash: m.content_hash.clone(),
+            by: m.device_id.clone(),
+            knows: m.knows().cloned().unwrap_or_default(),
+        });
         self.counter = self.counter.max(m.vv.get(self.id));
         self.synced = Some(m.clone());
     }
@@ -472,9 +478,10 @@ impl Device {
 
     /// What `decide` said: push the saves here.
     fn push(&mut self, store: &dyn Store, place: &Place, action: Action) -> Manifest {
-        let Action::Push { bases, parent } = action else { panic!("expected a push, got {action:?}") };
+        let Action::Push { bases, parent, knows } = action else { panic!("expected a push, got {action:?}") };
         let view = self.open(store, place);
-        let m = self.make(place, &view, &bases, parent, tick());
+        let mut m = self.make(place, &view, &bases, parent, tick());
+        m.set_knows(Some(knows.go_on(self.id, m.vv.get(self.id), self.counter)));
         self.upload(store, place, &m);
         m
     }
@@ -500,7 +507,8 @@ impl Device {
         let _ = std::fs::remove_dir_all(self.root());
         std::fs::rename(&dest, self.root()).unwrap();
         let vv = view.get(id).unwrap().vv.clone();
-        self.base = Some(Base { id: id.into(), vv, content_hash: m.content_hash.clone() });
+        self.base =
+            Some(Base { id: id.into(), vv, content_hash: m.content_hash.clone(), by: m.device_id.clone(), knows: m.knows().cloned().unwrap_or_default() });
         self.synced = Some(m);
     }
 }
@@ -637,7 +645,7 @@ fn two_devices_play_in_turn_fork_and_settle() {
     b.save("saves/slot1", b"b3");
     let view = a.open(&store, &place);
     let s3 = a.push(&store, &place, decide(&a.local(), &view));
-    let Action::Push { bases, parent } = decide(&b.local(), &b_saw) else { panic!("B would push") };
+    let Action::Push { bases, parent, .. } = decide(&b.local(), &b_saw) else { panic!("B would push") };
     let vv = next_vv(&bases, &b_saw, b.id, b.counter);
     // Made without the cloud: built on no pack.
     let s4 = b.draft(&place, vv, parent, false, tick(), None);
@@ -1107,7 +1115,7 @@ fn an_upload_to_a_line_of_0_6_writes_only_into_the_new_folders() {
     a.save("install/save/slot1.sav", b"after the migration");
     let view = a.open(&store, &place);
     let action = decide(&a.local(), &view);
-    assert_eq!(action, Action::Push { bases: vec![head.vv.clone()], parent: Some(head.id.clone()) });
+    assert_eq!(action, Action::Push { bases: vec![head.vv.clone()], parent: Some(head.id.clone()), knows: view.known(&head.id) });
     let m = a.push(&store, &place, action);
     // The base is of 0.6: nothing is borrowed from its zip.
     assert!(m.files.iter().all(|f| f.pack.is_none()));
@@ -1756,7 +1764,7 @@ fn sample_with_an_upload() -> Memory {
     c.save("install/save/slot1.sav", b"new");
     let view = c.open(&old, &place);
     let head = view.head().unwrap();
-    c.push(&old, &place, Action::Push { bases: vec![head.vv.clone()], parent: Some(head.id.clone()) });
+    c.push(&old, &place, Action::Push { bases: vec![head.vv.clone()], parent: Some(head.id.clone()), knows: view.known(&head.id) });
     old
 }
 
@@ -1986,6 +1994,27 @@ fn requests_trashed() {
     store.take();
     assert_eq!(saves::trashed(&store, &place).unwrap().len(), 2);
     assert_eq!(store.take(), counts(2, 2, 0, 0, 0, 0), "and the folder itself, and each record");
+
+    // Those that were kept beside the history: each record is read that isn't
+    // known yet, whether it was in the history or beside it.
+    let side = a.draft(&place, a.base.clone().unwrap().vv, None, true, tick(), None);
+    a.upload(&store, &place, &side);
+    let view = a.open(&store, &place);
+    saves::trash(&store, &place, &view, &side.id, "Desktop", Utc::now()).unwrap();
+    store.take();
+    let besides = |known: &[&str]| {
+        let there = saves::trashed_besides(&store, &place, |id| known.contains(&id)).unwrap();
+        there.into_iter().map(|s| s.id).collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(besides(&[]), [&s[0].id, &s[1].id, &side.id].map(String::clone).into());
+    assert_eq!(store.take(), counts(1, 3, 0, 0, 0, 0));
+    assert_eq!(besides(&[&s[0].id]), [&s[1].id, &side.id].map(String::clone).into());
+    assert_eq!(store.take(), counts(1, 2, 0, 0, 0, 0));
+    assert!(besides(&[&s[0].id, &s[1].id, &side.id]).is_empty());
+    assert_eq!(store.take(), counts(1, 0, 0, 0, 0, 0));
+    // What can't be understood is left out.
+    store.put(&v2::trash_path(place.dir(), &side.id), b"{}");
+    assert!(!besides(&[]).contains(&side.id));
 
     // Two folders, a version deleted from the old one.
     let old = sample();

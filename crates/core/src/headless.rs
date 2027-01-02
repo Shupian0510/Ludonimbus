@@ -185,6 +185,13 @@ fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool)
                 log(format!("{key}: can't note the sync for later ({e:#})"));
             }
         }
+        // What the saves are, before the game writes.
+        if let (Some(g), Some(sitting)) = (cfg.game(key), played.sitting(key)) {
+            sync::note_start_soon(cfg, g, sitting.since);
+        }
+    }
+    for (g, sitting) in look.just_ended().filter_map(|(key, sitting)| Some((cfg.game(key)?, sitting))) {
+        sync::note_end_soon(g, sitting);
     }
     for (key, sitting, via) in &look.ended {
         log(format!("{key}: ended, after {}s", sitting.played(Utc::now()).num_seconds()));
@@ -194,6 +201,7 @@ fn follow(played: &mut Played, cfg: &AppConfig, steam: &Running, programs: bool)
             }
         }
     }
+    sync::note_looked(played.unwrapped());
     if !(look.started.is_empty() && look.ended.is_empty()) {
         localapi::changes::notify();
     }
@@ -455,6 +463,152 @@ pub fn run(once: bool, parent: Option<u32>) {
             // other devices do meanwhile?
             next_backlog = next_backlog.min(Instant::now() + AFTER_WAKING);
             news.wake(AFTER_WAKING);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{CloudConfig, SteamLink, StoreLink};
+    use crate::snapshot::Trigger;
+    use crate::state::Watched;
+    use crate::sync::{Outcome, Resolution};
+    use chrono::DateTime;
+
+    /// The device `name` in `tmp`, with one game that Steam starts without the
+    /// launch wrapper, and the folder its saves are in. All share one cloud.
+    /// `keeps`: it is a game of Steam's, and Steam Cloud keeps its saves.
+    fn device(tmp: &std::path::Path, env: &mut crate::paths::TestEnv, name: &str, keeps: bool) -> (Ctx, std::path::PathBuf) {
+        let (home, cloud) = (tmp.join(name), tmp.join("cloud"));
+        let saves = home.join("saves");
+        env.set("LUDONIMBUS_HOME", &home);
+        for folder in [&saves, &cloud] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        config::update(|c| {
+            c.cloud = CloudConfig::LocalFolder { path: cloud };
+            c.games.push(GameEntry {
+                key: "g".into(),
+                name: "G".into(),
+                saves: vec!["{data}/**".into()],
+                roots: [("data".to_string(), saves.to_string_lossy().into_owned())].into(),
+                auto_sync: true,
+                store: keeps.then(|| StoreLink { account: "1".into(), appid: 7, ..Default::default() }),
+                steam: (!keeps).then(|| SteamLink { account: "1".into(), appid: 7, ..Default::default() }),
+                ..Default::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+        (Ctx::load().unwrap(), saves)
+    }
+
+    /// What is noted of the session that began at `since`, once `is_noted`.
+    fn noted(since: DateTime<Utc>, is_noted: impl Fn(&Watched) -> bool) -> Watched {
+        let began = Instant::now();
+        loop {
+            if let Some(w) = state::game("g").watched.filter(|w| w.since == since && is_noted(w)) {
+                return w;
+            }
+            assert!(began.elapsed() < Duration::from_secs(20), "not noted what the saves were");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// When the device slept while a game was played.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Slept {
+        Never,
+        InTheMiddle,
+        UntilItWasOver,
+    }
+
+    /// Steam starts a game without the launch wrapper. What the saves were then and what
+    /// the game left is noted here: the version made
+    /// after it names the one before, and only what was seen to go on from that takes the
+    /// place of another device's copy of it unasked. Not when the end wasn't seen as it
+    /// came: Steam may have brought other saves since. It may have brought some for the
+    /// game to go on with where the device slept in the middle, so that is noted as well.
+    #[test]
+    fn what_is_noted_of_a_session_that_steam_starts() {
+        let sync = |ctx: &Ctx| sync::sync(ctx, &ctx.game("g").unwrap(), Resolution::Auto, Trigger::SyncNow).unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        for slept in [Slept::Never, Slept::InTheMiddle, Slept::UntilItWasOver] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (a, saves) = device(tmp.path(), &mut env, "a", false);
+            std::fs::write(saves.join("slot1.sav"), "1").unwrap();
+            assert!(matches!(sync(&a), Outcome::Uploaded { .. }));
+            let mut played = Played::default();
+            for _ in 0..2 {
+                follow(&mut played, &a.cfg, &Running::said("1", &[7]), false);
+            }
+            noted(played.sitting("g").unwrap().since, |w| w.before.is_some());
+
+            let (b, others) = device(tmp.path(), &mut env, "b", false);
+            assert!(matches!(sync(&b), Outcome::Pulled { .. }));
+            let from_a_file = || Ok(std::fs::write(others.join("slot1.sav"), "1")?);
+            let brought = sync::apply_external(&b, &b.game("g").unwrap(), "a file", None, from_a_file).unwrap();
+            let Outcome::Uploaded { id: again } = brought else { panic!("{brought:?}") };
+
+            env.set("LUDONIMBUS_HOME", tmp.path().join("a"));
+            std::fs::write(saves.join("slot1.sav"), "2").unwrap();
+            if slept != Slept::Never {
+                played.slept(Duration::from_secs(1));
+            }
+            if slept == Slept::InTheMiddle {
+                follow(&mut played, &a.cfg, &Running::said("1", &[7]), false);
+            }
+            follow(&mut played, &a.cfg, &Running::said("1", &[]), false);
+            match sync(&a) {
+                Outcome::Uploaded { id } if slept != Slept::UntilItWasOver => {
+                    let all = a.cloud().unwrap().list_snapshots("g").unwrap();
+                    assert_eq!(all.into_iter().filter(|v| v.head).map(|v| v.id).collect::<Vec<_>>(), [id]);
+                }
+                Outcome::Conflict { cloud, .. } if slept == Slept::UntilItWasOver => assert_eq!(cloud.id, again),
+                other => panic!("{slept:?}: {other:?}"),
+            }
+        }
+
+        // Of a game whose saves Steam keeps itself, too.
+        let tmp = tempfile::tempdir().unwrap();
+        let (ctx, saves) = device(tmp.path(), &mut env, "a", true);
+        // The version the saves here become.
+        let made = || match sync(&ctx) {
+            Outcome::Uploaded { id } => id,
+            other => panic!("expected an upload, got {other:?}"),
+        };
+        let named_by = |id: &str| {
+            let file = tmp.path().join("cloud/games/g/saves/main").join(format!("{id}.json"));
+            let version: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+            version["parent"].as_str().map(str::to_string)
+        };
+        let save = |text: &str| std::fs::write(saves.join("slot1.sav"), text).unwrap();
+        save("1");
+        let mut last = made();
+
+        let mut played = Played::default();
+        for (text, slept) in [("2", Slept::Never), ("3", Slept::InTheMiddle), ("4", Slept::UntilItWasOver), ("5", Slept::Never)] {
+            // A wrapper may come after the first look.
+            for _ in 0..2 {
+                follow(&mut played, &ctx.cfg, &Running::said("1", &[7]), false);
+            }
+            let since = played.sitting("g").unwrap().since;
+            noted(since, |w| w.before.is_some());
+            save(text);
+            if slept != Slept::Never {
+                played.slept(Duration::from_secs(1));
+            }
+            if slept == Slept::InTheMiddle {
+                follow(&mut played, &ctx.cfg, &Running::said("1", &[7]), false);
+            }
+            follow(&mut played, &ctx.cfg, &Running::said("1", &[]), false);
+            if slept != Slept::UntilItWasOver {
+                assert_eq!(noted(since, |w| w.after.is_some()).slept, slept == Slept::InTheMiddle);
+            }
+            let made = made();
+            assert_eq!(named_by(&made), (slept != Slept::UntilItWasOver).then_some(last), "{slept:?}");
+            last = made;
         }
     }
 }

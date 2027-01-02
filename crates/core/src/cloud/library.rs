@@ -996,7 +996,6 @@ mod tests {
             kind: Some(kind.into()),
             line: line.map(str::to_string),
             from: None,
-            left: None,
             by: "Desk".into(),
             at: at(minute),
             extra: Extra::new(),

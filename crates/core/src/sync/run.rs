@@ -18,28 +18,35 @@ use super::housekeeping::{best_effort_housekeeping, clean_if_due, ring, tell_bas
 use super::incomplete::repair_marked;
 use super::lock::{lock_game, settle_owed};
 use super::publish::flush_while;
-use super::queue::{listed, other_side, queued, stage_local, with_queue, Shot};
+use super::queue::{listed, queued, stage_local, with_queue, Shot};
 use super::savelines::tell_devices;
-use super::session::Session;
+use super::session::{Question, Session};
+use super::watched::{local_in, note_gone, note_gone_at_launch, note_gone_seen, runs, steam_brings, wait_for_note};
 use super::withheld::{allowed, Withheld};
-use super::{holding, local_of, log, mark_synced, must_wait, offered, remember_base, summary_of, Ctx, Outcome, Resolution, Seen, Skip, Status, StatusReport};
+use super::{holding, log, must_wait, offered, summary_of, Ctx, Outcome, Resolution, Seen, Skip, Status, StatusReport};
 use crate::cloud::decide::{self, Action, Local};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::Place;
 use crate::cloud::{self, line, packs, v2};
 use crate::config::{self, GameEntry};
 use crate::snapshot::{self, LocalState, SnapshotSummary, Trigger};
-use crate::state;
+use crate::state::{self, GameState, Watched};
+use crate::vv::Vv;
 use anyhow::{bail, Result};
 use chrono::Utc;
 
 /// When the cloud is unreachable: after playing, keep the new saves in the
-/// queue so they are uploaded later, when `may` allows it ([`queue_here`]).
-fn offline(ctx: &Ctx, game: &GameEntry, trigger: Trigger, err: anyhow::Error, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
+/// queue so they are uploaded later, when `may` allows it ([`queue_here`]). Before a
+/// launch only a look whether they are there, unless the game has started without waiting
+/// for that (`gate`).
+fn offline(ctx: &Ctx, game: &GameEntry, trigger: Trigger, err: anyhow::Error, gate: &Gate, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
     let message = format!("{err:#}");
     log(format!("{}: offline ({message})", game.key));
     let _ = state::update_game(&game.key, |g| g.last_error = Some(message.clone()));
     if matches!(trigger, Trigger::PreLaunch) {
+        if !gate.given_up() {
+            note_gone_at_launch(game);
+        }
         return Ok(Outcome::Offline { message });
     }
     queue_here(ctx, game, trigger, message, may)
@@ -50,10 +57,13 @@ fn offline(ctx: &Ctx, game: &GameEntry, trigger: Trigger, err: anyhow::Error, ma
 /// sync; after playing and in the background the saves changed here wait in
 /// the queue, as when the cloud can't be reached, and go up once syncing
 /// goes on. What the user asked for that needs the cloud is refused.
-fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
+fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger, gate: &Gate, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
     let message = crate::pause::Paused.to_string();
     match trigger {
         Trigger::PreLaunch => {
+            if !gate.given_up() {
+                note_gone_at_launch(game);
+            }
             log(format!("{}: syncing is paused; starting without a sync", game.key));
             Ok(Outcome::Offline { message })
         }
@@ -75,14 +85,16 @@ fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger, may: &dyn Fn() -> Resul
 fn queue_here(ctx: &Ctx, game: &GameEntry, trigger: Trigger, message: String, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
     let local = local_here(None, game, None, false)?;
     may()?;
+    note_gone(game, &local, || is_closed(game, trigger));
     let st = state::game(&game.key);
-    if local.is_empty() || st.last_synced_hash.as_deref() == Some(local.hash.as_str()) || !crate::converted::ready(game) {
+    let at = st.base();
+    if local.is_empty() || at.as_ref().is_some_and(|at| at.content_hash == local.hash) || !crate::converted::ready(game) {
         return Ok(Outcome::Offline { message });
     }
-    // At no version, with these saves waiting beside the history already
+    // On no version, with these saves waiting beside the history already
     // (they went there for want of a base, or wait as the copy kept in a
     // conflict): not queued once more.
-    if st.last_synced_id.is_none() && queued(&game.key)?.iter().any(|(m, _)| m.is_side() && m.content_hash == local.hash) {
+    if at.is_none() && queued(&game.key)?.iter().any(|(m, _)| m.is_side() && m.content_hash == local.hash) {
         return Ok(Outcome::Offline { message });
     }
     // Built on what this device synced last, and complete: what it would
@@ -91,9 +103,15 @@ fn queue_here(ctx: &Ctx, game: &GameEntry, trigger: Trigger, message: String, ma
         Some(l) => Place { game: l.game.clone(), line: l.line.clone(), folders: l.folders.clone(), dirs: l.dirs.clone() },
         None => Place::of_key(&game.key),
     };
-    let shot = Shot { bases: vec![st.last_synced_vv.clone()], parent: st.last_synced_id.clone(), trigger: Some(trigger), blind: true, ..Shot::default() };
+    let shot = Shot { trigger: Some(trigger), ..Shot::unread(game, &st, &local) };
     let manifest = stage_local(ctx, game, &place, &LineView::default(), &local, &shot)?;
     Ok(Outcome::Queued { id: manifest.id, reason: message })
+}
+
+/// Whether `game` isn't running in a sync with this trigger: one before or after playing
+/// is for a game that hasn't started yet, or has just ended.
+fn is_closed(game: &GameEntry, trigger: Trigger) -> bool {
+    matches!(trigger, Trigger::PreLaunch | Trigger::AutoExit) || !runs(game)
 }
 
 /// Sync one game. `trigger` labels a snapshot uploaded by this call.
@@ -105,7 +123,16 @@ pub fn sync(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigge
 /// sync of the game on this device is waited for first ([`lock_game`]),
 /// and that wait can be given up too.
 pub fn sync_with(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, gate: &Gate) -> Result<Outcome> {
-    run(ctx, game, resolution, trigger, gate, false)
+    run(ctx, game, resolution, trigger, gate, How::Whole)
+}
+
+/// [`sync_with`] once more before a launch, after the user chose between two
+/// versions: there may be more to choose from. The game stays on its line for
+/// this session, also when it was set to sync on another one ([`follow`]): what
+/// is newest there may not be what the user has just chosen. It goes there
+/// after playing.
+pub fn sync_again(ctx: &Ctx, game: &GameEntry, gate: &Gate) -> Result<Outcome> {
+    run(ctx, game, Resolution::Auto, Trigger::PreLaunch, gate, How::Stays)
 }
 
 /// A sync that writes nothing into the game's saves, which the user asked
@@ -116,7 +143,7 @@ pub fn sync_with(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: T
 /// game by game. A game the settings don't allow this for any more by the
 /// time it is its turn is left as it is ([`Withheld`], as the error).
 pub fn upload(ctx: &Ctx, game: &GameEntry) -> Result<Outcome> {
-    run(ctx, game, Resolution::Auto, Trigger::SyncNow, &Gate::default(), true)
+    run(ctx, game, Resolution::Auto, Trigger::SyncNow, &Gate::default(), How::Uploads)
 }
 
 /// Whether Ludonimbus writes a newer version of the game's own line into
@@ -135,14 +162,26 @@ pub fn pulls_by_itself(game: &GameEntry) -> bool {
             || super::auto::on(game))
 }
 
-fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, gate: &Gate, upload: bool) -> Result<Outcome> {
+/// What a sync leaves out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum How {
+    /// Nothing.
+    Whole,
+    /// It writes nothing into the game's saves ([`upload`]).
+    Uploads,
+    /// It doesn't go to another line ([`sync_again`]).
+    Stays,
+}
+
+fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, gate: &Gate, how: How) -> Result<Outcome> {
+    let upload = how == How::Uploads;
     gate.set_phase(Phase::Checking);
     let result = gate.check().and_then(|_| {
         let _lock = lock_game(&game.key, gate)?;
         let mut outcome = sync_or_again(ctx, game, &resolution, trigger, gate, upload)?;
         // Another device set this version to sync on another line: that is
         // where it goes on, once nothing is left to settle on this one.
-        let goes_on = resolution == Resolution::Auto && (!upload || allowed(ctx, &game.key).is_ok());
+        let goes_on = resolution == Resolution::Auto && how != How::Stays && (!upload || allowed(ctx, &game.key).is_ok());
         if goes_on && follow(ctx, game, &outcome, trigger, gate) {
             match sync_or_again(ctx, game, &resolution, trigger, gate, upload) {
                 // Held back since: what was done on the line it left stands.
@@ -254,15 +293,16 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     };
     let wait = |game: &GameEntry, e: anyhow::Error| {
         still()?;
-        offline(ctx, game, trigger, e, &still)
+        offline(ctx, game, trigger, e, gate, &still)
     };
     still()?;
     // A game Steam installed is managed only while Steam Cloud stays off.
     let game = &crate::steamcloud::rechecked(&ctx.cfg, fresh(ctx, game));
+    wait_for_note(game);
     if crate::pause::is_paused() {
         return match ctx.cloud() {
             Err(e) if cloud::is_not_configured(&e) => Ok(Outcome::NoCloud),
-            _ => paused(ctx, game, trigger, &still),
+            _ => paused(ctx, game, trigger, gate, &still),
         };
     }
     let cloud = match ctx.cloud() {
@@ -291,10 +331,12 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     s.gate = gate.clone();
     // Given up while the line was read: nothing more happens.
     gate.check()?;
-    // What waits from earlier comes first: the decision below has to see it.
-    // Before playing it waits on when the cloud needs upgrading first.
-    if !(launching && cloud.is_legacy().unwrap_or(false)) {
-        if !listed(&game.key).is_empty() {
+    // What waits from earlier comes first: the decision below has to see it, and
+    // only what is in the cloud can be asked about or be brought back. Before
+    // playing it waits on when the cloud really needs upgrading first.
+    let waits = !listed(&game.key).is_empty();
+    if !(launching && waits && cloud.still_has_to_be_upgraded().unwrap_or(false)) {
+        if waits {
             gate.set_phase(Phase::Uploading);
         }
         if let Err(e) = flush_while(cloud, &mut s.line, Some(game), None, &still) {
@@ -321,7 +363,9 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         log(format!("{}: the game hasn't made its save folder here yet; nothing to sync", game.key));
         return Ok(Outcome::NothingToSave);
     }
+    let last_session = state::game(&game.key).watched;
     let mut local = s.local()?;
+    note_gone(game, &local, || is_closed(game, trigger));
     // A version of the line that misses a pack, which this device can make
     // whole: after playing, before deciding, so it counts again.
     if !launching {
@@ -339,32 +383,46 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     let local_size = local.total_size;
     // What another version of the game left on the line doesn't count, and
     // an install of another version has nothing to do with it.
-    let look = crate::otherversion::look(&ctx.cfg, cloud, game, &s.line.place, with_queue(&s.line.view, &s.line.place, &game.key, ctx.device().0)?, &local);
+    let brings = steam_brings(cloud, &s.line);
+    let look = crate::otherversion::look(
+        &ctx.cfg,
+        cloud,
+        game,
+        &s.line.place,
+        with_queue(&s.line.view, &s.line.place, &game.key, Some(game), ctx.device().0, &brings)?,
+        &local,
+    );
     if let Some(why) = look.wrong {
         bail!(why);
     }
     let (seen, others) = (look.view, look.over);
     // An upload goes over it, so the line has one newest version again.
-    let over = |mut bases: Vec<crate::vv::Vv>| {
+    let over = |mut bases: Vec<Vv>| {
         bases.extend(others.iter().cloned());
         bases
     };
-    let mut loc = local_of(&local, &st);
+    let mut loc = local_in(game, &local, &st, &seen, &brings);
     let mut action = holding(decide::decide(&loc, &seen), &loc, &seen);
+    // The cloud's version a question would be about, as the page shows it.
+    let about = offered(game.backup_only(), &action, &seen, &loc, ctx.device().0);
     // A side the user picked, from what they saw: only while that holds.
     if let Some(shown) = resolution.seen() {
-        if let Some(changed) = changed_since(shown, matches!(resolution, Resolution::UseCloud(_)), &action, &seen, &local) {
+        if let Some(changed) = changed_since(shown, matches!(resolution, Resolution::UseCloud(_)), &action, &seen, about.as_deref(), &local) {
             log(format!("{}: the choice was made for {} and saves {}; it is not so any more, nothing written", game.key, shown.cloud, shown.local));
             return Ok(changed);
         }
     }
+    // The one a side picked without saying which is taken against: that too,
+    // unless it is what is here, as a game that Steam Cloud keeps may show.
+    let here = |id: &String| local.unseen.is_empty() && seen.get(id).is_some_and(|s| s.content_hash == local.hash);
+    let unbound = about.clone().filter(|id| !here(id)).or_else(|| offered(false, &action, &seen, &loc, ctx.device().0));
     // 「用本机的」 where the files missing here are what differs, and what the
     // user was shown: the saves here are all there are then. With changes
     // here too the question was about those, and what is missing goes along.
-    if matches!(resolution, Resolution::UseLocal(_)) && !local.unseen.is_empty() && !matches!(action, Action::Push { .. } | Action::Conflict { .. }) {
+    if matches!(resolution, Resolution::UseLocal(_)) && !local.unseen.is_empty() && missing_is_shown(status_of(game, &action, &loc, &seen)) {
         log(format!("{}: {} file(s) missing here were given up for the saves that are here", game.key, local.unseen.len()));
         local = local.all_there_is();
-        loc = local_of(&local, &st);
+        loc = local_in(game, &local, &st, &seen, &brings);
         action = holding(decide::decide(&loc, &seen), &loc, &seen);
     }
     // A sync nobody chose writes a newer version only where the game
@@ -373,6 +431,10 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     if resolution == Resolution::Auto {
         let pull = |a: &Action| match a {
             Action::Pull { id } => Some(id.clone()),
+            // None of the newest ones is what is here.
+            Action::Conflict { candidates, .. } if !candidates.iter().any(|id| seen.get(id).is_some_and(|s| s.content_hash == local.hash)) => {
+                candidates.last().cloned()
+            }
             _ => None,
         };
         let mut hold = |action: Action, why: Skip, rule: &dyn Fn(Action) -> Action| {
@@ -398,7 +460,6 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         let version = pull(&action).and_then(|id| seen.get(&id)).and_then(|e| e.game_version.clone()).unwrap_or_default();
         action = hold(action, Skip::TooNew { version }, &|a| not_too_new(game, a, &seen, &local));
     }
-    let device = ctx.device();
     // Asked while this device still is at the version the files are missing
     // from.
     let missing_stay = resolution == Resolution::Auto && (stay_missing(game, trigger, upload) || may_have_moved(game, &local));
@@ -421,18 +482,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         },
         (Action::Adopt { id }, _) => {
             if let Some(head) = seen.get(&id) {
-                // The saves here with what goes along are that version: the
-                // files of it that are not among them are the same ones.
-                mark_synced(&game.key, &id, &head.vv, &head.content_hash, &head.device_name, device.0, &local.left_out)?;
-                // Its manifest isn't on this device; the next upload of a
-                // large save is a complete one. With files of it that are
-                // not here it is fetched: a version made while the cloud
-                // can't be reached takes them from it.
-                let manifest = match local.left_out.is_empty() && local.unseen.is_empty() {
-                    true => None,
-                    false => cloud::saves::manifest(cloud.files(), &s.line.place, &s.line.view, &id).ok(),
-                };
-                remember_base(&game.key, manifest.as_ref());
+                s.adopt(&local, head, &seen)?;
             }
             Outcome::UpToDate
         }
@@ -440,40 +490,50 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             let target = match shown {
                 // Checked above: still the version the comparison is about.
                 Some(shown) => Some(shown.cloud.clone()),
-                // Unbound: the version the conflict noted as the cloud's,
-                // while it still is a newest version.
-                None => {
-                    let usable = s.line.view.usable();
-                    let noted = st.conflict.as_ref().map(|c| c.cloud_id.clone()).filter(|id| usable.head_entries().any(|h| &h.id == id));
-                    noted.or_else(|| other_side(&usable, &local.hash))
-                }
+                // Unbound: what the comparison is about now. Not the version
+                // the conflict noted: the saves here may have gone on since.
+                None => unbound,
             };
             let Some(target) = target else {
                 bail!(crate::tr!("云端还没有这个游戏的存档", "The cloud has no saves of this game yet"));
             };
             let pulled = s.pull(&local, &target)?;
-            s.make_current(&target, Trigger::Restore, launching)?;
+            s.settle_on(&target, &loc, &seen, &others, launching)?;
             pulled
         }
-        (_, Resolution::UseLocal(_)) => {
+        (_, Resolution::UseLocal(shown)) => {
             if local.is_empty() {
                 bail!(crate::tr!("本地没有存档，不能以本地为准", "There are no local saves to keep"));
             }
-            let Action::Push { bases, parent } = decide::settle(&loc, &seen) else { return Ok(Outcome::NothingToSave) };
+            let shown = shown.as_ref().map(|s| s.cloud.clone()).or(unbound).unwrap_or_default();
+            let Action::Push { bases, parent, knows } = decide::over(&loc, &seen, &shown) else { return Ok(Outcome::NothingToSave) };
             let comment = crate::tr!("冲突时选择保留本地存档", "Kept this PC's saves in a conflict");
-            let local = s.over_all(local.clone())?;
-            s.push(&local, Shot { bases: over(bases), parent, trigger: Some(Trigger::SyncNow), comment, ..Shot::default() }, launching)?
+            let local = s.over_shown(local.clone())?;
+            s.push(&local, Shot { bases: over(bases), knows, parent, trigger: Some(Trigger::SyncNow), comment, ..Shot::default() }, launching)?
         }
         (Action::Pull { id }, Resolution::Auto) => s.pull_or_hold(&local, &id, &loc)?,
-        (Action::Push { bases, parent }, Resolution::Auto) => {
-            s.push(&local, Shot { bases: over(bases), parent, trigger: Some(trigger), ..Shot::default() }, launching)?
+        (Action::Push { bases, parent, knows }, Resolution::Auto) => {
+            s.push(&local, Shot { bases: over(bases), knows, parent, trigger: Some(trigger), ..Shot::default() }, launching)?
         }
-        (Action::Conflict { candidates, local_is_candidate }, Resolution::Auto) => s.conflict(&local, &candidates, local_is_candidate, trigger)?,
+        (Action::Conflict { candidates, local_is_candidate }, Resolution::Auto) => {
+            let older_app = decide::older_app(&loc, &seen, ctx.device());
+            let who_changed = decide::who_changed(&loc, &seen, ctx.device().0, about.as_deref().unwrap_or_default());
+            s.conflict(&local, Question { about, candidates, local_is_candidate, older_app, who_changed }, trigger)?
+        }
     };
+    // Without this note the next answer goes by the clocks ([`Session::over_shown`]).
+    let moved = matches!(outcome, Outcome::Uploaded { .. } | Outcome::Queued { .. } | Outcome::Pulled { .. });
+    if moved && resolution != Resolution::Auto && seen.is_forked() {
+        let mut answered = Vv::new();
+        seen.head_entries().for_each(|h| answered.join(&h.vv));
+        let _ = state::update_game(&game.key, |g| g.answered = answered);
+    }
     let outcome = match local.unseen.is_empty() || matches!(resolution, Resolution::UseLocal(_)) {
         true => outcome,
         false => with_missing(&mut s, game, &local, outcome, missing_stay, &resolution, trigger)?,
     };
+    let read = (!matches!(outcome, Outcome::Pulled { .. })).then_some(&local);
+    note_in_step(&game.key, last_session, read);
     // The version this device builds on changed: for a large save the other
     // devices are told now, not hours later. After playing, an upload is
     // told at once whatever its size: the other devices' background looks at
@@ -509,24 +569,44 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     Ok(outcome)
 }
 
+/// What was seen of a session that is over says nothing more once what it left is in
+/// the cloud, or gone from here: it may still come back (Steam Cloud, a memory card).
+/// `last_session`: what was noted before the saves here were read, as `local` (`None`:
+/// they are what was just synced).
+fn note_in_step(key: &str, last_session: Option<Watched>, local: Option<&LocalState>) {
+    let Some(last_session) = last_session.filter(|w| w.after.is_some()) else { return };
+    let is_at = |at: decide::Base| local.is_none_or(|local| local.unseen.is_empty() && at.content_hash == local.hash);
+    let is_done = |g: &GameState| g.watched.as_ref() == Some(&last_session) && g.pending.is_empty() && g.base().is_some_and(is_at);
+    if !is_done(&state::game(key)) {
+        return;
+    }
+    let noted = state::update_game(key, |g| {
+        if is_done(g) {
+            g.watched = None;
+        }
+    });
+    if let Err(e) = noted {
+        log(format!("{key}: can't note that the last session is done with: {e:#}"));
+    }
+}
+
 /// Whether a side the user picked was picked from what is still so
 /// ([`Seen`]): the saves here are the ones compared, and the cloud's
-/// version they were shown is still the one the comparison is about
-/// ([`offered`]), so taking it buries no newer progress they didn't see and
-/// keeping the saves here goes over nothing they didn't see either. When
+/// version they were shown is still the one the comparison is about (`now`,
+/// from [`offered`]), so taking it buries no newer progress they didn't see
+/// and keeping the saves here goes over nothing they didn't see either. When
 /// not, what the user is asked about next ([`Outcome::Changed`]); nothing
 /// is written. Taking the cloud's version when the saves here already are
 /// exactly it is not turned back: nothing is to be written.
-fn changed_since(shown: &Seen, taking_cloud: bool, action: &Action, view: &LineView, local: &LocalState) -> Option<Outcome> {
+fn changed_since(shown: &Seen, taking_cloud: bool, action: &Action, view: &LineView, now: Option<&str>, local: &LocalState) -> Option<Outcome> {
     if taking_cloud && matches!(action, Action::Nothing | Action::Adopt { .. }) && view.get(&shown.cloud).is_some_and(|e| e.content_hash == local.hash) {
         return None;
     }
-    let now = offered(action, view, &local.hash);
     let local_changed = local.hash != shown.local;
-    if !local_changed && now.as_deref() == Some(shown.cloud.as_str()) {
+    if !local_changed && now == Some(shown.cloud.as_str()) {
         return None;
     }
-    Some(Outcome::Changed { cloud: now.and_then(|id| summary_of(view, &id)), local: local_changed })
+    Some(Outcome::Changed { cloud: now.and_then(|id| summary_of(view, id)), local: local_changed })
 }
 
 /// Saves of the game are gone from this device: the scan finds none, while
@@ -619,12 +699,13 @@ fn not_into_missing(key: &str, action: Action) -> Action {
 /// - A newer version in the cloud is left there: Steam Cloud brings that
 ///   progress, and once the saves here are the same, [`Action::Adopt`]
 ///   marks them synced.
-/// - Saves here that differ from what the cloud has are uploaded without a
-///   question ([`steam_decided`]).
+/// - Saves here that nobody can show to go on from the newest version are
+///   uploaded as one more newest version beside it, without a question
+///   ([`steam_decided`]).
 ///
 /// What the user asks for (a version from the cloud, a restore) still is
 /// done: that is not decided here.
-fn backup_only(game: &GameEntry, action: Action, local: &Local, view: &LineView) -> Action {
+pub(super) fn backup_only(game: &GameEntry, action: Action, local: &Local, view: &LineView) -> Action {
     match action {
         Action::Pull { id } => {
             log(format!("{}: {id} in the cloud is newer; Steam Cloud keeps this game's saves, so nothing is written", game.key));
@@ -635,19 +716,18 @@ fn backup_only(game: &GameEntry, action: Action, local: &Local, view: &LineView)
     }
 }
 
-/// Where saves go that Steam Cloud keeps and that differ from the line's
-/// newest version: on top of every newest one, Steam Cloud having decided
-/// that they are current. Where one of those was made by another version of
-/// the game ([`crate::versions`]) Steam Cloud knows nothing of that
-/// progress: they go beside it, and whoever syncs that version is asked.
+/// Where saves go that Steam Cloud keeps and that nobody can show to go on
+/// from the line's newest version: beside it, as one more newest version
+/// ([`decide::beside`]). Steam Cloud decided that they are current *here*;
+/// that they hold what the other devices made nobody said (#367), nor does
+/// Steam Cloud know the progress of another version of the game
+/// ([`crate::versions`]). A device Ludonimbus syncs then asks.
 pub(super) fn steam_decided(game: &GameEntry, local: &Local, view: &LineView) -> Action {
-    let ours = super::platform(game);
-    if view.usable().head_entries().all(|h| h.platform.is_empty() || h.platform == ours) {
-        log(format!("{}: these saves differ from the cloud's; Steam Cloud decided they are current, so they are uploaded", game.key));
-        return decide::settle(local, view);
+    let action = decide::beside(local, &view.usable());
+    if matches!(action, Action::Push { .. }) {
+        log(format!("{}: these saves don't show that they go on from the cloud's newest; Steam Cloud keeps them, so they go up beside it", game.key));
     }
-    log(format!("{}: these saves differ from another version's; Steam Cloud doesn't know that one, so they go beside it", game.key));
-    decide::beside(local, &view.usable())
+    action
 }
 
 /// Whether a sync only uploads ([`upload_only`]): one in the background
@@ -737,7 +817,8 @@ fn not_too_new(game: &GameEntry, action: Action, view: &LineView, local: &LocalS
     Action::Nothing
 }
 
-/// Compare local and cloud without changing anything.
+/// Compare local and cloud without changing anything. Only that saves are gone here is
+/// noted ([`note_gone_seen`]), as nobody can tell once there are others.
 pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
     let st = state::game(&game.key);
     let mut report = StatusReport {
@@ -753,6 +834,8 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
         last_sync_at: st.last_sync_at,
         pending: st.pending.len(),
         checked_at: Utc::now(),
+        older_app: None,
+        who_changed: None,
         too_new: None,
         incomplete: false,
         missing: Vec::new(),
@@ -772,6 +855,12 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
     report.local_size = local.total_size;
     report.local_hash = Some(local.hash.clone());
     report.local_at = local.modified();
+    // The same while the cloud isn't there to ask.
+    let look_alone = |game: &GameEntry, local: &LocalState| {
+        if let Ok(local) = with_carried(None, game, None, false, local.clone()) {
+            note_gone_seen(game, &local);
+        }
+    };
 
     let cloud = match ctx.cloud() {
         Ok(c) => c,
@@ -780,14 +869,21 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
             return report;
         }
         Err(e) => {
+            look_alone(game, &local);
             report.status = Status::Offline;
             report.message = Some(format!("{e:#}"));
             return report;
         }
     };
-    let (line, view) = match cloud.open(&game.key).and_then(|l| Ok((with_queue(&l.view, &l.place, &game.key, ctx.device().0)?, l))) {
+    let opened = cloud.open(&game.key).and_then(|l| {
+        let brings = steam_brings(cloud, &l);
+        let view = with_queue(&l.view, &l.place, &game.key, Some(game), ctx.device().0, &brings)?;
+        Ok((view, l))
+    });
+    let (line, view) = match opened {
         Ok((view, l)) => (l, view),
         Err(e) => {
+            look_alone(game, &local);
             report.status = if cloud::is_unavailable(&e) { Status::Offline } else { Status::Error };
             report.message = Some(format!("{e:#}"));
             return report;
@@ -832,6 +928,8 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
     report.local_hash = Some(local.hash.clone());
     report.missing = snapshot::missing_folders(game, &local).iter().map(|p| p.display().to_string()).collect();
     report.snapshot_count = view.snapshots.len();
+    note_gone_seen(game, &local);
+    let st = state::game(&game.key);
     // As a sync sees the line: without what another version left on it.
     let look = crate::otherversion::look(&ctx.cfg, cloud, game, &line.place, view, &local);
     if look.wrong.is_some() {
@@ -840,12 +938,12 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
     }
     let view = look.view;
     report.incomplete = view.newest_is_incomplete();
-    let loc = local_of(&local, &st);
+    let loc = local_in(game, &local, &st, &view, &steam_brings(cloud, &line));
     let action = holding(decide::decide(&loc, &view), &loc, &view);
     // The version the comparison is about: what the app shows as the
     // cloud's side and a choice made from it carries. Without a usable
     // one, the line's newest.
-    report.head = offered(&action, &view, &local.hash)
+    report.head = offered(game.backup_only(), &action, &view, &loc, ctx.device().0)
         .and_then(|id| summary_of(&view, &id))
         .or_else(|| view.heads.last().and_then(|&i| view.snapshots.get(i)).map(|s| SnapshotSummary::of(s, true)));
     if let Some(head) = &report.head {
@@ -855,10 +953,108 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
             report.too_new = head.game_version.clone();
         }
     }
-    report.status = decide::Status::of(&action, &loc, &view).into();
-    // Changes here are uploaded first, and a conflict is settled first.
-    if matches!(report.status, Status::CanRestore | Status::CloudNewer | Status::Synced) && missing_here(&local, &st) {
+    report.status = status_of(game, &action, &loc, &view);
+    if report.status == Status::Conflict {
+        report.older_app = decide::older_app(&loc, &view, ctx.device());
+        report.who_changed = Some(decide::who_changed(&loc, &view, ctx.device().0, report.head.as_ref().map_or("", |h| &h.id)));
+    }
+    if missing_is_shown(report.status) && missing_here(&local, &st) {
         report.status = Status::SavesMissing;
     }
     report
+}
+
+/// How the page shows the saves of `game` ([`Local`]) against the line,
+/// `action` being what [`decide::decide`] said.
+fn status_of(game: &GameEntry, action: &Action, local: &Local, view: &LineView) -> Status {
+    match game.backup_only() {
+        true => decide::Status::of_steams(action, local, view),
+        false => decide::Status::of(action, local, view),
+    }
+    .into()
+}
+
+/// Whether the page shows that saves are missing here, where some are
+/// ([`Status::SavesMissing`]), instead of `status`: changes here are uploaded
+/// first, and a conflict is settled first.
+fn missing_is_shown(status: Status) -> bool {
+    matches!(status, Status::CanRestore | Status::CloudNewer | Status::Synced)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{note_synced, play_without, savelines};
+    use super::*;
+    use crate::cloud::known::Known;
+    use crate::cloud::lineage;
+
+    fn session(before: &str, after: Option<&str>) -> Watched {
+        Watched { since: Utc::now(), before: Some(before.into()), missing: Vec::new(), after: after.map(Into::into), slept: false }
+    }
+
+    /// What was seen of a session that is over is done with once everything here is in
+    /// the cloud: nothing waits, nothing is missing, and the saves are those of the
+    /// version this device is at.
+    #[test]
+    fn a_session_that_is_over_is_done_with_once_in_step() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path());
+        let (over, goes_on) = (session("a1", Some("a2")), session("a1", None));
+        let st = GameState { last_synced_id: Some("a2".into()), last_synced_hash: Some("a2".into()), watched: Some(over.clone()), ..GameState::default() };
+        // `seen` is what was noted as the saves were read.
+        let done = |st: &GameState, seen: &Watched, local: Option<&LocalState>| {
+            state::update_game("g", |g| *g = st.clone()).unwrap();
+            note_in_step("g", Some(seen.clone()), local);
+            state::game("g").watched.is_none()
+        };
+        let here = |hash: &str| LocalState { hash: hash.into(), ..LocalState::default() };
+        assert!(done(&st, &over, Some(&here("a2"))) && done(&st, &over, None));
+        assert!(!done(&st, &over, Some(&here("played since"))));
+        assert!(!done(&st, &over, Some(&LocalState { unseen: vec!["saves/slot2".into()], ..here("a2") })));
+        assert!(!done(&GameState { pending: vec!["a2".into()], ..st.clone() }, &over, Some(&here("a2"))));
+        assert!(!done(&GameState { last_synced_id: None, ..st.clone() }, &over, Some(&here("a2"))));
+        // One that goes on, and one that began since the saves were read.
+        for (seen, now) in [(&goes_on, &goes_on), (&over, &goes_on)] {
+            assert!(!done(&GameState { watched: Some(now.clone()), ..st.clone() }, seen, Some(&here("a2"))));
+        }
+    }
+
+    /// A game that goes to another save line or folder has synced nothing there:
+    /// nothing stays of what was noted. One that the user begins anew has synced what it has: only the saves here don't go
+    /// on from that.
+    #[test]
+    fn what_stays_of_a_game_that_starts_over_or_begins_anew() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = crate::paths::TestEnv::new();
+        env.set("LUDONIMBUS_HOME", tmp.path());
+        let mut knows = Known::default();
+        knows.add("b", 1, 1);
+        let at = decide::Base { id: "b1".into(), vv: Vv::next([], "b", 0), content_hash: "b1".into(), by: "b".into(), knows };
+        let noted = || {
+            let g = serde_json::to_value(state::game("g")).unwrap();
+            let of_that = |(name, value): (&String, &serde_json::Value)| {
+                ((name.starts_with("lastSync") || ["watched", "wasSteams", "leftAt", "answered"].contains(&name.as_str())) && !value.is_null())
+                    .then(|| name.clone())
+            };
+            g.as_object().unwrap().iter().filter_map(of_that).collect::<Vec<String>>()
+        };
+        for (starts_over, stays) in [(savelines::start_over as fn(&str) -> Result<()>, 0), (play_without, 8)] {
+            state::update_game("g", |g| {
+                note_synced(g, &at, "B", "a", &[]);
+                g.watched = Some(session("b1", None));
+                g.was_steams = true;
+                g.left_at = Some(lineage::LeftAt { id: "a1".into() });
+                g.answered = at.vv.clone();
+            })
+            .unwrap();
+            assert_eq!(noted().len(), 11, "{:?}", noted());
+            starts_over("g").unwrap();
+            assert!(noted().len() == stays && noted().iter().all(|name| name.starts_with("lastSync") || name == "answered"), "{:?}", noted());
+            assert!(state::game("g").base().is_none());
+        }
+        assert!(state::game("g").anew);
+        savelines::start_over("g").unwrap();
+        assert!(!state::game("g").anew);
+    }
 }
