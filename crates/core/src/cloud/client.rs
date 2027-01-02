@@ -696,12 +696,16 @@ impl Cloud {
     /// asks which to continue, as after any two devices played at once.
     /// Lines with other files stay lines of their own on the one card.
     ///
+    /// A card that is in use and yet marked as deleted is put right as well
+    /// ([`Cloud::put_back`]).
+    ///
     /// No request unless there is something to merge. Returns whether
     /// records were written.
     fn merge_duplicates(&self, records: &[v2::GameRecord]) -> Result<bool> {
         let found = library::dedupe_with(records, &library::same_saves);
+        let put_back = self.put_back(records, |id| !found.iter().any(|d| d.survivor.id == id || d.losers.iter().any(|r| r.id == id)));
         if found.is_empty() {
-            return Ok(false);
+            return Ok(put_back);
         }
         let now = Utc::now();
         for d in &found {
@@ -719,6 +723,41 @@ impl Cloud {
             }
         });
         Ok(true)
+    }
+
+    /// Take the tag of a deleted game off the cards `which` that are in use
+    /// ([`library::deletions`]). Ludonimbus up to 1.1.1 leaves it there when a
+    /// deleted card turns out to be the same game, and deletes the saves for
+    /// good by it 30 days later. No request unless there is such a card.
+    /// Returns whether one was written; one that couldn't be is tried again
+    /// the next time.
+    fn put_back(&self, records: &[v2::GameRecord], which: impl Fn(&str) -> bool) -> bool {
+        let mut wrote = false;
+        for card in library::live(records).filter(|card| which(&card.id)) {
+            let tags = library::tags_of(records, card);
+            if tags == card.tags {
+                continue;
+            }
+            match library::save(&self.store, &v2::GameRecord { tags, ..card.clone() }, &self.device_id, Utc::now()) {
+                Ok(_) => {
+                    wrote = true;
+                    logger::log("cloud", format!("{}: marked as deleted by a card that became part of it; it is in use, put back", card.id));
+                }
+                Err(e) => logger::log("cloud", format!("{}: is in use, but couldn't be put back: {e:#}", card.id)),
+            }
+        }
+        if wrote {
+            self.forget_library();
+        }
+        wrote
+    }
+
+    /// Put every card right that says it is deleted and is in use
+    /// ([`Cloud::put_back`]). Nothing on a cloud this build may not write.
+    pub fn put_back_in_use(&self) {
+        if let (Ok(Access::ReadWrite), Ok(library)) = (self.access(), self.library()) {
+            self.put_back(&library.records, |_| true);
+        }
     }
 
     pub fn kind(&self) -> &'static str {
@@ -876,8 +915,9 @@ impl Cloud {
     }
 
     /// The tags of every card ([`v2::GameRecord::tags`]: the collection's
-    /// shelves, [`crate::shelf`]), by record id. A record another took over
-    /// has the survivor's. Nothing on a cloud of the older layout.
+    /// shelves, [`crate::shelf`]) as they count ([`library::tags_of`]), by
+    /// record id. A record another took over has the survivor's. Nothing on a
+    /// cloud of the older layout.
     pub fn record_tags(&self) -> Result<BTreeMap<String, Vec<String>>> {
         if self.access()? == Access::Legacy {
             return Ok(BTreeMap::new());
@@ -887,8 +927,8 @@ impl Cloud {
             .records
             .iter()
             .filter_map(|r| {
-                let card = library::resolve(&library.records, &r.id)?;
-                (!card.tags.is_empty()).then(|| (r.id.clone(), card.tags.clone()))
+                let tags = library::tags_of(&library.records, library::resolve(&library.records, &r.id)?);
+                (!tags.is_empty()).then(|| (r.id.clone(), tags))
             })
             .collect())
     }

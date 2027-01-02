@@ -14,13 +14,13 @@
 //! one reads the record and writes it (two requests), only when the user
 //! asks.
 
-use crate::cloud::library;
 use crate::cloud::v2::GameRecord;
+use crate::cloud::{library, Cloud};
 use crate::config::AppConfig;
 use crate::sync::Ctx;
 use crate::{savelib, tr};
-use anyhow::{bail, Result};
-use chrono::Utc;
+use anyhow::{anyhow, bail, Result};
+use chrono::{DateTime, SecondsFormat, Utc};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -41,7 +41,9 @@ pub const COLLECTION: &str = "col:";
 pub const ORDER: &str = "ord:";
 /// Deleted by the user (「最近删除」): `del:<when, RFC 3339>`. The card is in
 /// no library any more and goes for good [`crate::cloud::TRASH_DAYS`] later
-/// ([`crate::cloudtrash`]), unless it is put back first. A card has one.
+/// ([`crate::cloudtrash`]), unless it is put back first. A card has one, and
+/// those of the cards that became part of it when they were deleted too
+/// ([`library::deletions`]).
 pub const DELETED: &str = "del:";
 
 /// The tags a card has at most one of: a new one replaces the one before.
@@ -66,9 +68,28 @@ pub fn valid(tag: &str) -> bool {
     false
 }
 
-/// When the card with these tags was deleted (「最近删除」), if it was.
-pub fn deleted_at(tags: &[String]) -> Option<chrono::DateTime<Utc>> {
-    tags.iter().find_map(|t| t.strip_prefix(DELETED)).and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()).map(|at| at.with_timezone(&Utc))
+/// When the card with these tags was deleted (「最近删除」), if it was: the
+/// last time, where it is made of several.
+pub fn deleted_at(tags: &[String]) -> Option<DateTime<Utc>> {
+    deletions(tags).max()
+}
+
+/// Every time these tags say the card, or one that became part of it, was
+/// deleted.
+pub(crate) fn deletions(tags: &[String]) -> impl Iterator<Item = DateTime<Utc>> + '_ {
+    tags.iter().filter_map(|t| DateTime::parse_from_rfc3339(t.strip_prefix(DELETED)?).ok()).map(|at| at.with_timezone(&Utc))
+}
+
+/// The tag of a card deleted at `at`. To the millisecond, as versions are
+/// named: one made just before the deletion is no reason to bring the game
+/// back.
+pub(crate) fn deleted_tag(at: DateTime<Utc>) -> String {
+    format!("{DELETED}{}", at.to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+
+/// Take what says that the card is deleted off its tags.
+pub(crate) fn undelete(tags: &mut Vec<String>) {
+    tags.retain(|t| !t.starts_with(DELETED));
 }
 
 /// The record a game of this device belongs to: the card it joined, else
@@ -121,7 +142,7 @@ fn change(ctx: &Ctx, keys: &[String], what: impl Fn(&mut Vec<String>)) -> Result
     let store = cloud.files();
     let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for key in keys {
-        let Some(mut record) = current(store, &record_of(&ctx.cfg, key))? else { continue };
+        let Some(mut record) = current(cloud, &record_of(&ctx.cfg, key))? else { continue };
         if done.contains_key(&record.id) {
             continue;
         }
@@ -134,11 +155,16 @@ fn change(ctx: &Ctx, keys: &[String], what: impl Fn(&mut Vec<String>)) -> Result
         }
     }
     if done.is_empty() {
-        bail!(tr!("这个游戏还没有上传过存档，云端没有它的记录", "This game hasn't uploaded any saves yet, so the cloud has no record of it"));
+        return Err(no_card());
     }
     cloud.forget_records();
     savelib::remember_tags(&ctx.cfg, &done);
     Ok(done)
+}
+
+/// The cloud has no card of the game.
+pub(crate) fn no_card() -> anyhow::Error {
+    anyhow!(tr!("这个游戏还没有上传过存档，云端没有它的记录", "This game hasn't uploaded any saves yet, so the cloud has no record of it"))
 }
 
 /// What [`edit`] did.
@@ -185,7 +211,7 @@ pub fn edit(ctx: &Ctx, edits: &BTreeMap<String, (Vec<String>, Vec<String>)>, dea
                 out.more = true;
                 return Ok(());
             }
-            let Some(record) = current(store, &id)? else { continue };
+            let Some(record) = current(cloud, &id)? else { continue };
             let card = cards.entry(record.id.clone()).or_insert_with(|| (record, BTreeSet::new(), BTreeSet::new(), Vec::new()));
             card.1.extend(on);
             card.2.extend(off);
@@ -228,14 +254,20 @@ pub fn edit(ctx: &Ctx, edits: &BTreeMap<String, (Vec<String>, Vec<String>)>, dea
 }
 
 /// The card `id` as the cloud has it now, past any that were merged into
-/// another.
-pub(crate) fn current(store: &dyn crate::cloud::store::Store, id: &str) -> Result<Option<GameRecord>> {
+/// another, with its tags as they count ([`library::tags_of`]: the other
+/// cards are only looked at when it says it is deleted).
+pub(crate) fn current(cloud: &Cloud, id: &str) -> Result<Option<GameRecord>> {
     let mut id = id.to_string();
     for _ in 0..8 {
-        let Some(r) = library::read(store, &id)? else { return Ok(None) };
+        let Some(mut r) = library::read(cloud.files(), &id)? else { return Ok(None) };
         match r.merged_into.clone() {
             Some(next) if next != id => id = next,
-            _ => return Ok(Some(r)),
+            _ => {
+                if deleted_at(&r.tags).is_some() {
+                    r.tags = library::tags_of(&cloud.library()?.records, &r);
+                }
+                return Ok(Some(r));
+            }
         }
     }
     Ok(None)
@@ -258,7 +290,7 @@ pub fn retag(ctx: &Ctx, from: &str, to: Option<&str>) -> Result<BTreeMap<String,
     let ids: Vec<String> = all.iter().filter(|(_, t)| t.iter().any(|x| x == from)).map(|(id, _)| id.clone()).collect();
     let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for id in ids {
-        let Some(mut record) = current(store, &id)? else { continue };
+        let Some(mut record) = current(cloud, &id)? else { continue };
         if done.contains_key(&record.id) {
             continue;
         }

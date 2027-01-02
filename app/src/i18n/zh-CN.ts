@@ -2476,7 +2476,7 @@ export const trash = {
   gameRestored: (name: string) => `「${name}」已放回游戏库`,
   purgeGameConfirm: (name: string) => `彻底删除「${name}」所有版本的云端存档？删除后无法恢复。`,
   gamePurged: (name: string) => `已彻底删除「${name}」`,
-  gameBack: (name: string) => `「${name}」删除之后又有设备上传过存档，已经放回游戏库`,
+  gameBack: (name: string) => `「${name}」还有设备在用，没有删除，已经放回游戏库`,
 };
 
 export const media = {

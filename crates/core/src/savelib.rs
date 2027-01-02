@@ -533,6 +533,8 @@ pub fn refresh(cfg: &AppConfig, cloud: &Cloud) -> Result<Cached> {
     // game defined) was done here since, and stays over what was read.
     let before = cached(cfg);
     let games = cloud.list_games()?;
+    // A game in use that an older version left marked as deleted comes back.
+    cloud.put_back_in_use();
     // The shelves are an extra: the list stands without them.
     let tags = cloud.record_tags().unwrap_or_else(|e| {
         crate::logger::log("app", format!("reading the cards' shelves failed: {e:#}"));

@@ -38,6 +38,7 @@ The grey cards under "In the cloud" at the bottom of the game library (games who
 - The saves of every version go to Settings → General & sync → Recently deleted, and the game leaves the library on every device. The message right after has "Undo".
 - For 30 days, "Put back in the library" in Recently deleted brings it back; after that it is deleted for good, or right away with "Delete forever" there.
 - When another device still manages the game and uploads saves after it was deleted, it comes back to the library instead of being deleted for good.
+- When a game has two cards in the cloud and you deleted only one of them, it is in the library once Ludonimbus finds out that they are one game and makes one card of them; the saves of the deleted card come back with it. With both deleted, the game stays deleted, and the 30 days count from the later day.
 
 ## Syncing with Steam {#steam}
 
