@@ -51,6 +51,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - Linux 上用夸克网盘或百度网盘时，从 Steam 打开的游戏退出以后，Steam 不再一直显示它正在运行，存档也照常上传；从 Steam 打开的 Ludonimbus 退出以后也是。
 - 英文界面的大屏幕模式：在 Steam Deck 的屏幕上，右上角的时间不再被截掉一半。
 - 「玩一下再找」不再漏掉游戏刚建好的存档文件夹。在 Linux（包括 Steam Deck）上，游戏第一次存档时新建文件夹、马上写入，这个文件夹以前偶尔不在列表里，只好再玩一次或者自己去找。游戏先把存档写进另一个文件夹、再整个改名或挪过去的，现在也能列出来：以前在 Linux 上列不出来，改名的在 Windows 上也列不出来。
+- 旧版 WebView2 上登录 Epic，窗口不再来回闪，能登录上了；页面读不出来时会停下说明。
 
 ### English
 
@@ -97,6 +98,7 @@ Each section is shown as-is on the GitHub Release page and in the in-app update 
 - On Linux with Quark or Baidu Netdisk, Steam no longer goes on showing a game as running after you quit it, and its saves are uploaded as usual; the same for Ludonimbus itself when it was opened from Steam.
 - Big screen mode in English: the clock at the top right is no longer cut off on the Steam Deck's screen.
 - "Play and find" no longer misses a save folder a game has just made. On Linux (Steam Deck included), a folder made for the first save and written into right away was sometimes not listed, so you had to play again or look for it yourself. Saves a game writes into another folder and then renames or moves as a whole are listed too: such a folder was missing on Linux before, and a renamed one on Windows as well.
+- With an older WebView2, the window for signing in to Epic no longer flickers back and forth, and the sign-in works; when the page can't be read, it stops and says so.
 
 ## 1.1.1
 
