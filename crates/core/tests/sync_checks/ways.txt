@@ -4,6 +4,7 @@
 // (SYNC_MOMENTS=write, docs/testing.md), nobody else.
 
 启动前：别的设备有更新的存档，取回来
+  #384 Question at read b.sav > read state.json #2: fails
   #377 Torn at swap a.sav: held
   #377 Torn at swap b.sav: held
   #382 Replaced at read b.sav > read state.json .. swap a.sav.lnold: Bob plays b8
@@ -39,12 +40,13 @@
 
 启动前：两边都有新进度，选「使用本机存档」
   #393 Replaced at swap cloud-cache/<name>/<name>.json > read the saves: fails
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #9 .. swap cloud-cache/<name>/<name>.json > read state.json #11: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #12 .. swap cloud-cache/<name>/<name>.json > read pending #6: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #9 .. swap cloud-cache/<name>/<name>.json > read state.json #10: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #11: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #12 .. swap cloud-cache/<name>/<name>.json > read state.json #14: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #15 .. swap cloud-cache/<name>/<name>.json > read state.json #16: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #17: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #18: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #19: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #20: held
   #347 Choice at swap cloud-cache/<name>/<name>.json > read config.json .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Bob picks the folder with b8
 
 启动前：本机的存档不见了，取回来
@@ -88,6 +90,7 @@
   #375 GoneOver at lock locks/sync-<game>.lock > read config.json: held
   #375 GoneOver at read lines/<game>.json .. read index > swap cloud-cache/<name>/<name>.json: held
   #375 GoneOver at write lines/<game>.json .. swap lines/<game>.json: held
+  #375 GoneOver at swap lines/<game>.json > read pending #4: held
   #375 GoneOver at swap lines/<game>.json > read cloud-cache/<name>/<name>.json .. read version > swap cloud-cache/<name>/<name>.json: held
   #375 GoneOver at read version > read pending: held
   #375 GoneOver at remove staging/<name>/packs/<name>/pack-0.zip: held
@@ -100,6 +103,7 @@
   #375 GoneOver at swap b.sav > read the saves ..: Bob puts the card back
 
 启动前：Steam 游戏，等着的时候交还给 Steam 云
+  #384 Question at read b.sav > read state.json #2: fails
   #377 Torn at swap a.sav: held
   #377 Torn at swap b.sav: held
   #382 Replaced at read b.sav > read state.json .. swap a.sav.lnold: Bob plays b8
@@ -125,7 +129,8 @@
   #385 Page at list game folder > read state.json #2: held
   #399 Page at list game folder > read config.json: held
   #385 Page at read the saves > read state.json .. read the saves > read state.json #2: held
-  #385 Page at read the saves > read state.json #3 .. read the saves > read state.json #6: held
+  #385 Page at read the saves > read state.json #3: held
+  #385 Page at read the saves > read state.json #4 .. read the saves > read state.json #6: held
   #385 Page at read the saves > read state.json #7: held
   #385 Page at swap lines/<game>.base.json > lock state.lock .. swap lines/<game>.base.json > swap state.json: held
   #357 Choice at .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Ann turns auto-sync off
@@ -173,17 +178,16 @@
 
 「立即同步」：Switch 和模拟器，两边都有新进度，选「使用本机存档」
   #393 Replaced at swap cloud-cache/<name>/<name>.json > read the saves: fails
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #8 .. swap cloud-cache/<name>/<name>.json > write state.json #2: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #11 .. swap cloud-cache/<name>/<name>.json > read pending #5: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > lock state.lock #3 .. swap cloud-cache/<name>/<name>.json > write state.json #3: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #14 .. swap cloud-cache/<name>/<name>.json > read state.json #17: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > swap state.json #4 .. swap cloud-cache/<name>/<name>.json > read state.json #20: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #8 .. swap cloud-cache/<name>/<name>.json > read state.json #9: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #10 .. swap cloud-cache/<name>/<name>.json > read state.json #12: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #13 .. swap cloud-cache/<name>/<name>.json > read state.json #16: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #17 .. swap cloud-cache/<name>/<name>.json > read state.json #19: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #20: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #21 .. swap cloud-cache/<name>/<name>.json > read state.json #22: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #23: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #24: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #25: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #26: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #27: held
 
 「全部同步」：上传本机的
   #384 Question at read lines/<game>.base.json > read state.json: fails
@@ -194,10 +198,17 @@
   #347 Choice at lock locks/sync-<game>.lock > read config.json .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Ann picks the folder with a8
 
 「全部同步」：云端的更新，留给用户取
+  #384 Question at swap lines/<game>.json > read state.json #4: fails
   #384 Question at remove owed/<game>.json > read state.json #2: fails
   #393 Page at remove owed/<game>.json > read the saves: fails
   #393 Page at swap lines/<game>.json > read the saves: held
-  #384 Question at after put device > write state.json: held
+  #384 Question at swap lines/<game>.json > read state.json #5: held
+  #384 Question at swap lines/<game>.json > read state.json #6 .. swap lines/<game>.json > read state.json #7: held
+  #384 Question at after put game > read state.json .. after put game > read state.json #3: held
+  #384 Question at after put device > read state.json .. list playtime > read state.json #2: held
+  #384 Question at read art.json > read state.json .. read art.json > read state.json #2: held
+  #384 Question at read art.json > read state.json #3: held
+  #384 Question at remove owed/<game>.json > read state.json .. remove owed/<game>.json > read state.json #2: held
   #393 Page at remove owed/<game>.json > read the saves: held
 
 恢复旧的一份：本机的都传过
@@ -268,7 +279,7 @@
   #393 Replaced at read card > read the saves: fails
 
 添加只在云端的游戏
-  #382 Replaced at swap lines/<game>.json > read state.json #12 .. swap a.sav: Bob plays b8
+  #382 Replaced at swap lines/<game>.json > read state.json #11 .. swap a.sav: Bob plays b8
   #382 Torn at swap b.sav: Bob plays b8
 
 看一眼页面
