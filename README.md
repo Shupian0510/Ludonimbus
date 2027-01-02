@@ -114,6 +114,8 @@ From [Releases](https://github.com/Shupian0510/Ludonimbus/releases/latest):
 | Linux (ARM64), DroidDeck | `Ludonimbus-x.y.z-aarch64.AppImage` | [DroidDeck](https://shupian0510.github.io/Ludonimbus/en/guide/install.html#droiddeck) | Preview; DroidDeck's "Import from GitHub" picks it |
 | Switch (Atmosphère) | `ludonimbus.nro` from [Ludonimbus-NX](https://github.com/Shupian0510/Ludonimbus-NX/releases/latest) | [Switch](https://shupian0510.github.io/Ludonimbus/en/guide/install.html#switch) | Copy to `sdmc:/switch/`, pair under Settings → Big screen & Switch on the PC |
 
+On Windows you can also run `winget install Shupian0510.Ludonimbus`. A new version reaches winget a day or two after its release.
+
 Ludonimbus offers one-click updates when a new version is out (Windows and Linux, also in big screen mode). Each release's notes list the files for every platform with their install guides; all of them: [installation](https://shupian0510.github.io/Ludonimbus/en/guide/install.html).
 
 > The Windows installer isn't code-signed yet, so you may see warnings while downloading or installing:

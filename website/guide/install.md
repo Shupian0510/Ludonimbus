@@ -14,6 +14,8 @@ Ludonimbus 都在 [GitHub Releases](https://github.com/Shupian0510/Ludonimbus/re
 1. 下载 `Ludonimbus_x.y.z_x64-setup.exe`，运行安装程序。装在当前用户下，**不需要管理员权限**。
 2. 安装完成后打开 Ludonimbus，按[快速上手](./quick-start.md)配置。默认开机启动，在托盘里后台同步。
 
+Windows 上也可以运行 `winget install Shupian0510.Ludonimbus` 安装。新版本发布一两天后才会出现在 winget 里。
+
 安装包里除了 Ludonimbus 本身，还有：
 
 - `ludonimbus-run.exe`：Steam 快捷方式实际启动的小程序，负责启动前拉取、退出后上传。

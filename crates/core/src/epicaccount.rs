@@ -56,10 +56,27 @@ pub fn login_url() -> String {
     format!("https://www.epicgames.com/id/login?redirectUrl={next}")
 }
 
-/// The authorization code on the redirect page (its text is JSON).
-pub fn code_from_page(text: &str) -> Option<String> {
-    let v: Value = serde_json::from_str(text.trim()).ok()?;
-    v["authorizationCode"].as_str().filter(|c| !c.is_empty()).map(str::to_string)
+/// What Epic's redirect page says.
+#[derive(Debug, PartialEq)]
+pub enum RedirectPage {
+    Code(String),
+    /// It has no code: nobody is signed in.
+    NotSignedIn,
+    /// Not the page we know.
+    Unreadable,
+}
+
+/// Read the text of the redirect page, which is JSON. An older WebView2
+/// (seen with 131) shows it in a viewer of its own, with line numbers above
+/// it, so only what is between the outer braces counts.
+pub fn read_redirect_page(text: &str) -> RedirectPage {
+    let json = text.find('{').zip(text.rfind('}')).and_then(|(from, to)| text.get(from..=to));
+    let page: Option<Value> = json.and_then(|j| serde_json::from_str(j).ok());
+    match page.as_ref().and_then(|p| p.get("authorizationCode")) {
+        Some(Value::String(code)) if !code.is_empty() => RedirectPage::Code(code.clone()),
+        Some(Value::String(_) | Value::Null) => RedirectPage::NotSignedIn,
+        _ => RedirectPage::Unreadable,
+    }
 }
 
 /// The signed-in account.
@@ -206,9 +223,22 @@ mod tests {
     #[test]
     fn signing_in_through_the_redirect_page() {
         assert!(login_url().starts_with("https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect"));
-        assert_eq!(code_from_page(r#"{"redirectUrl":"https://localhost","authorizationCode":"abc123","sid":null}"#).as_deref(), Some("abc123"));
-        assert_eq!(code_from_page(r#"{"authorizationCode":null}"#), None);
-        assert_eq!(code_from_page("<html>"), None);
+        let page = r#"{
+    "warning": "Do not share this code with any 3rd party service.",
+    "redirectUrl": "https://localhost/launcher/authorized?code=FAKE351",
+    "authorizationCode": "FAKE351",
+    "exchangeCode": null,
+    "sid": null
+}"#;
+        assert_eq!(read_redirect_page(page), RedirectPage::Code("FAKE351".into()));
+        let numbered = format!("1\n2\n3\n4\n5\n6\n7\n{page}");
+        assert_eq!(read_redirect_page(&numbered), RedirectPage::Code("FAKE351".into()), "an older WebView2's viewer");
+        for none in [r#"{"authorizationCode":null}"#, r#"{"authorizationCode":""}"#] {
+            assert_eq!(read_redirect_page(none), RedirectPage::NotSignedIn, "{none}");
+        }
+        for other in ["<html>", "", r#"{"error":1}"#, "} {"] {
+            assert_eq!(read_redirect_page(other), RedirectPage::Unreadable, "{other}");
+        }
         let t = parse_tokens(&json!({"access_token": "a", "refresh_token": "r", "account_id": "id1", "displayName": "Player"})).unwrap();
         assert_eq!(t.account, Account { display_name: "Player".into(), account_id: "id1".into() });
         assert!(basic().starts_with("basic MzRhMDJjZjhmNDQxNGUy"));
