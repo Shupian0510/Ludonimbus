@@ -529,7 +529,7 @@ export const savelib: typeof Zh.savelib = {
   crossShort: "The two versions keep saves in different formats; the game may not read them",
   converted: (from: string, to: string) => `The saves are converted from "${from}" to "${to}"`,
   convertedDropped: (from: string, to: string, parts: string) => `The saves are converted from "${from}" to "${to}"; "${to}" has no place for ${parts}, which stay behind`,
-  crossPlatform: "These versions are for different platforms (different save formats): the files usually can't be used as they are, and the game may not read them. The target's current saves are kept first, so you can restore them any time.",
+  crossPlatform: "These versions are for different platforms (different save formats): the files usually can't be used as they are, and the game may not read them. The target's current saves are kept first: in the cloud for at least 30 days, to restore from the Saves tab. For a target outside the library they're on this PC, to undo under Recent conversions; the last 20 are kept, for up to 30 days.",
   tooNew: (source, target) =>
     `These saves were written by game version ${source}, newer than the target's current saves (${target}). An older game can't load saves of a newer version: if the target's game isn't on ${source} yet, update it first.`,
   cloudTargetShort: "Uploaded as a new version; the Switch downloads it at its next sync",

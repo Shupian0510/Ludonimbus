@@ -25,7 +25,7 @@
 //!   answered with this PC's name, port and fingerprint.
 
 use crate::cloud::client::line_key;
-use crate::cloud::{Cloud, CloudGame, DeviceInfo};
+use crate::cloud::{retention, Cloud, CloudGame, DeviceInfo};
 use crate::config::AppConfig;
 use crate::lockfile::FileLock;
 use crate::snapshot::{self, SnapshotMeta, SnapshotSummary, Trigger};
@@ -1930,7 +1930,9 @@ fn route(req: &Req, parts: &[&str], device: &Paired) -> Result<Resp> {
                 }
             };
             // A backup the cloud already holds isn't stored twice. One that
-            // misses a pack holds nothing.
+            // misses a pack holds nothing, and one put aside a while ago
+            // doesn't stay long enough any more, as on a PC
+            // ([`retention::put_aside_before`]).
             let hash = match carried.is_empty() {
                 true => snapshot::files_hash(&files),
                 false => {
@@ -1947,7 +1949,8 @@ fn route(req: &Req, parts: &[&str], device: &Paired) -> Result<Resp> {
                     snapshot::content_hash(&entries)
                 }
             };
-            if let Some(same) = all.iter().find(|s| backup && !s.incomplete && s.content_hash == hash) {
+            let used = |s: &SnapshotSummary| retention::put_aside_before(s.side, s.created_at, Utc::now());
+            if let Some(same) = all.iter().find(|s| backup && !s.incomplete && s.content_hash == hash && !used(s)) {
                 return Ok(ok_json(json!({ "id": same.id, "key": card, "existing": true })));
             }
             let meta = sync::queue_files_carrying(

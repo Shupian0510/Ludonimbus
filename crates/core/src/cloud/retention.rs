@@ -51,7 +51,7 @@ use super::line::LineView;
 use super::v2::IndexEntry;
 use crate::{config, vv};
 use chrono::{DateTime, Duration, Utc};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// A device that has not been seen for this many days no longer has its
 /// base kept. A device that stayed away for 60 days uploads a complete pack
@@ -167,46 +167,63 @@ fn asked_for(s: &IndexEntry) -> Vec<Reason> {
     why
 }
 
-/// What `o` went on from. One that was restored is a copy of the snapshot
-/// its origin names; its parent may only say what was here before. `None`
-/// when that one is not in this line.
-fn went_on_from<'a>(o: &'a IndexEntry, all: &[&IndexEntry]) -> Option<&'a str> {
-    if o.trigger != RESTORED {
-        return o.parent.as_deref();
-    }
-    o.origin.as_ref().map(|from| from.snapshot.as_str()).filter(|id| all.iter().any(|e| e.id == *id))
+/// What the history of a line says about the snapshots in it, worked out
+/// once per plan: a line can have thousands, and each of them is asked about.
+struct History<'a> {
+    /// The snapshots another one went on from.
+    went_on: HashSet<&'a str>,
+    /// Those that can say what was given up for them, oldest first, each
+    /// with what it went on from. None: from no snapshot at all.
+    ///
+    /// One whose parent is no longer there says nothing: what was played in
+    /// between may have been cleaned up (the snapshots made while playing
+    /// are). Nor does one of 0.6: its vector only says when it was made
+    /// ([`super::line::legacy_vv`]), not what it has in it.
+    steps: Vec<(&'a IndexEntry, Option<&'a IndexEntry>)>,
 }
 
-/// Which snapshot `s` was given up for, if it was, and what that one went
-/// on from: one that covers `s` (`vv`) although what it went on from
-/// doesn't. That may be one on the side: undoing a choice goes back to it.
-///
-/// One whose parent is no longer there says nothing: what was played from
-/// `s` may have been cleaned up in between (the snapshots made while
-/// playing are). Nor does one of 0.6: its vector only says when it was made
-/// ([`super::line::legacy_vv`]), not what it has in it.
-fn given_up_for<'a>(s: &IndexEntry, all: &[&'a IndexEntry]) -> Option<(&'a IndexEntry, Option<&'a IndexEntry>)> {
-    let history = || all.iter().copied().filter(|o| !o.is_side());
-    if s.is_side() || history().any(|o| went_on_from(o, all) == Some(s.id.as_str())) {
-        return None;
+impl<'a> History<'a> {
+    /// `all` is the whole line, oldest first.
+    fn of(all: &[&'a IndexEntry]) -> Self {
+        let by_id: HashMap<&str, &'a IndexEntry> = all.iter().map(|s| (s.id.as_str(), *s)).collect();
+        let (mut went_on, mut steps) = (HashSet::new(), Vec::new());
+        for o in all.iter().copied().filter(|o| !o.is_side()) {
+            // One that was restored is a copy of the snapshot its origin
+            // names; its parent may only say what was here before.
+            let from = match o.trigger == RESTORED {
+                true => o.origin.as_ref().map(|from| from.snapshot.as_str()).filter(|id| by_id.contains_key(id)),
+                false => o.parent.as_deref(),
+            };
+            went_on.extend(from);
+            let from = from.or(o.parent.as_deref());
+            let found = from.and_then(|id| by_id.get(id).copied());
+            if from.is_some() == found.is_some() && !o.vv.iter().all(|(d, _)| d.starts_with(vv::LEGACY)) {
+                steps.push((o, found));
+            }
+        }
+        History { went_on, steps }
     }
-    history()
-        .filter(|o| o.vv.compare(&s.vv) == vv::Order::Newer && !o.vv.iter().all(|(d, _)| d.starts_with(vv::LEGACY)))
-        .filter_map(|o| {
-            let Some(id) = went_on_from(o, all).or(o.parent.as_deref()) else { return Some((o, None)) };
-            let from = all.iter().copied().find(|e| e.id == id)?;
-            // Put in the place of `s` itself, or made from what doesn't have
-            // `s` in it.
-            ((o.trigger == RESTORED && from.id == s.id) || !from.vv.contains(&s.vv)).then_some((o, Some(from)))
-        })
-        .min_by_key(|(o, _)| o.created_at)
+
+    /// Which snapshot `s` was given up for, if it was, and what that one
+    /// went on from: the first that covers `s` (`vv`) although what it went
+    /// on from doesn't. That may be one on the side: undoing a choice goes
+    /// back to it.
+    fn given_up_for(&self, s: &IndexEntry) -> Option<(&'a IndexEntry, Option<&'a IndexEntry>)> {
+        if s.is_side() || self.went_on.contains(s.id.as_str()) {
+            return None;
+        }
+        // Put in the place of `s` itself, or made from what doesn't have `s`
+        // in it.
+        let without = |o: &IndexEntry, from: &IndexEntry| (o.trigger == RESTORED && from.id == s.id) || !from.vv.contains(&s.vv);
+        self.steps.iter().copied().find(|(o, from)| o.vv.compare(&s.vv) == vv::Order::Newer && from.is_none_or(|from| without(o, from)))
+    }
 }
 
-/// Whether `s` was put aside beside the history a while ago, and its 30
-/// days ([`GIVEN_UP_DAYS`]) are running: what is given up now needs one of
-/// its own.
-pub fn put_aside_before(s: &IndexEntry, now: DateTime<Utc>) -> bool {
-    s.is_side() && now - s.created_at > Duration::hours(1)
+/// Whether a snapshot was put aside beside the history a while ago, and its
+/// 30 days ([`GIVEN_UP_DAYS`]) are running: what is given up now needs one
+/// of its own. `side` and `created_at` are the snapshot's.
+pub fn put_aside_before(side: bool, created_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    side && now - created_at > Duration::hours(1)
 }
 
 /// Decide what to delete from the line in `view`. `bases` are the snapshots
@@ -281,6 +298,7 @@ pub fn plan(view: &LineView, bases: &[DeviceBase], policy: &Policy, now: DateTim
     }
 
     let lately = |at: DateTime<Utc>| now - at < Duration::days(GIVEN_UP_DAYS);
+    let history = History::of(&all);
     for s in &all {
         if s.is_side() {
             // A conflict left open is put aside again after every session:
@@ -289,7 +307,7 @@ pub fn plan(view: &LineView, bases: &[DeviceBase], policy: &Policy, now: DateTim
             if lately(s.created_at) && !(s.trigger == CONFLICT && all.iter().any(again)) {
                 mark(s, Reason::GivenUp);
             }
-        } else if let Some((by, from)) = given_up_for(s, &all).filter(|(by, _)| lately(by.created_at.max(s.created_at))) {
+        } else if let Some((by, from)) = history.given_up_for(s).filter(|(by, _)| lately(by.created_at.max(s.created_at))) {
             // The two that say so stay with it, or the next clean-up
             // couldn't tell.
             for e in [Some(*s), Some(by), from].into_iter().flatten() {

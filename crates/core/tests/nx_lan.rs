@@ -17,6 +17,7 @@
 
 use ludonimbus_core::bind::{Bind, Codec};
 use ludonimbus_core::cloud::client::line_key;
+use ludonimbus_core::cloud::v2;
 use ludonimbus_core::cloud::CloudGame;
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::nxlan::{self, Req};
@@ -718,4 +719,59 @@ fn a_switch_takes_another_platforms_save_through_the_rule() {
     let v = status3_of(SDV, &a, &users, &[(U1, Some(&s2), false)]);
     assert_eq!(game_for(&v, U1)["status"], "synced");
     assert!(game_for(&v, U1)["newer"].is_null(), "taken: no longer newer");
+}
+
+/// The Switch put its saves aside two days ago and has the very same ones
+/// when it takes a version now. Two of the 30 days that copy stays are over,
+/// so the saves are kept once more; asking again right away isn't.
+#[test]
+fn a_switch_keeps_its_saves_anew_when_the_copy_is_from_days_ago() {
+    const KEY: &str = "nx-0100770008dd8000";
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::env::set_var("LUDONIMBUS_HOME", &home);
+    let cloud_dir = tmp.path().join("cloud");
+    std::fs::create_dir_all(&cloud_dir).unwrap();
+    config::update(|c| {
+        *c = AppConfig::default();
+        c.cloud = CloudConfig::LocalFolder { path: cloud_dir.clone() };
+        c.nx_lan = true;
+        Ok(())
+    })
+    .unwrap();
+    nxlan::hold_uploads(true);
+    let (code, _) = nxlan::start_pairing();
+    let (s, b) = call("POST", "/nx/v1/pair", "", None, json!({ "code": code, "id": "sw-a", "name": "Switch" }).to_string().as_bytes());
+    assert_eq!(s, 200);
+    let auth = format!("Bearer {}", json_of(&b)["token"].as_str().unwrap());
+    let save = |text: &str| zip_of(&[("nxsave-0100770008dd8000/save.bin", text.as_bytes())]);
+
+    let first = id_of(&upload(&auth, "fork=1&name=MHGU", &save("rank 50")).1);
+    let aside = id_of(&upload(&auth, &format!("backup=1&parent={first}"), &save("rank 51")).1);
+    let _ = nxlan::upload_waiting().unwrap();
+
+    // As if that had been two days ago, for the cloud and for this PC.
+    let ctx = Ctx::load().unwrap();
+    let cloud = ctx.cloud().unwrap();
+    let dir = cloud.open(KEY).unwrap().place.dirs[0].clone();
+    let path = v2::manifest_path(&dir, &aside);
+    let mut m: v2::Manifest = serde_json::from_slice(&cloud.files().read(&path).unwrap().unwrap()).unwrap();
+    m.created_at -= chrono::Duration::days(2);
+    cloud.files().write(&path, &serde_json::to_vec(&m).unwrap()).unwrap();
+    cloud.files().remove(&v2::index_path(&dir)).unwrap();
+    std::fs::remove_dir_all(home.join("lines")).unwrap();
+
+    let (s, r) = upload(&auth, &format!("backup=1&parent={first}"), &save("rank 51"));
+    assert_eq!((s, r["existing"].as_bool()), (200, None), "{r}");
+    let anew = id_of(&r);
+    let (_, r) = upload(&auth, &format!("backup=1&parent={first}"), &save("rank 51"));
+    assert_eq!((id_of(&r), r["existing"].as_bool()), (anew.clone(), Some(true)));
+    let _ = nxlan::upload_waiting().unwrap();
+
+    let list = Ctx::load().unwrap().cloud().unwrap().list_snapshots(KEY).unwrap();
+    assert_eq!(list.iter().filter(|s| s.trigger == Trigger::PreRestore).count(), 2, "{list:#?}");
+    for id in [&aside, &anew] {
+        assert_eq!(read(&mut download(&auth, id), "nxsave-0100770008dd8000/save.bin"), "rank 51");
+    }
 }

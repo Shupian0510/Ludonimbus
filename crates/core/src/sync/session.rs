@@ -241,7 +241,7 @@ impl<'a> Session<'a> {
         if local.is_empty() {
             return Ok(None);
         }
-        let used = |s: &v2::IndexEntry| trigger == Trigger::PreRestore && retention::put_aside_before(s, Utc::now());
+        let used = |s: &v2::IndexEntry| trigger == Trigger::PreRestore && retention::put_aside_before(s.is_side(), s.created_at, Utc::now());
         if let Some(same) = self.line.view.snapshots.iter().find(|s| s.content_hash == local.hash && !s.is_incomplete() && !used(s)) {
             return Ok(Some(same.id.clone()));
         }

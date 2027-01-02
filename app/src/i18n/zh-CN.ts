@@ -557,7 +557,7 @@ export const savelib = {
   crossShort: "两个版本的存档格式不同，写入后游戏可能读不了",
   converted: (from: string, to: string) => `存档会从「${from}」转换成「${to}」`,
   convertedDropped: (from: string, to: string, parts: string) => `存档会从「${from}」转换成「${to}」；「${to}」放不下 ${parts}，这些留在原处`,
-  crossPlatform: "这两个版本是不同平台的（存档格式不同），文件通常不能直接用，写入后游戏可能读不了。目标现在的存档会先保留，可以随时恢复。",
+  crossPlatform: "这两个版本是不同平台的（存档格式不同），文件通常不能直接用，写入后游戏可能读不了。目标现在的存档会先留一份：留在云端的至少 30 天，可以在「存档」里恢复；目标没加入游戏库时留在这台电脑上，在「最近的转换」里撤销，保留最近 20 次，最多 30 天。",
   tooNew: (source: string, target: string) =>
     `这份存档是游戏 ${source} 写的，比目标现在的存档（${target}）新。旧版本的游戏读不了新版本的存档：目标的游戏如果还没更新到 ${source}，先更新再发。`,
   cloudTargetShort: "作为新版本上传，Switch 下次同步时下载",

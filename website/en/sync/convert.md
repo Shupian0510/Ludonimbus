@@ -42,9 +42,9 @@ For a game the list doesn't have (say two installs that weren't recognized as on
 
 When the two keep saves in different formats, a line below says so, and the conversion screen says which files can't go; when they keep the same files, it says they're simply replaced.
 
-## Kept first, so it can be undone
+## Kept first, so it can be undone {#kept}
 
-- **Into a game in the library**: its current saves are kept in the cloud first, and "Undo" in the message afterwards puts them back.
+- **Into a game in the library**: its current saves are kept in the cloud first, and "Undo" in the message afterwards puts them back. They stay for at least 30 days: to go back later, [restore](./versions.md#make-current) them from the Saves tab on the game's page.
 - **Into a game outside the library**: its current saves are kept on this PC (`conversions` in the data folder). Nothing goes to the cloud, and the game isn't added to the library. "Recent conversions" at the bottom of the page lists these, and "Undo" puts the saves back; progress made in that game since the conversion is replaced. The last 20 are kept, for up to 30 days.
 
 ## Into the Xbox app version {#xbox}

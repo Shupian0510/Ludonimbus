@@ -554,7 +554,10 @@ fn what_was_not_chosen_stays_30_days() {
     let before = l.side("d-a", "steam", ago(2, 0), "conflict-keep");
     let just_now = l.side("d-a", "steam", now(), "conflict-keep");
     let view = l.view();
-    let answer = |id: &str| put_aside_before(view.get(id).unwrap(), now());
+    let answer = |id: &str| {
+        let s = view.get(id).unwrap();
+        put_aside_before(s.is_side(), s.created_at, now())
+    };
     assert_eq!((answer(&before), answer(&just_now), answer(&played)), (true, false, false));
 }
 
