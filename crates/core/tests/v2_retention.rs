@@ -7,9 +7,9 @@
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use ludonimbus_core::cloud::line::{self, LineCache, LineView};
 use ludonimbus_core::cloud::memory::Memory;
-use ludonimbus_core::cloud::retention::{plan, put_aside_before, DeviceBase, Plan, Policy, Reason};
+use ludonimbus_core::cloud::retention::{plan, DeviceBase, Plan, Policy, Reason};
 use ludonimbus_core::cloud::store::Store;
-use ludonimbus_core::cloud::v2::{self, FileRef, IndexEntry, Manifest, Origin, Pin};
+use ludonimbus_core::cloud::v2::{self, FileRef, IndexEntry, Manifest, Mark, Origin, Pin};
 use ludonimbus_core::config::Retention;
 use ludonimbus_core::vv::Vv;
 use serde_json::json;
@@ -120,6 +120,16 @@ impl Line {
     fn side(&mut self, device: &str, platform: &str, at: DateTime<Utc>, trigger: &str) -> String {
         assert!(on_the_side(trigger));
         self.put(device, platform, at, trigger, self.last.clone())
+    }
+
+    /// The saves of `of` beside the history once more, for the reason `how`.
+    fn beside_again(&mut self, at: DateTime<Utc>, of: &str, how: &str) -> String {
+        let id = self.side("d-a", "steam", at, "pre-restore");
+        let read = |id: &str| -> Manifest { serde_json::from_slice(&self.store.read(&v2::manifest_path(DIR, id)).unwrap().unwrap()).unwrap() };
+        let origin = Origin { snapshot: of.into(), how: how.into(), ..Default::default() };
+        let m = Manifest { content_hash: read(of).content_hash, origin: Some(origin), ..read(&id) };
+        line::write_manifest(&self.store, DIR, &m).unwrap();
+        id
     }
 
     /// A snapshot as 0.6 writes it: no `v`, no vector, no platform, and
@@ -548,17 +558,23 @@ fn what_was_not_chosen_stays_30_days() {
     let p = decide(&l.view(), &[], &Policy::default());
     assert_eq!(aside.each_ref().map(|id| why(&p, id).contains(&Reason::GivenUp)), [false, false, true]);
 
-    // What was put aside a while ago doesn't do for saves given up now.
+    // The same saves are given up again and again: each time they are put
+    // aside once more. Those copies stay for it and no longer, take nobody's
+    // place, and the last that misses nothing is enough.
     let mut l = Line::new();
-    let played = l.add("d-a", "steam", ago(2, 1), "auto-exit");
-    let before = l.side("d-a", "steam", ago(2, 0), "conflict-keep");
-    let just_now = l.side("d-a", "steam", now(), "conflict-keep");
-    let view = l.view();
-    let answer = |id: &str| {
-        let s = view.get(id).unwrap();
-        put_aside_before(s.is_side(), s.created_at, now())
-    };
-    assert_eq!((answer(&before), answer(&just_now), answer(&played)), (true, false, false));
+    l.add("d-a", "steam", ago(3, 1), "auto-exit");
+    let first = l.side("d-a", "steam", ago(3, 0), "conflict-keep");
+    let copies = [2, 1, 0].map(|day| l.beside_again(ago(day, 1), &first, "again"));
+    line::write_mark(&l.store, DIR, &copies[2], &Mark::default()).unwrap();
+    // Saves somebody shared are beside the history with an origin, too.
+    let shared = l.beside_again(ago(0, 2), &first, "share");
+    let reasons = |p: &Plan, id: &str| p.keep.get(id).cloned().unwrap_or_default();
+    let p = decide(&l.view(), &[], &Policy::default());
+    assert_eq!(copies.each_ref().map(|id| reasons(&p, id)), [vec![], vec![Reason::GivenUp], vec![Reason::GivenUp]]);
+    assert!(reasons(&p, &first).contains(&Reason::Recent) && reasons(&p, &shared).contains(&Reason::Recent));
+    let p = decide_at(&l.view(), &[], &Policy::default(), now() + Duration::days(30));
+    assert_eq!(copies.each_ref().map(|id| reasons(&p, id)), [vec![], vec![], vec![]]);
+    assert!(reasons(&p, &first).contains(&Reason::Recent) && reasons(&p, &shared).contains(&Reason::Recent));
 }
 
 #[test]

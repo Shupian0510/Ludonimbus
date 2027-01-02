@@ -1931,8 +1931,8 @@ fn route(req: &Req, parts: &[&str], device: &Paired) -> Result<Resp> {
             };
             // A backup the cloud already holds isn't stored twice. One that
             // misses a pack holds nothing, and one put aside a while ago
-            // doesn't stay long enough any more, as on a PC
-            // ([`retention::put_aside_before`]).
+            // doesn't stay long enough any more: the new one says which that
+            // is, as on a PC ([`retention::put_aside_before`]).
             let hash = match carried.is_empty() {
                 true => snapshot::files_hash(&files),
                 false => {
@@ -1950,9 +1950,11 @@ fn route(req: &Req, parts: &[&str], device: &Paired) -> Result<Resp> {
                 }
             };
             let used = |s: &SnapshotSummary| retention::put_aside_before(s.side, s.created_at, Utc::now());
-            if let Some(same) = all.iter().find(|s| backup && !s.incomplete && s.content_hash == hash && !used(s)) {
+            let same = || all.iter().filter(|s| backup && !s.incomplete && s.content_hash == hash);
+            if let Some(same) = same().find(|s| !used(s)) {
                 return Ok(ok_json(json!({ "id": same.id, "key": card, "existing": true })));
             }
+            let origin = same().next().map(|s| crate::cloud::v2::Origin::again(&line.place.game, &line.place.line, &s.id)).or(origin);
             let meta = sync::queue_files_carrying(
                 &line,
                 &sync::Foreign {

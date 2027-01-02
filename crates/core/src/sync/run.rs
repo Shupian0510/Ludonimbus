@@ -18,7 +18,7 @@ use super::housekeeping::{best_effort_housekeeping, clean_if_due, ring, tell_bas
 use super::incomplete::repair_marked;
 use super::lock::{lock_game, settle_owed};
 use super::publish::flush_while;
-use super::queue::{listed, other_side, queued, stage_local, with_queue, Shot};
+use super::queue::{listed, other_side, queued, stage_local, still_there, with_queue, Shot};
 use super::savelines::tell_devices;
 use super::session::Session;
 use super::withheld::{allowed, Withheld};
@@ -460,6 +460,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
                 bail!(crate::tr!("本地没有存档，不能以本地为准", "There are no local saves to keep"));
             }
             let Action::Push { bases, parent } = decide::settle(&loc, &seen) else { return Ok(Outcome::NothingToSave) };
+            let parent = still_there(parent, &seen);
             let comment = crate::tr!("冲突时选择保留本地存档", "Kept this PC's saves in a conflict");
             let local = s.over_all(local.clone())?;
             s.push(&local, Shot { bases: over(bases), parent, trigger: Some(Trigger::SyncNow), comment, ..Shot::default() }, launching)?

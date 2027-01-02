@@ -315,8 +315,8 @@ fn ask_conflict(game: &GameEntry, both: &BothChanged, again: bool) -> Choice {
     let played_here = cfg.as_ref().map(|c| playtime::summary(c, &game.key).total_secs).filter(|s| *s > 0);
     let unknown = || tr!("不知道", "unknown");
     let mut text = ludonimbus_core::tr!(
-        "「{}」的存档在本机和云端都有新的改动。\n\n云端：{} 于 {} 保存（{} 个文件，{}）\n本机：最后写入 {}（{} 个文件，{}）\n\n请选择这次要使用哪一份。没选的那份在「存档」里至少留 30 天，随时可以设回去。",
-        "Both this PC and the cloud have new changes to the saves of \"{}\".\n\nCloud: saved by {} at {} ({} files, {})\nThis PC: last written {} ({} files, {})\n\nChoose which one to use this time. The other one stays under Saves for at least 30 days and can be made current again at any time.",
+        "「{}」的存档在本机和云端都有新的改动。\n\n云端：{} 于 {} 保存（{} 个文件，{}）\n本机：最后写入 {}（{} 个文件，{}）\n\n请选择这次要使用哪一份。没选的那份在「存档」里至少留 30 天，可以设回去。",
+        "Both this PC and the cloud have new changes to the saves of \"{}\".\n\nCloud: saved by {} at {} ({} files, {})\nThis PC: last written {} ({} files, {})\n\nChoose which one to use this time. The other one stays under Saves for at least 30 days and can be made current again.",
         game.name,
         cloud.device_name,
         local_time(cloud.created_at),

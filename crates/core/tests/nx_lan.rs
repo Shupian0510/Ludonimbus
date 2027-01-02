@@ -768,6 +768,9 @@ fn a_switch_keeps_its_saves_anew_when_the_copy_is_from_days_ago() {
     let (_, r) = upload(&auth, &format!("backup=1&parent={first}"), &save("rank 51"));
     assert_eq!((id_of(&r), r["existing"].as_bool()), (anew.clone(), Some(true)));
     let _ = nxlan::upload_waiting().unwrap();
+    // It says which one it is another copy of: it takes no other's place.
+    let m: v2::Manifest = serde_json::from_slice(&cloud.files().read(&v2::manifest_path(&dir, &anew)).unwrap().unwrap()).unwrap();
+    assert_eq!(m.origin.map(|o| (o.how, o.snapshot)), Some(("again".to_string(), aside.clone())));
 
     let list = Ctx::load().unwrap().cloud().unwrap().list_snapshots(KEY).unwrap();
     assert_eq!(list.iter().filter(|s| s.trigger == Trigger::PreRestore).count(), 2, "{list:#?}");

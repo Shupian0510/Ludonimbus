@@ -236,16 +236,19 @@ impl<'a> Session<'a> {
     /// no saves here). A version marked as missing a pack holds nothing:
     /// with the same content in one of those, the saves here still go up.
     /// So they do when they are about to be replaced and the same content
-    /// was put aside a while ago ([`retention::put_aside_before`]).
+    /// was put aside a while ago ([`retention::put_aside_before`]); the new
+    /// version says which one that is ([`v2::AGAIN`]).
     pub(super) fn protect(&mut self, local: &LocalState, trigger: Trigger) -> Result<Option<String>> {
         if local.is_empty() {
             return Ok(None);
         }
         let used = |s: &v2::IndexEntry| trigger == Trigger::PreRestore && retention::put_aside_before(s.is_side(), s.created_at, Utc::now());
-        if let Some(same) = self.line.view.snapshots.iter().find(|s| s.content_hash == local.hash && !s.is_incomplete() && !used(s)) {
+        let same = || self.line.view.snapshots.iter().filter(|s| s.content_hash == local.hash && !s.is_incomplete());
+        if let Some(same) = same().find(|s| !used(s)) {
             return Ok(Some(same.id.clone()));
         }
-        let shot = Shot { parent: state::game(self.key()).last_synced_id, trigger: Some(trigger), side: true, ..Shot::default() };
+        let origin = same().next().map(|s| Origin::again(&self.line.place.game, &self.line.place.line, &s.id));
+        let shot = Shot { parent: state::game(self.key()).last_synced_id, trigger: Some(trigger), side: true, origin, ..Shot::default() };
         let manifest = stage_local(self.ctx, &self.game, &self.line.place, &self.line.view, local, &shot)?;
         keep_local_copy(self.key(), &manifest)?;
         // Nobody waits any more: it waits in the queue.

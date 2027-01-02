@@ -3,6 +3,8 @@
 //! chosen through an environment variable.
 
 use chrono::{Duration, Utc};
+use ludonimbus_core::cloud::line::{load, LineCache, LineView};
+use ludonimbus_core::cloud::retention::{plan, Policy, Reason};
 use ludonimbus_core::cloud::v2::{self, Manifest};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::snapshot::Trigger;
@@ -243,18 +245,29 @@ fn beside(ctx: &Ctx) -> Vec<String> {
     ctx.cloud().unwrap().list_snapshots("test-game").unwrap().into_iter().filter(|s| s.side).map(|s| s.id).collect()
 }
 
-/// As if version `id` had been made `days` ago. What a device remembers of
-/// the line, and the line's index, would still say when it was.
+/// The game's save line in the cloud.
+const LINE: &str = "games/test-game/saves/main";
+
+fn view(ctx: &Ctx) -> LineView {
+    load(ctx.cloud().unwrap().files(), LINE, &mut LineCache::default()).unwrap()
+}
+
+/// What is in the cloud was changed by hand: what a device remembers of the
+/// line, and the line's index, would still say how it was.
+fn forget_the_line(dev: &Device) {
+    Ctx::load().unwrap().cloud().unwrap().files().remove(&v2::index_path(LINE)).unwrap();
+    fs::remove_dir_all(dev.home.join("lines")).unwrap();
+}
+
+/// As if version `id` had been made `days` ago.
 fn age(dev: &Device, id: &str, days: i64) {
-    const LINE: &str = "games/test-game/saves/main";
     let ctx = Ctx::load().unwrap();
     let files = ctx.cloud().unwrap().files();
     let path = v2::manifest_path(LINE, id);
     let mut m: Manifest = serde_json::from_slice(&files.read(&path).unwrap().unwrap()).unwrap();
     m.created_at = Utc::now() - Duration::days(days);
     files.write(&path, &serde_json::to_vec(&m).unwrap()).unwrap();
-    files.remove(&v2::index_path(LINE)).unwrap();
-    fs::remove_dir_all(dev.home.join("lines")).unwrap();
+    forget_the_line(dev);
 }
 
 /// A conflict was left open for two days before the user picks the cloud's
@@ -292,6 +305,10 @@ fn saves_put_aside_a_while_ago_are_kept_anew_when_given_up() {
     assert_eq!(old, before);
     let new_one = list.iter().find(|s| &s.id == new).unwrap();
     assert!(new_one.trigger == Trigger::PreRestore && Utc::now() - new_one.created_at < Duration::hours(1), "{new_one:#?}");
+    assert_eq!((new_one.comment.as_str(), new_one.copied.as_str()), ("", ""), "the saves tab shows no copy of another version");
+    // What B played is still the last of its day: the new one takes no place.
+    let p = plan(&view(&ctx), &[], &Policy { keep_recent: 0, keep_daily_days: 30, device_days: 90 }, Utc::now());
+    assert!(p.keep[&of_b].contains(&Reason::Daily), "{p:#?}");
 
     // Either can be restored.
     for id in [old, new] {
@@ -299,5 +316,62 @@ fn saves_put_aside_a_while_ago_are_kept_anew_when_given_up() {
         assert_eq!(read_save(&game_a, "slot1.sav"), "from-a");
         sync::restore(&ctx, &game, &of_b).unwrap();
         assert_eq!(read_save(&game_a, "slot1.sav"), "from-b");
+    }
+}
+
+/// What A synced last was cleaned up while A was away. Whatever A then puts
+/// in the place of B's newest saves, those were given up for it.
+#[test]
+fn what_is_replaced_counts_as_given_up_although_what_this_device_had_is_gone() {
+    type Replaces = fn(&Ctx, &GameEntry, &Path, &str);
+    let ways: [(&str, Replaces); 4] = [
+        ("keeps its own", |ctx, game, _, _| {
+            assert!(matches!(sync::sync(ctx, game, Resolution::UseLocal(None), Trigger::Manual).unwrap(), Outcome::Uploaded { .. }));
+        }),
+        ("restores an older one", |ctx, game, _, older| {
+            sync::restore(ctx, game, older).unwrap();
+        }),
+        ("takes another line's", |ctx, game, _, _| {
+            let other = sync::other_saves(ctx, game).unwrap();
+            sync::take_from(ctx, game, &other[0].line, &other[0].snapshot.id).unwrap();
+        }),
+        ("converts another game's", |ctx, game, dir, _| {
+            let change = || {
+                write_save(dir, "slot1.sav", "converted");
+                Ok(())
+            };
+            sync::apply_external(ctx, game, "", None, change).unwrap();
+        }),
+    ];
+    let _home = HOME.lock().unwrap_or_else(PoisonError::into_inner);
+    for (way, replaces) in ways {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let cloud = root.join("cloud");
+        fs::create_dir_all(&cloud).unwrap();
+        let (game_a, game_b) = (root.join("pc-a"), root.join("pc-b"));
+        let a = setup_device(root, "PC-A", &cloud, &game_a);
+        write_save(&game_a, "slot1.sav", "v1");
+        let Outcome::Uploaded { id: had } = run(Trigger::AutoExit) else { panic!("A uploads") };
+        let _b = setup_device(root, "PC-B", &cloud, &game_b);
+        assert!(matches!(run(Trigger::PreLaunch), Outcome::Pulled { .. }));
+        let [older, newest] = ["b1", "b2"].map(|save| {
+            write_save(&game_b, "slot1.sav", save);
+            let Outcome::Uploaded { id } = run(Trigger::AutoExit) else { panic!("B uploads") };
+            id
+        });
+        // Another line, for A to take from.
+        let ctx = Ctx::load().unwrap();
+        sync::use_line(&ctx, &ctx.game("test-game").unwrap(), sync::LineChoice::Independent { name: None }).unwrap();
+
+        a.activate();
+        let ctx = Ctx::load().unwrap();
+        ctx.cloud().unwrap().files().remove(&v2::manifest_path(LINE, &had)).unwrap();
+        forget_the_line(&a);
+        write_save(&game_a, "slot1.sav", "from-a");
+        replaces(&ctx, &ctx.game("test-game").unwrap(), &game_a, &older);
+
+        let p = plan(&view(&ctx), &[], &Policy { keep_recent: 0, keep_daily_days: 0, device_days: 90 }, Utc::now());
+        assert!(p.keep.get(&newest).is_some_and(|why| why.contains(&Reason::GivenUp)), "{way}: {p:#?}");
     }
 }

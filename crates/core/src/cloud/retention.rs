@@ -37,6 +37,22 @@
 //! backups only. They take a place among the 20 and a day like the others,
 //! and go the same way once their 30 days are over.
 //!
+//! Saves given up when a copy of them was put aside a while ago already are
+//! put aside once more ([`put_aside_before`]), and the new copy's origin
+//! names the one from before ([`v2::AGAIN`]). It is there for its 30 days
+//! and nothing else: it takes no place among the 20 and no day, and of
+//! several with the same saves the last one is enough.
+//!
+//! So no ordinary snapshot goes earlier than it would without the 30 days.
+//! Except:
+//!
+//! - A device with 1.1.1 or older doesn't know that origin. It counts such a
+//!   copy like the others, and while it cleans up as well, an ordinary
+//!   snapshot may go earlier.
+//! - When places get free, what stays as given up takes some of them, and
+//!   fewer ordinary ones may stay. That is after the user deleted snapshots;
+//!   rarely, after a star was taken off or the settings keep more than before.
+//!
 //! A manifest that can't be understood is not among a [`LineView`]'s
 //! snapshots, so it is never named here: what this build can't read, it
 //! doesn't delete.
@@ -48,7 +64,7 @@
 //! ([`LineView::place`]).
 
 use super::line::LineView;
-use super::v2::IndexEntry;
+use super::v2::{self, IndexEntry};
 use crate::{config, vv};
 use chrono::{DateTime, Duration, Utc};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -173,11 +189,12 @@ struct History<'a> {
     /// The snapshots another one went on from.
     went_on: HashSet<&'a str>,
     /// Those that can say what was given up for them, oldest first, each
-    /// with what it went on from. None: from no snapshot at all.
+    /// with what it went on from. None: it names no snapshot.
     ///
     /// One whose parent is no longer there says nothing: what was played in
     /// between may have been cleaned up (the snapshots made while playing
-    /// are). Nor does one of 0.6: its vector only says when it was made
+    /// are). That is why one the user put in the place of the newest names
+    /// none then. Nor does one of 0.6: its vector only says when it was made
     /// ([`super::line::legacy_vv`]), not what it has in it.
     steps: Vec<(&'a IndexEntry, Option<&'a IndexEntry>)>,
 }
@@ -226,6 +243,11 @@ pub fn put_aside_before(side: bool, created_at: DateTime<Utc>, now: DateTime<Utc
     side && now - created_at > Duration::hours(1)
 }
 
+/// Whether `s` was put aside once more because of that.
+fn put_aside_again(s: &IndexEntry) -> bool {
+    s.is_side() && s.origin.as_ref().is_some_and(|o| o.how == v2::AGAIN)
+}
+
 /// Decide what to delete from the line in `view`. `bases` are the snapshots
 /// the devices synced last (see [`DeviceBase`]); `now` is the caller's clock.
 pub fn plan(view: &LineView, bases: &[DeviceBase], policy: &Policy, now: DateTime<Utc>) -> Plan {
@@ -269,7 +291,8 @@ pub fn plan(view: &LineView, bases: &[DeviceBase], policy: &Policy, now: DateTim
     // rest are, the ones kept above and the ones on the side included: this
     // is the list 0.6 counts its 20 and its days in.
     // One made while the game was played, which a later one of the device
-    // followed: not one of them either, it takes no place among the 20.
+    // followed: not one of them either, it takes no place among the 20. Nor
+    // is one put aside once more.
     let passed = |s: &IndexEntry| {
         let follows = |o: &&IndexEntry| !o.is_side() && o.device_id == s.device_id && o.vv.compare(&s.vv) == vv::Order::Newer;
         s.trigger == PLAYING && !s.is_side() && all.iter().any(follows)
@@ -277,7 +300,7 @@ pub fn plan(view: &LineView, bases: &[DeviceBase], policy: &Policy, now: DateTim
     let mut autos: Vec<&IndexEntry> = Vec::new();
     for s in all.iter().rev() {
         let asked = asked_for(s);
-        if asked.is_empty() && !passed(s) {
+        if asked.is_empty() && !passed(s) && !put_aside_again(s) {
             autos.push(s);
         }
         for reason in asked {
@@ -301,10 +324,12 @@ pub fn plan(view: &LineView, bases: &[DeviceBase], policy: &Policy, now: DateTim
     let history = History::of(&all);
     for s in &all {
         if s.is_side() {
-            // A conflict left open is put aside again after every session:
-            // the last one is enough.
-            let again = |o: &&IndexEntry| o.trigger == s.trigger && o.device_id == s.device_id && o.parent == s.parent && o.created_at > s.created_at;
-            if lately(s.created_at) && !(s.trigger == CONFLICT && all.iter().any(again)) {
+            // A conflict left open is put aside again after every session,
+            // and the same saves each time they are given up: the last one
+            // is enough.
+            let open = |o: &IndexEntry| s.trigger == CONFLICT && o.trigger == s.trigger && o.device_id == s.device_id && o.parent == s.parent;
+            let same = |o: &IndexEntry| put_aside_again(s) && put_aside_again(o) && o.content_hash == s.content_hash && !o.is_incomplete();
+            if lately(s.created_at) && !all.iter().any(|o| o.created_at > s.created_at && (open(o) || same(o))) {
                 mark(s, Reason::GivenUp);
             }
         } else if let Some((by, from)) = history.given_up_for(s).filter(|(by, _)| lately(by.created_at.max(s.created_at))) {

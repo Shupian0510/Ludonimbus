@@ -579,6 +579,14 @@ impl Shot {
     }
 }
 
+/// The `parent` of a version the user puts in the place of the newest one:
+/// none when the one the saves here went on from isn't in the line any more.
+/// Clean-up can't tell what was given up for a version that names a parent
+/// it doesn't find ([`cloud::retention`]).
+pub(super) fn still_there(parent: Option<String>, view: &LineView) -> Option<String> {
+    parent.filter(|id| view.get(id).is_some())
+}
+
 /// The playtime a new snapshot records ([`v2::PLAYTIME`]).
 #[derive(Default)]
 pub(super) enum Played {

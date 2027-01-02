@@ -493,11 +493,27 @@ pub struct Origin {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub line: String,
     pub snapshot: String,
-    /// `restore`, `copy`, `convert:<converter>`, or `share` (taken in from
-    /// a file someone shared: no game, line or snapshot to name).
+    /// `restore`, `copy`, `convert:<converter>`, `share` (taken in from
+    /// a file someone shared: no game, line or snapshot to name), or
+    /// [`AGAIN`].
     pub how: String,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// [`Origin::how`] of saves put aside beside the history once more: they are
+/// given up now, and the snapshot there that has them, which the origin
+/// names, is from a while ago. Only clean-up looks at it
+/// ([`super::retention`]). 1.1.1 and older know no such origin; they show
+/// and clean up the snapshot like any other beside the history.
+pub const AGAIN: &str = "again";
+
+impl Origin {
+    /// Of saves put aside once more ([`AGAIN`]) although `snapshot` of this
+    /// line has them.
+    pub fn again(game: &str, line: &str, snapshot: &str) -> Origin {
+        Origin { game: game.to_string(), line: line.to_string(), snapshot: snapshot.to_string(), how: AGAIN.to_string(), extra: Extra::new() }
+    }
 }
 
 /// Fields of a 0.6 snapshot that v2 has no field for (they are in `extra`).
