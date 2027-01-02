@@ -13,15 +13,16 @@ use rusqlite::ffi;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-/// What becomes of the database. The second one is as it was earlier.
-type Damage = fn(&mut StdRng, &mut Vec<u8>, &[u8]);
+/// What becomes of the database. The others: as it was thirty writes earlier,
+/// and before the last one.
+type Damage = fn(&mut StdRng, &mut Vec<u8>, [&[u8]; 2]);
 
 fn page(rng: &mut StdRng, db: &[u8]) -> Range<usize> {
     let from = rng.gen_range(0..db.len() / 4096) * 4096;
     from..from + 4096
 }
 
-const BROKEN: [(&str, Damage); 13] = [
+const BROKEN: [(&str, Damage); 14] = [
     ("one bit is wrong", |rng, db, _| {
         let at = rng.gen_range(0..db.len());
         db[at] ^= 1 << rng.gen_range(0..8);
@@ -62,28 +63,30 @@ const BROKEN: [(&str, Damage); 13] = [
     ("it is cut off", |rng, db, _| db.truncate(rng.gen_range(1..db.len()))),
     ("all of it is something else", |rng, db, _| rng.fill(&mut db[..])),
     ("it is a text", |_, db, _| *db = b"{ \"not\": \"a database\" }".repeat(200)),
-    ("a page is as it was earlier", |rng, db, earlier| {
-        let page = page(rng, &earlier[..earlier.len().min(db.len())]);
-        db[page.clone()].copy_from_slice(&earlier[page]);
-    }),
+    // The disk said that it had written and hadn't. All that is in the page is whole.
+    ("a page is as it was earlier", |rng, db, [earlier, _]| goes_back(rng, db, earlier)),
+    ("a page of the last write isn't there", |rng, db, [_, before]| goes_back(rng, db, before)),
 ];
 
+fn goes_back(rng: &mut StdRng, db: &mut [u8], earlier: &[u8]) {
+    let written = written(earlier, db);
+    let page = written[rng.gen_range(0..written.len())].clone();
+    db[page.clone()].copy_from_slice(&earlier[page]);
+}
+
+/// The pages that aren't as they were earlier.
+fn written(earlier: &[u8], now: &[u8]) -> Vec<Range<usize>> {
+    let pages = (0..earlier.len().min(now.len())).step_by(4096).map(|from| from..from + 4096);
+    pages.filter(|page| earlier[page.clone()] != now[page.clone()]).collect()
+}
+
 /// Reads and writes in this damaged database, makes it anew when it is broken,
-/// and says whether it was. What is read must be as it is `now`; or, where a
-/// page is from `earlier`, as it was then: nothing in the file tells.
-fn goes_through(what: &str, dir: &Path, rng: &mut StdRng, mut now: Book, earlier: Option<&Book>) -> bool {
+/// and says whether it was. What is read must be as it is `now`.
+fn goes_through(what: &str, dir: &Path, rng: &mut StdRng, mut now: Book) -> bool {
     let mut told = false;
-    let is_right = |now: &Book, last: u64, key: &str, found: Option<&String>| {
-        let was = |book: &Book| last == book.last && found == book.games.get(key);
-        let old = earlier.is_some_and(|then| [now.last, then.last].contains(&last) && [now.games.get(key), then.games.get(key)].contains(&found));
-        assert!(was(now) || old, "{what}: {key} is {found:?} in {last}");
-    };
     let mut reads = |now: &Book| {
         match ledger::book() {
-            Ok(Some(all)) => {
-                assert!(all.device == now.device || earlier.is_some_and(|then| all.device == then.device), "{what}");
-                all.games.keys().chain(now.games.keys()).for_each(|key| is_right(now, all.last, key, all.games.get(key)));
-            }
+            Ok(Some(all)) => assert!(all == *now, "{what}: there is {all:?}"),
             said => {
                 assert!(matches!(said, Err(Trouble::Broken(_))), "{what}: {said:?}");
                 told = true;
@@ -91,7 +94,7 @@ fn goes_through(what: &str, dir: &Path, rng: &mut StdRng, mut now: Book, earlier
         }
         for key in now.games.keys().map(String::as_str).chain(["none"]) {
             match ledger::one(key) {
-                Ok(Some((last, found))) => is_right(now, last, key, found.as_ref()),
+                Ok(Some((last, found))) => assert!(last == now.last && found.as_ref() == now.games.get(key), "{what}: {key} is {found:?} in {last}"),
                 said => {
                     assert!(matches!(said, Err(Trouble::Broken(_))), "{what}, {key}: {said:?}");
                     told = true;
@@ -103,6 +106,7 @@ fn goes_through(what: &str, dir: &Path, rng: &mut StdRng, mut now: Book, earlier
 
     // Somebody writes before anybody has noticed.
     if rng.gen_bool(0.5) {
+        let damaged = std::fs::read(dir.join("sync.db")).unwrap();
         let (key, text) = now.games.iter().nth(rng.gen_range(0..now.games.len())).map(|(key, text)| (key.clone(), text)).unwrap();
         let text = record(&key, number(&key, text) + 1);
         match ledger::change(now.last, "another", &BTreeMap::from([(key.clone(), Some(text.clone()))])) {
@@ -112,7 +116,7 @@ fn goes_through(what: &str, dir: &Path, rng: &mut StdRng, mut now: Book, earlier
                 reads(&now);
             }
             Err(e) => {
-                assert!(matches!(e, Trouble::Broken(_)), "{what}: {e:?}");
+                assert!(matches!(e, Trouble::Broken(_)) && files_in(dir)["sync.db"] == damaged, "{what}: {e:?}");
                 told = true;
             }
         }
@@ -130,17 +134,20 @@ fn goes_through(what: &str, dir: &Path, rng: &mut StdRng, mut now: Book, earlier
     true
 }
 
-/// Some games as they were earlier, and as they are now. `more`: what comes
-/// after their names. When it is long, the index takes up many pages, as with
-/// hundreds of games.
-fn earlier_and_now(games: usize, more: &str) -> [(Files, Book); 2] {
+/// Some games as they were thirty writes earlier, before the last one, and as
+/// they are now. `more`: what comes after their names. When it is long, the
+/// index takes up many pages, as with hundreds of games.
+fn earlier_and_now(games: usize, more: &str) -> [(Files, Book); 3] {
     let tmp = tempfile::tempdir().unwrap();
     with_data_dir(tmp.path(), || {
         let is = || (files_in(tmp.path()), ledger::book().unwrap().unwrap());
         (0..2 * games).for_each(|n| drop(play(&format!("{}{more}", key(n * 7 % games))).unwrap()));
         let earlier = is();
-        (0..30).for_each(|n| drop(play(&format!("{}{more}", key(n * 7 % (games + 2)))).unwrap()));
-        [earlier, is()]
+        let writes = |n: usize| drop(play(&format!("{}{more}", key(n * 7 % (games + 2)))).unwrap());
+        (0..29).for_each(writes);
+        let before = is();
+        writes(29);
+        [earlier, before, is()]
     })
 }
 
@@ -156,12 +163,11 @@ fn a_record_is_right_or_one_is_told() {
                     let tmp = tempfile::tempdir().unwrap();
                     while let Some(n) = Some(next.fetch_add(1, Relaxed)).filter(|n| *n < times) {
                         let mut rng = StdRng::seed_from_u64(n as u64);
-                        let [(earlier, then), (files, now)] = &both[n % 2];
+                        let [(earlier, _), (before, _), (files, now)] = &both[n % 2];
                         let mut files = files.clone();
-                        damage(&mut rng, files.get_mut("sync.db").unwrap(), &earlier["sync.db"]);
+                        damage(&mut rng, files.get_mut("sync.db").unwrap(), [&earlier["sync.db"], &before["sync.db"]]);
                         put_files(tmp.path(), &files);
-                        let then = what.contains("earlier").then_some(then);
-                        let broken = with_data_dir(tmp.path(), || goes_through(&format!("{what}, {n}"), tmp.path(), &mut rng, now.clone(), then));
+                        let broken = with_data_dir(tmp.path(), || goes_through(&format!("{what}, {n}"), tmp.path(), &mut rng, now.clone()));
                         noticed.fetch_add(usize::from(broken), Relaxed);
                     }
                 });
@@ -169,9 +175,47 @@ fn a_record_is_right_or_one_is_told() {
         });
         let noticed = noticed.into_inner();
         println!("{what}: {times} times, noticed {noticed} times");
-        // (A page as it was earlier mostly passes for a right one.)
-        assert!(noticed > times / 4 || what.contains("earlier"), "{what}: {noticed}");
+        assert!(noticed > times / 4, "{what}: {noticed}");
     }
+}
+
+/// The next write is to another game, and nobody has looked before. It mustn't
+/// make what is old look right.
+#[test]
+fn a_write_does_not_hide_that_a_page_went_back() {
+    let (mut times, mut noticed) = (0, 0);
+    for [_, (before, then), (files, now)] in [earlier_and_now(12, ""), earlier_and_now(40, &" and more".repeat(70))] {
+        let tmp = tempfile::tempdir().unwrap();
+        let others = || now.games.iter().filter(|(key, text)| then.games.get(*key) == Some(*text)).map(|(key, _)| key);
+        assert_eq!(others().count(), now.games.len() - 1);
+        // (The row of the last one isn't in the same page as the device's own. Else all would be as before, as below.)
+        for page in written(&before["sync.db"], &files["sync.db"]) {
+            let mut files = files.clone();
+            files.get_mut("sync.db").unwrap()[page.clone()].copy_from_slice(&before["sync.db"][page.clone()]);
+            for key in others().step_by(every(1)) {
+                put_files(tmp.path(), &files);
+                let text = record(key, number(key, &now.games[key]) + 1);
+                with_data_dir(tmp.path(), || match ledger::change(now.last, "another", &BTreeMap::from([(key.clone(), Some(text.clone()))])) {
+                    Ok(last) => {
+                        let mut now = Book { last, device: "another".into(), games: now.games.clone() };
+                        now.games.insert(key.clone(), text);
+                        assert_eq!(ledger::book(), Ok(Some(now)), "{page:?}, {key}");
+                    }
+                    Err(e) => {
+                        assert!(matches!(e, Trouble::Broken(_)), "{page:?}, {key}: {e:?}");
+                        is_as_before(tmp.path(), &files);
+                        noticed += 1;
+                    }
+                });
+                times += 1;
+            }
+        }
+        // When all of it went back it is right as it is, but for the number.
+        put_files(tmp.path(), &before);
+        assert!(with_data_dir(tmp.path(), ledger::book) == Ok(Some(then.clone())) && then.last < now.last);
+    }
+    println!("a page went back, then another game was written: {times} times, noticed {noticed} times");
+    assert!(noticed > times / 4);
 }
 
 /// Everything that can be asked for, in this folder.

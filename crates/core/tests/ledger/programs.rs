@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 enum Does {
     /// Writes the next record of one game after the other, until it is ended.
     Writes,
-    /// Reads them all, again and again.
+    /// Reads them all, then one, again and again, without the lock.
     Lists,
     /// Makes them anew with these, when they are broken: as soon as there is a
     /// file that says so, together with the others.
@@ -73,6 +73,7 @@ fn one_of_them() {
             let all = there().unwrap();
             told.say(&format!("sees {}", serde_json::to_string(&all).unwrap()));
             is_from_one_moment(&all);
+            sees_one(&told, &key(thread_rng().gen_range(0..GAMES))).unwrap();
         },
         Does::StartsOver { last, device, games } => {
             while !dir.join("go").exists() {
@@ -87,11 +88,17 @@ fn one_of_them() {
 
 const GAMES: usize = 5;
 
+/// Which record of this game is there.
+fn sees_one(told: &Told, key: &str) -> Result<u64, Trouble> {
+    told.say("asks");
+    let is = ledger::one(key)?.and_then(|(_, text)| text).map_or(0, |text| number(key, &text));
+    told.say(&format!("sees {}", serde_json::to_string(&Numbers::from([(key.to_string(), is)])).unwrap()));
+    Ok(is)
+}
+
 /// Writes the next record of this game, and of the device.
 fn writes_next(told: &Told, key: &str) -> Result<(), Trouble> {
-    told.say("asks");
-    let was = ledger::one(key)?.and_then(|(_, text)| text).map_or(0, |text| number(key, &text));
-    told.say(&format!("sees {}", serde_json::to_string(&Numbers::from([(key.to_string(), was)])).unwrap()));
+    let was = sees_one(told, key)?;
     let all = ledger::book()?.map_or(0, |book| number("", &book.device));
     told.say(&format!("tries {key} {}", was + 1));
     let start = Instant::now();

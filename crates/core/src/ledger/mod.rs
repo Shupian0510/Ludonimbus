@@ -20,20 +20,25 @@
 //! - **Not to be read is not the same as not there.** While a [`Trouble`] lasts
 //!   nobody knows what the records say, and nothing may be decided as if there
 //!   were none. Nor when `state.json` has a greater number than [`Book::last`]:
-//!   then the database was deleted, or put back as it was.
+//!   then the database was deleted, or all of it is as it was after an earlier
+//!   write. Only that number tells.
 //! - **But where the system has no locks** ([`Trouble::NoLocks`]) SQLite can't be
 //!   used, and `state.json` alone is.
 //! - **A broken one is made anew** from that whole copy ([`start_over`]).
-//! - **One kind of damage doesn't show**: a page of the file that is all as it
-//!   was earlier, because the disk said that it had written and hadn't. The rows
-//!   in it are whole. A game there has an older record then, and [`Book::last`]
-//!   can be the last one all the same.
+//! - **All rows are those of one write, or it is broken.** A page of the file can
+//!   be all as it was earlier, because the disk said that it had written and
+//!   hadn't. So the checksum of the device's own row is over the names and
+//!   checksums of all the others too, and whoever reads or writes goes by that
+//!   first. [`change`] does before it writes: else the next one would be over the
+//!   old rows, and hide them.
 //! - The database is open for a few milliseconds each time and never while
 //!   anybody waits: for the network, a game's lock, the user.
 //!
-//! **Another format gets another file**, `sync2.db` say. An older version
-//! doesn't see that one, and goes on with its own. So a header that isn't as
-//! this version writes it is never a newer one: the file is broken.
+//! **This is the first format, and nothing in it changes any more**: the table,
+//! what each checksum is over, in which order. Another format gets another file,
+//! `sync2.db` say. An older version doesn't see that one, and goes on with its
+//! own. So a header that isn't as this version writes it is never a newer one:
+//! the file is broken.
 
 mod db;
 mod mend;
@@ -114,18 +119,23 @@ pub fn book() -> Result<Option<Book>, Trouble> {
 /// The number of the last write, and the record of this game: `None` when it
 /// has none. Quicker than all of them.
 pub fn one(key: &str) -> Result<Option<(u64, Option<String>)>, Trouble> {
-    Desk::at(paths::data_dir())?.read(|db| Ok((db::own(db)?.rev, db::row(db, key)?.map(|row| row.record))))
+    Desk::at(paths::data_dir())?.read(|db| {
+        let (own, games) = db::own(db)?;
+        Ok((own.rev, db::row(db, &games, key)?.map(|row| row.record)))
+    })
 }
 
 /// Writes all of this in one piece, and says its number. A game with `None` has
-/// no record any more; those that aren't named keep theirs.
+/// no record any more; those that aren't named keep theirs. Nothing is written
+/// when what is there is broken.
 ///
 /// Whoever calls it has `state.lock`. `above`: the number in `state.json`. It can
 /// be greater than the one here, when the database was put back as it was.
 pub fn change(above: u64, device: &str, games: &BTreeMap<String, Option<String>>) -> Result<u64, Trouble> {
     Desk::at(paths::data_dir())?.write(|db| {
-        let rev = next(db::own(db)?.rev.max(above))?;
-        db::enter(db, rev, device, games.iter().map(|(key, record)| (key, record.as_ref())))?;
+        let (own, there) = db::own(db)?;
+        let rev = next(own.rev.max(above))?;
+        db::enter(db, &there, rev, device, games.iter().map(|(key, record)| (key, record.as_ref())))?;
         Ok(rev)
     })
 }

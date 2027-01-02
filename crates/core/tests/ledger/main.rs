@@ -6,7 +6,8 @@
 //! - [`faults`]: a program is ended before each of its changes to a file, the
 //!   disk is full from there on, or that one change fails.
 //! - [`power`]: the power goes while it writes.
-//! - [`damage`]: the file is damaged, in many ways.
+//! - [`damage`]: the file is damaged, in many ways, or a part of it goes back to
+//!   what it was.
 //! - [`programs`]: several programs write, read and make it anew at the same
 //!   time, and are ended at any moment.
 //!
@@ -206,7 +207,7 @@ fn what_is_there_already_can_be_read() {
     let db = rusqlite::Connection::open(tmp.path().join("sync.db")).unwrap();
     db.execute_batch(
         r#"CREATE TABLE game(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, rev INTEGER NOT NULL, record TEXT NOT NULL, sum BLOB NOT NULL) STRICT;
-           INSERT INTO game VALUES(1, '', 1798000000001, '{"seen":1}', x'83710a2ae973c92ddabaf3a31a71eefd');
+           INSERT INTO game VALUES(1, '', 1798000000001, '{"seen":1}', x'ae0f2732247ce7a719ca15c8889f3b46');
            INSERT INTO game VALUES(2, 'Hades', 1798000000000, '{"of":1}', x'6d4f1f59026f260b3e34402e043da50d');
            INSERT INTO game VALUES(3, '游戏', 1798000000001, '', x'2eafb5cddaca3c72f570d477e0b00d3d');
            PRAGMA application_id=1279544898;

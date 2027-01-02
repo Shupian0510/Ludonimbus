@@ -1,6 +1,6 @@
 //! A broken database: it is made anew from what `state.json` says.
 
-use super::db::{self, Desk, Fault};
+use super::db::{self, Desk, Fault, Sums};
 use super::{next, Trouble};
 use crate::{logger, paths, util};
 use rusqlite::backup::{Backup, StepResult};
@@ -60,7 +60,7 @@ fn replace(desk: &Desk, rev: u64, device: &str, games: &BTreeMap<String, String>
         let mut whole = Connection::open_in_memory()?;
         let all = whole.transaction()?;
         db::lay_out(&all)?;
-        db::enter(&all, rev, device, games.iter().map(|(key, record)| (key, Some(record))))?;
+        db::enter(&all, &Sums::new(), rev, device, games.iter().map(|(key, record)| (key, Some(record))))?;
         all.commit()?;
         // Else its header is read first, and nothing can be written over that.
         broken.set_db_config(DbConfig::SQLITE_DBCONFIG_RESET_DATABASE, true)?;
