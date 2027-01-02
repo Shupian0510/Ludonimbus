@@ -3188,6 +3188,32 @@ fn played_in_turn() {
     }
 }
 
+/// S and K by turns. Steam brings K what was played on S, and K sleeps in the middle of
+/// every session and is offline as it ends. Nobody gave up anything, so nobody is asked.
+#[test]
+fn nobody_is_asked_about_every_session_that_had_to_wait() {
+    let (_one, tmp, _) = bench();
+    let (s, k) = synced_and_kept(tmp.path(), &Logged::default());
+    uploaded(s.play("on S, before"));
+    k.steam.save("slot1.sav", "on S, before");
+    assert!(matches!(k.sync(), Outcome::UpToDate));
+    for turn in 1..=3 {
+        s.activate();
+        uploaded(s.play(&format!("on S, {turn}")));
+        k.activate();
+        k.steam.save("slot1.sav", &format!("on S, {turn}"));
+        for text in ["on K", "on K again"] {
+            k.waits(|k| {
+                k.played_asleep_for(&format!("{text}, {turn}"), Duration::from_secs(3600));
+                k.sync()
+            });
+        }
+        assert!(matches!(k.sync(), Outcome::UpToDate));
+        assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Pulled { .. }), "{turn}");
+        assert_eq!(s.steam.read_save("slot1.sav").unwrap(), format!("on K again, {turn}"));
+    }
+}
+
 /// K leaves its saves to Steam and sleeps in the middle of a session. Steam may have
 /// brought other ones meanwhile, for the game to go on with.
 #[test]
@@ -3235,6 +3261,8 @@ fn a_device_that_slept_in_the_middle_of_a_session() {
         (true, true, Goes::Waits),
         (true, true, Goes::AfterOneThatWaits),
         (true, false, Goes::AtOnce),
+        // While it waits nobody knows what else Steam brought: a device may have no record yet.
+        (true, false, Goes::Waits),
     ] {
         println!("--- slept {slept}, another device {another}, goes {goes:?}");
         let (root, store) = (tmp.path().join(format!("{slept} {another} {goes:?}")), Logged::default());
@@ -3255,7 +3283,7 @@ fn a_device_that_slept_in_the_middle_of_a_session() {
         }
         let synced = k.sync();
         assert_eq!(matches!(synced, Outcome::UpToDate), goes == Goes::Waits, "{synced:?}");
-        assert_eq!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Conflict { .. }), slept && another);
+        assert_eq!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Conflict { .. }), slept && (another || goes == Goes::Waits));
     }
 
     // K's user gives up what another device played, and what was played on K after

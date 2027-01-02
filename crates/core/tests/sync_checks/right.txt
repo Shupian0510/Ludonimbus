@@ -1701,3 +1701,86 @@ Bob: Steam sky
   Bob goes to sync
   Bob launches
   Bob launches, keeps its own
+
+// 带来存档的那台还没有写上设备记录，这台看不出 Steam 放进过别的设备的存档。
+#367 归 Steam 的设备断网玩到一半睡过，排着队时别的设备恢复了旧的一份：联网以后要问，不能不问就盖过恢复的那份
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Bob goes to backup
+  Bob launches
+  Cat pauses auto-sync
+  Cat launches
+  Cat plays c2
+  Cat exits
+  Bob sleeps
+  Bob goes offline
+  Bob plays b3
+  Bob exits
+  Ann brings c2 by hand
+  Ann exits
+  Ann restores a1
+  Bob comes online
+  Bob works in the background
+  Ann launches
+
+#367 归 Steam 的设备玩到一半睡过，联网退出、传到一半断了，别的设备这时恢复了旧的一份：再补传时也要问
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Bob goes to backup
+  Bob launches
+  Cat pauses auto-sync
+  Cat launches
+  Cat plays c2
+  Cat exits
+  Bob sleeps
+  Bob plays b3
+  Bob exits; at put pack: offline
+  Bob goes offline
+  Ann brings c2 by hand
+  Ann exits
+  Ann restores a1
+  Bob comes online
+  Bob works in the background
+  Ann launches
+
+// 前一份是从 Steam 带来的 a2 接着玩的，那场没睡过。等着的几份当成一串看，所以它也不盖过去。
+#367 归 Steam 的设备排着两份，后一份睡过，别的设备这时恢复了旧的一份：两份都不能不问就盖过去
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Bob goes to backup
+  Ann plays a2
+  Ann exits
+  Bob brings a2 by hand
+  Bob pauses auto-sync
+  Bob launches
+  Bob plays b3
+  Bob exits
+  Bob launches
+  Cat pauses auto-sync
+  Cat launches
+  Cat plays c4
+  Cat exits
+  Bob sleeps
+  Bob plays b5
+  Bob exits
+  Ann brings c4 by hand
+  Ann exits
+  Ann restores a2
+  Bob resumes auto-sync
+  Bob works in the background
+  Ann launches

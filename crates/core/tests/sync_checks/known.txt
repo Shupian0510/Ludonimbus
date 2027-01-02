@@ -813,6 +813,8 @@ Cat: Steam sky, synced
   Ann works in the background
 
 // 归 Steam 的那台自己恢复过旧的一份，又睡过，也是这样。这里的检查看不出那种：在它看来，是用户自己在那台上接着玩的。
+// 只剩当场就传的：#401 以前也这样盖过去，要靠「设备记录马上写」的工单来治。记录里要连还没有同步过的游戏也写上，
+// 现在只写同步过的（`install_of`），马上写也没有用。排着队、联网才传的那种不靠设备记录，会问，在 right.txt 里。
 #待开 归 Steam 的设备玩到一半睡着，Steam 放进来的正是别的设备刚放弃的那份，带来它的那台又还没有写上设备记录：当成没有别的设备归 Steam 管，不问就盖过恢复的那份
 breaks: GoneOver
 Ann: Steam sky, synced
@@ -834,29 +836,3 @@ Cat: Steam sky
 * Bob sleeps
   Bob plays b3
   Bob exits
-
-// 治上一条和这一条，设备记录里要连还没有同步过的游戏也写上。现在只写同步过的（`install_of`），马上写也没有用。
-#待开 那台玩的时候断网、排着队，联网才传，也一样：不问就盖过恢复的那份。这一种 #401 以前会问
-breaks: GoneOver
-Ann: Steam sky, synced
-Bob: Steam sky, synced
-Cat: Steam sky
-  Ann plays a1
-  Ann exits
-  Bob launches
-  Bob exits
-  Bob goes to backup
-  Bob launches
-* Cat pauses auto-sync
-  Cat launches
-  Cat plays c2
-  Cat exits
-* Bob sleeps
-  Bob goes offline
-  Bob plays b3
-  Bob exits
-  Ann brings c2 by hand
-  Ann exits
-  Ann restores a1
-  Bob comes online
-  Bob works in the background

@@ -47,6 +47,7 @@ use super::decide::Base;
 use super::known::Known;
 use super::line::{LineCache, LineView};
 use super::v2::IndexEntry;
+use crate::vv::Vv;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -116,6 +117,17 @@ impl LineView {
         back.take(self.snapshots.len() + self.gone.len()).any(|s| s.id == base.id)
     }
 
+    /// Whether version `s`, the newest one, was just played on from the one it names, as
+    /// far as anybody knows, so that nobody gave up another for it: no other version has
+    /// its saves, it takes the place of that one alone, and none came after it, to be put
+    /// beside the history or deleted. Not when nothing is known any more of the one it names.
+    pub fn is_just_next(&self, s: &IndexEntry) -> bool {
+        let on = s.parent.as_deref().map_or_else(|| Some(Vv::new()), |on| Some(self.entry(on)?.vv.clone()));
+        let is_next = on.is_some_and(|on| s.vv == Vv::next([&on], s.own().0, 0));
+        let came_after = |other: &IndexEntry| other.created_at >= s.created_at && (other.is_side() || !s.vv.contains(&other.vv));
+        is_next && !self.ever_had_besides(&s.content_hash, &[&s.id]) && !self.everywhere().any(came_after)
+    }
+
     /// Whether any version has, or had, these saves, as far as anybody knows: one of the
     /// history, one beside it, one that left the line, or one in "recently deleted".
     pub fn ever_had(&self, content_hash: &str) -> bool {
@@ -124,7 +136,12 @@ impl LineView {
 
     /// The same, but for the versions `ids`.
     pub fn ever_had_besides(&self, content_hash: &str, ids: &[&str]) -> bool {
-        self.history().chain(self.beside()).chain(&self.trashed).any(|s| s.content_hash == content_hash && !ids.contains(&s.id.as_str()))
+        self.everywhere().any(|s| s.content_hash == content_hash && !ids.contains(&s.id.as_str()))
+    }
+
+    /// Every version that anybody knows of, wherever it is by now.
+    fn everywhere(&self) -> impl Iterator<Item = &IndexEntry> {
+        self.history().chain(self.beside()).chain(&self.trashed)
     }
 
     /// The versions in the history, and those that left it ([`LineView::gone`]).
@@ -273,7 +290,6 @@ pub(super) fn keep_the_way(cache: &mut LineCache) {
 pub(crate) mod tests {
     use super::super::v2::Info;
     use super::*;
-    use crate::vv::Vv;
 
     /// A save line in a few words for each version, oldest first. `b2` is
     /// the second version of device b. Before and after its name:
