@@ -39,7 +39,7 @@
 | B1 | [已关闭备份的 Steam 游戏不会被「全部同步」上传](sync-all.md#b1) | 无 | [#293](https://github.com/Shupian0510/Ludonimbus/issues/293) |
 | B2 | [同步途中改了设置，轮到下一款游戏时按新设置决定能否上传](sync-all.md#b2) | B1 | [#294](https://github.com/Shupian0510/Ludonimbus/issues/294) |
 | B3 | [从桌面或 Decky 同步同一组选中的游戏，得到相同结果](sync-all.md#b3) | B2 | [#295](https://github.com/Shupian0510/Ludonimbus/issues/295) |
-| B4 | [离线时关闭备份，重新联网后保留待传副本且不擅自发送](sync-all.md#b4) | B3 | [#296](https://github.com/Shupian0510/Ludonimbus/issues/296) |
+| B4 | [离线时关闭备份，重新联网后保留待传副本且不擅自发送](sync-all.md#b4) | 无 | [#296](https://github.com/Shupian0510/Ludonimbus/issues/296) |
 
 ## 数据可靠性
 

@@ -11,7 +11,7 @@
 | `main` | 已经发布的版本。项目首页、文档站、下载页都以它为准 | 只接受四种 PR：发版（来自 `release/x.y`，第一个 release 分支发完之前也可以来自 `dev`，见 [docs/release-process.md](docs/release-process.md#发一个版本)）、修已发布版本的严重问题（`hotfix/*`）、改已发布版本的文档（`docs/*`，只带说明、页面和截图）、只加或改规则及配套样例（`rules/*`，合并后直接发给用户，见 [docs/release-process.md](docs/release-process.md)） |
 | `dev` | 下一个版本。所有新改动都先进这里 | PR，检查通过后合并。涉及存档或用户数据的要先审查 |
 | `release/x.y` | 正在测试的版本，只收测试中发现的问题的修复、更新日志和文档 | 维护者确认范围后从 `dev` 拉。PR，检查通过后合并，代码改动都要先审查 |
-| `hotfix/x.y.z` | 已发布版本的补丁，只修等不到下一个版本的严重问题 | 从 `main` 拉。PR，检查通过后合并，代码改动都要先审查 |
+| `hotfix/x.y.z` | 已发布版本的补丁，只修等不到下一个版本的严重问题。只改文档站的用 `hotfix/site-…`，做法见[发布流程](docs/release-process.md#文档站) | 从 `main` 拉。PR，检查通过后合并，代码改动都要先审查 |
 | `feat/*` `fix/*` `ci/*` `docs/*` | 一件事一个分支 | 从 `dev` 拉；修 `release/*`、`hotfix/*` 的从那个分支拉；`rules/*` 和改已发布文档的 `docs/*` 从 `main` 拉 |
 
 `main`、`dev`、`release/*` 和 `hotfix/*` 都不能直接推送，也不能强制推送。分支规则会拦下。什么时候拉 release、hotfix 分支，谁来定，见[分支与发版](docs/pm.md#分支与发版)。
@@ -74,7 +74,7 @@ How to build and test: [docs/development.md](docs/development.md). How releases 
 - `main` is the released version. The project page, the documentation site and the downloads follow it. It only takes four kinds of pull requests: a release (from `release/x.y`, or from `dev` until the first release branch has shipped, see [docs/release-process.md](docs/release-process.md#发一个版本)), a fix of a serious problem in the released version (`hotfix/*`), a correction of its documentation (`docs/*`: guides, pages and pictures only), a change of rules and their fixtures only (`rules/*`: merging publishes them to the installed programs, see [docs/release-process.md](docs/release-process.md)).
 - `dev` is the next version. All new work goes here first.
 - `release/x.y` is the version under test, cut from `dev` once the maintainer agrees on its scope. It only takes fixes for what testing finds, changelog and documentation.
-- `hotfix/x.y.z` is a patch of the released version, cut from `main`, for a serious problem that can't wait for the next version.
+- `hotfix/x.y.z` is a patch of the released version, cut from `main`, for a serious problem that can't wait for the next version. A change of only the documentation site uses `hotfix/site-…`, see "Documentation site" in the [release process](docs/release-process.md#english-summary).
 - One branch per piece of work: `feat/*`, `fix/*`, `ci/*`, `docs/*` from `dev`, or from the `release/x.y` or `hotfix/x.y.z` it fixes; `rules/*` and documentation corrections from `main`.
 
 `main`, `dev`, `release/*` and `hotfix/*` take no direct or forced pushes; rulesets enforce this. When release and hotfix branches are made and who decides: [branches and releases](docs/pm.md#分支与发版).
