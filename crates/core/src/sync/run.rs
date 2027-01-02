@@ -21,7 +21,7 @@ use super::publish::flush_while;
 use super::queue::{listed, queued, stage_local, with_queue, Shot};
 use super::savelines::tell_devices;
 use super::session::{Question, Session};
-use super::watched::{local_in, steam_brings, wait_for_note};
+use super::watched::{local_in, note_gone, note_gone_at_launch, note_gone_seen, runs, steam_brings, wait_for_note};
 use super::withheld::{allowed, Withheld};
 use super::{holding, log, must_wait, offered, summary_of, Ctx, Outcome, Resolution, Seen, Skip, Status, StatusReport};
 use crate::cloud::decide::{self, Action, Local};
@@ -36,12 +36,17 @@ use anyhow::{bail, Result};
 use chrono::Utc;
 
 /// When the cloud is unreachable: after playing, keep the new saves in the
-/// queue so they are uploaded later, when `may` allows it ([`queue_here`]).
-fn offline(ctx: &Ctx, game: &GameEntry, trigger: Trigger, err: anyhow::Error, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
+/// queue so they are uploaded later, when `may` allows it ([`queue_here`]). Before a
+/// launch only a look whether they are there, unless the game has started without waiting
+/// for that (`gate`).
+fn offline(ctx: &Ctx, game: &GameEntry, trigger: Trigger, err: anyhow::Error, gate: &Gate, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
     let message = format!("{err:#}");
     log(format!("{}: offline ({message})", game.key));
     let _ = state::update_game(&game.key, |g| g.last_error = Some(message.clone()));
     if matches!(trigger, Trigger::PreLaunch) {
+        if !gate.given_up() {
+            note_gone_at_launch(game);
+        }
         return Ok(Outcome::Offline { message });
     }
     queue_here(ctx, game, trigger, message, may)
@@ -52,10 +57,13 @@ fn offline(ctx: &Ctx, game: &GameEntry, trigger: Trigger, err: anyhow::Error, ma
 /// sync; after playing and in the background the saves changed here wait in
 /// the queue, as when the cloud can't be reached, and go up once syncing
 /// goes on. What the user asked for that needs the cloud is refused.
-fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
+fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger, gate: &Gate, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
     let message = crate::pause::Paused.to_string();
     match trigger {
         Trigger::PreLaunch => {
+            if !gate.given_up() {
+                note_gone_at_launch(game);
+            }
             log(format!("{}: syncing is paused; starting without a sync", game.key));
             Ok(Outcome::Offline { message })
         }
@@ -77,6 +85,7 @@ fn paused(ctx: &Ctx, game: &GameEntry, trigger: Trigger, may: &dyn Fn() -> Resul
 fn queue_here(ctx: &Ctx, game: &GameEntry, trigger: Trigger, message: String, may: &dyn Fn() -> Result<()>) -> Result<Outcome> {
     let local = local_here(None, game, None, false)?;
     may()?;
+    note_gone(game, &local, || is_closed(game, trigger));
     let st = state::game(&game.key);
     let at = st.base();
     if local.is_empty() || at.as_ref().is_some_and(|at| at.content_hash == local.hash) || !crate::converted::ready(game) {
@@ -97,6 +106,12 @@ fn queue_here(ctx: &Ctx, game: &GameEntry, trigger: Trigger, message: String, ma
     let shot = Shot { trigger: Some(trigger), ..Shot::unread(game, &st, &local) };
     let manifest = stage_local(ctx, game, &place, &LineView::default(), &local, &shot)?;
     Ok(Outcome::Queued { id: manifest.id, reason: message })
+}
+
+/// Whether `game` isn't running in a sync with this trigger: one before or after playing
+/// is for a game that hasn't started yet, or has just ended.
+fn is_closed(game: &GameEntry, trigger: Trigger) -> bool {
+    matches!(trigger, Trigger::PreLaunch | Trigger::AutoExit) || !runs(game)
 }
 
 /// Sync one game. `trigger` labels a snapshot uploaded by this call.
@@ -278,7 +293,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     };
     let wait = |game: &GameEntry, e: anyhow::Error| {
         still()?;
-        offline(ctx, game, trigger, e, &still)
+        offline(ctx, game, trigger, e, gate, &still)
     };
     still()?;
     // A game Steam installed is managed only while Steam Cloud stays off.
@@ -287,7 +302,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     if crate::pause::is_paused() {
         return match ctx.cloud() {
             Err(e) if cloud::is_not_configured(&e) => Ok(Outcome::NoCloud),
-            _ => paused(ctx, game, trigger, &still),
+            _ => paused(ctx, game, trigger, gate, &still),
         };
     }
     let cloud = match ctx.cloud() {
@@ -350,6 +365,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     }
     let last_session = state::game(&game.key).watched;
     let mut local = s.local()?;
+    note_gone(game, &local, || is_closed(game, trigger));
     // A version of the line that misses a pack, which this device can make
     // whole: after playing, before deciding, so it counts again.
     if !launching {
@@ -801,7 +817,8 @@ fn not_too_new(game: &GameEntry, action: Action, view: &LineView, local: &LocalS
     Action::Nothing
 }
 
-/// Compare local and cloud without changing anything.
+/// Compare local and cloud without changing anything. Only that saves are gone here is
+/// noted ([`note_gone_seen`]), as nobody can tell once there are others.
 pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
     let st = state::game(&game.key);
     let mut report = StatusReport {
@@ -838,6 +855,12 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
     report.local_size = local.total_size;
     report.local_hash = Some(local.hash.clone());
     report.local_at = local.modified();
+    // The same while the cloud isn't there to ask.
+    let look_alone = |game: &GameEntry, local: &LocalState| {
+        if let Ok(local) = with_carried(None, game, None, false, local.clone()) {
+            note_gone_seen(game, &local);
+        }
+    };
 
     let cloud = match ctx.cloud() {
         Ok(c) => c,
@@ -846,6 +869,7 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
             return report;
         }
         Err(e) => {
+            look_alone(game, &local);
             report.status = Status::Offline;
             report.message = Some(format!("{e:#}"));
             return report;
@@ -859,6 +883,7 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
     let (line, view) = match opened {
         Ok((view, l)) => (l, view),
         Err(e) => {
+            look_alone(game, &local);
             report.status = if cloud::is_unavailable(&e) { Status::Offline } else { Status::Error };
             report.message = Some(format!("{e:#}"));
             return report;
@@ -903,6 +928,8 @@ pub fn check(ctx: &Ctx, game: &GameEntry) -> StatusReport {
     report.local_hash = Some(local.hash.clone());
     report.missing = snapshot::missing_folders(game, &local).iter().map(|p| p.display().to_string()).collect();
     report.snapshot_count = view.snapshots.len();
+    note_gone_seen(game, &local);
+    let st = state::game(&game.key);
     // As a sync sees the line: without what another version left on it.
     let look = crate::otherversion::look(&ctx.cfg, cloud, game, &line.place, view, &local);
     if look.wrong.is_some() {

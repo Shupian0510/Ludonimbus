@@ -481,8 +481,10 @@ fn played_from_saves_that_are_newest_again() {
 
             let Outcome::Conflict { cloud, local_hash, who_changed, older_app: None, .. } = out else { panic!("{out:?}") };
             // Also when these look like an older version and are in the cloud by then:
-            // for all anybody knows they were played here.
-            assert_eq!((&cloud.id, who_changed), (&of_b, WhoChanged::Unknown));
+            // for all anybody knows they were played here. Only that they were gone is known,
+            // where that was seen.
+            let why = if gone && saw == Saw::All { WhoChanged::Anew } else { WhoChanged::Unknown };
+            assert_eq!((&cloud.id, who_changed), (&of_b, why));
             let page = sync::check(&a.ctx(), &a.game());
             assert_eq!((page.status, page.head.unwrap().id, page.who_changed), (Status::Conflict, of_b.clone(), Some(who_changed)));
             assert!(a.newest().iter().any(|(_, id)| *id == of_b), "{:?}", a.newest());
@@ -895,7 +897,9 @@ fn what_was_played_while_the_cloud_was_out_of_reach() {
         println!("--- {first:?}, then {then:?}, put back: {put_back}");
         let devices = Devices::new();
         let (a, b) = if first == Twice { devices.at_level_90_twice() } else { devices.at_level_90_again(Over::CsKnownToA) };
-        let of_b = b.newest().into_iter().find(|(by, _)| by == "B").unwrap().1;
+        // Both of them had the same saves there. A goes on from neither.
+        let (from, why) = if first == Twice { ("A", WhoChanged::Anew) } else { ("B", WhoChanged::Unknown) };
+        let from = b.newest().into_iter().find(|(by, _)| by == from).unwrap().1;
         a.store.answers_only(0);
         match first {
             Seen => {
@@ -960,8 +964,8 @@ fn what_was_played_while_the_cloud_was_out_of_reach() {
 
         let page = sync::check(&a.ctx(), &a.game());
         let Outcome::Conflict { cloud, who_changed, .. } = a.sync_with(Resolution::Auto, Trigger::Passive) else { panic!("not asked") };
-        assert_eq!((&cloud.id, who_changed), (&of_b, WhoChanged::Unknown));
-        assert_eq!((page.status, page.head.unwrap().id, page.who_changed), (Status::Conflict, of_b, Some(who_changed)));
+        assert_eq!((&cloud.id, who_changed), (&from, why));
+        assert_eq!((page.status, page.head.unwrap().id, page.who_changed), (Status::Conflict, from, Some(who_changed)));
         assert_eq!(a.waiting(), 0);
         assert!(!matches!(b.starts(), Outcome::Pulled { .. }));
         assert_eq!((a.saved().as_str(), b.saved().as_str()), (text, "level 90"));

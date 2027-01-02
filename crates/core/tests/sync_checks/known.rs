@@ -45,6 +45,9 @@ enum Change {
     /// Another device is asked and answers this right before the step that
     /// goes wrong. One that leaves its saves to Steam goes to sync for that.
     Before(Act),
+    /// Who does this looks at the page right after, and so Ludonimbus sees what became of the
+    /// saves there.
+    Seen(Act),
     /// Nothing like this happens in the middle of a step. `None`: it doesn't
     /// come to what the row says any more, so the row explains nothing.
     Calm(Option<Cause>),
@@ -117,10 +120,16 @@ fn read(lines: &[&str]) -> Result<Row> {
             _ => Change::Synced,
         });
     }
+    // The step before a line.
+    let after = |line: &str| lines.windows(2).find(|two| std::ptr::eq(&two[1][1..], line)).map(|two| two[0]);
     let mut steps = lines.iter().filter(|l| l.starts_with(['*', '+']) && story::is_step(&l[1..])).map(|l| l.split_at(1)).peekable();
     while let Some((mark, line)) = steps.next() {
         let step = |line: &str| story::step(line.trim(), &story.devices);
         changes.push(match (mark, step(line)?) {
+            ("+", Step::Do { act: Act::Look, .. }) => match step(after(line).context("what is seen there?")?)? {
+                Step::Do { act, .. } => Change::Seen(act),
+                Step::Days(_) => bail!("who sees that?"),
+            },
             ("+", Step::Do { act, .. }) => Change::Before(act),
             (_, Step::Do { act, trouble: None, .. }) => match steps.next_if(|(mark, _)| *mark == "+") {
                 Some((_, line)) => match step(line)? {
@@ -337,6 +346,15 @@ impl Row {
                         if let Step::Do { trouble, .. } = step {
                             *trouble = None;
                             open.retain(|&o| o != n);
+                        }
+                    }
+                }
+                Change::Seen(this) => {
+                    for n in (0..at).rev() {
+                        if let Step::Do { who, act, .. } = &story.steps[n] {
+                            if alike(act, this) {
+                                story.steps.insert(n + 1, Step::plain(*who, Act::Look));
+                            }
                         }
                     }
                 }

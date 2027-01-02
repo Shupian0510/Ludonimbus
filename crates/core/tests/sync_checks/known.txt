@@ -664,25 +664,29 @@ Ann: Ryujinx sky
   Ann plays a1
 * Ann looks; at read portable/bis/system/save/<name>/0/imkvdb.arc: fails
 
-#398 存档没了以后从头开始玩，原来的进度不问就被新开的这一局换掉
+// 看到过存档没了的都会问，在 right.txt 里。头三段是说好挡不住的：从存档没了到又有了新存档，
+// 启动、退出、后台和页面哪次都没看到过，事后没有办法知道，按接着玩的上传。原来的进度在历史里。
+#398 存档没了以后从头开始玩，中间没有一次看到过存档没了：原来的进度不问就被新开的这一局换掉
 breaks: Anew
 Ann: Pc sky
   Ann plays a1
   Ann exits
-* Ann deletes its saves
+  Ann deletes its saves
++ Ann looks
   Ann plays a2
   Ann exits
 
-#398 存档卡拿掉的时候从头开始玩，也一样
+#398 存档卡拿掉的时候从头开始玩，没有一次看到过，也一样
 breaks: Anew
 Ann: Pc sky
   Ann plays a1
   Ann exits
-* Ann takes the card out
+  Ann takes the card out
++ Ann looks
   Ann plays a2
   Ann exits
 
-#398 存档没了以后从头玩，想还原原来的进度，还原到一半程序被结束：新开的这一局先传成最新
+#398 存档没了以后从头玩，没有一次看到过，想还原原来的进度，还原到一半程序被结束：新开的这一局先传成最新
 breaks: Anew
 Ann: Pc sky
   Ann plays a1
@@ -691,6 +695,31 @@ Ann: Pc sky
   Ann plays a2
   Ann exits; at swap lines/<game>.base.json: the program ends
 * Ann restores a1; at remove b.sav.lnold #2: the program ends
+
+#398 看到过存档没了，从头玩之前又用过 1.1.1：它改写这台的记录时丢了那个记号，也挡不住
+breaks: Anew
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann deletes its saves
+  Ann looks
+* Ann uses 1.1.1 for a while
+  Ann plays a2
+  Ann exits
+
+#398 存档归 Steam 管的那台存档没了、断网从头玩：那台从来不问，新的一局排到它自己传过的那份前面，由同步的设备来问
+breaks: Anew
+* Ann: Steam sky
++ Ann: Steam sky, synced
+  Ann plays a1
+  Ann exits
+  Ann deletes its saves
+  Ann goes offline
+  Ann launches
+  Ann plays a2
+  Ann exits
+  Ann comes online
+  Ann works in the background
 
 #399 第一次找 Steam 装在哪里时，设置文件恰好读不出，之后一直当成没有装 Steam，页面一直出错
 breaks: Page
@@ -801,6 +830,22 @@ Bob: Pc sky
   Ann syncs
   Bob launches
 
+// 没有移除再添加过也会：第一次同步以前断网玩过，那一份还在等的时候改成各存各的，存档没了，又从头玩过。问过一次以后就认不出它走过
+// 共用的那条线。两份存档都还在。#401 以前这样的从来不问，原来的直接被盖过去。
+#404 第一次同步前断网玩过，还在排队时改成各存各的，存档没了又从头玩：问过一次以后，这台自己换到了各存各的那条线上
+breaks: Choice
+Ann: Pc sky
+  Ann goes offline
+  Ann plays a1
+  Ann exits
+* Ann keeps games apart
+  Ann deletes its saves
+  Ann launches
+  Ann plays a2
+  Ann exits
+  Ann comes online
+  Ann exits
+
 #409 两台断网时玩出一样的存档：联网以后没有别的可选了，要选哪一份的提示还一直留着
 breaks: Stuck
 Ann: Pc sky
@@ -855,7 +900,9 @@ Cat: Steam sky, synced
 
 // 归 Steam 的那台自己恢复过旧的一份，又睡过，也是这样。这里的检查看不出那种：在它看来，是用户自己在那台上接着玩的。
 // 只剩当场就传的：#401 以前也这样盖过去，由 #433 来治：设备记录要马上写，还要连没有同步过的游戏也写上，现在只写
-// 同步过的（`install_of`），马上写也没有用。排着队、联网才传的那种不靠设备记录，会问，在 right.txt 里。
+// 同步过的（`install_of`），马上写也没有用。排着队、联网才传的那种一般会问，在 right.txt 里。例外：恢复的时候，不要的那份
+// 还没有传上去，最新那份的编号因此没有变，带来它的那台又从来没有写过设备记录。这时排着队的也不问就换掉，#401 以前也一样。那台写过
+// 设备记录就会问。
 #433 归 Steam 的设备玩到一半睡着，Steam 放进来的正是别的设备刚放弃的那份，带来它的那台又还没有写上设备记录：当成没有别的设备归 Steam 管，不问就盖过恢复的那份
 breaks: GoneOver
 Ann: Steam sky, synced

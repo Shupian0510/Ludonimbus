@@ -606,6 +606,114 @@ Cat: Pc sky
   Cat puts the card back
   Cat launches
 
+#398 存档没了以后打开过页面，再从头玩：先问，原来的进度不换掉
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann deletes its saves
+  Ann looks
+  Ann plays a2
+  Ann exits
+
+#398 同上，想还原原来的进度，还原到一半程序被结束：新开的这一局不会先传成最新
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann deletes its saves
+  Ann looks
+  Ann plays a2
+  Ann exits
+  Ann restores a1; at remove b.sav.lnold #2: the program ends
+
+#398 存档卡拿掉以后断网从头玩，中间睡过，又接着玩了一局，还用过 1.1.1：联网以后两台都不会不问就被换掉
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Ann launches
+  Ann exits
+  Bob takes the card out
+  Bob goes offline
+  Bob launches
+  Bob sleeps
+  Bob plays b3
+  Bob exits
+  Bob launches
+  Bob plays b4
+  Bob exits
+  Bob uses 1.1.1 for a while
+  Bob comes online
+  Bob works in the background
+  Ann launches
+  Bob launches
+
+#398 存档没了、看到过，再移除添加，断网从头玩：联网以后先问，别的设备也不会直接换成它
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann launches
+  Bob deletes its saves
+  Bob looks
+  Bob goes offline
+  Bob adds the game again
+  Bob launches
+  Bob plays b3
+  Bob exits
+  Bob comes online
+  Bob works in the background
+  Ann launches
+  Bob launches
+
+#398 归 Steam 管的那台存档没了、看到过，Steam 又带来别的设备的进度，再改成「同步」：问的时候不说成从头玩过
+Ann: Steam sky, synced
+Bob: Steam sky
+  Bob launches
+  Bob plays b1
+  Bob exits
+  Bob deletes its saves
+  Bob looks
+  Ann plays a2
+  Bob brings a2 by hand
+  Bob goes to sync
+  Bob looks
+  Bob launches
+  Bob exits
+
+#398 存档卡拿掉以后看到过，插回来和原来一样：当没发生过，直接跟上别的设备
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Bob takes the card out
+  Bob looks
+  Ann plays a2
+  Ann exits
+  Bob puts the card back
+  Bob launches
+
+#398 存档没了，断网从头玩出来的和原来那份一模一样：什么也没少，直接跟上别的设备
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Ann plays a2
+  Ann exits
+  Bob deletes its saves
+  Bob goes offline
+  Bob launches
+  Bob plays b3=a1
+  Bob exits
+  Bob comes online
+  Bob launches
+
 云端那份缺了一块，用户选了另一份以后又补齐了：不再问一遍
 Ann: Switch sky
 Bob: Ryujinx sky-9

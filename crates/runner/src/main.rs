@@ -432,7 +432,13 @@ fn why_asked(why: Why, who_changed: WhoChanged, older_app: Option<&str>) -> Vec<
         )
     });
     let how = match who_changed {
-        WhoChanged::Anew => Some(tr!("之前启动时你选了「不用存档，直接玩」。", "You chose \"Play without saves\" at an earlier launch.")),
+        WhoChanged::Anew => {
+            Some(tr!("这台的存档没了以后，又从头玩过。", "The saves on this device were gone, and the game has been played from the beginning since."))
+        }
+        WhoChanged::Both if older.is_none() => Some(tr!(
+            "云端那份如果是拷过去、或由 Steam 带过去接着玩的，里面已经有这台设备的进度。",
+            "If the cloud's went on from a copy of these, or from what Steam brought over, this device's progress is in it already."
+        )),
         WhoChanged::Unknown if older.is_none() => Some(tr!("看不出一份是不是接着另一份玩的。", "Nobody can tell whether one of these went on from the other.")),
         _ => None,
     };
@@ -870,17 +876,27 @@ fn download_notice(game: &GameEntry, phase: Phase) -> Option<Box<dyn Notice>> {
         }
         _ => tr!("正在下载「{}」更新的存档。", "Downloading newer saves of \"{}\".", game.name),
     };
-    let text = text
-        + &tr!(
-            "\n\n也可以先玩本机的：两份都会留着，之后会问你用哪一份。",
-            "\n\nYou can also play with this PC's saves now: both are kept, and you'll be asked which one to use."
-        );
+    // With no saves here there is nothing to play on from: said, and the button as in `ask_which`.
+    let none = ludonimbus_core::snapshot::glance(game).is_ok_and(|here| ludonimbus_core::snapshot::are_gone(game, &here));
+    let (instead, play) = match none {
+        true => (
+            tr!(
+                "本机没有存档，现在开始会是新的一局。云端那份会留着，之后会问你用哪一份。",
+                "This PC has no saves, so playing now starts a new game. The cloud's saves are kept, and you'll be asked which ones to use."
+            ),
+            tr!("不用存档，直接玩", "Play without saves"),
+        ),
+        false => (
+            tr!(
+                "也可以先玩本机的：两份都会留着，之后会问你用哪一份。",
+                "You can also play with this PC's saves now: both are kept, and you'll be asked which one to use."
+            ),
+            tr!("先玩本机的", "Play with this PC's saves"),
+        ),
+    };
+    let text = format!("{text}\n\n{instead}");
     // Closing the window means the same as the button.
-    let req = Request::new(tr!("Ludonimbus · 正在下载存档", "Ludonimbus · Downloading saves"), text, "info").button(
-        PLAY_LOCAL,
-        tr!("先玩本机的", "Play with this PC's saves"),
-        "b",
-    );
+    let req = Request::new(tr!("Ludonimbus · 正在下载存档", "Ludonimbus · Downloading saves"), text, "info").button(PLAY_LOCAL, play, "b");
     match prompt::open_window(&req) {
         Ok(w) => {
             log(format!("{}: still downloading; showing the window", game.key));

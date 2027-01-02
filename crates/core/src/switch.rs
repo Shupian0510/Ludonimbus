@@ -411,6 +411,14 @@ pub fn pending_dir(emu: &Path, kind: SaveKind, title: u64) -> PathBuf {
     saves_dir(emu).join(format!("ludonimbus-new-{}", root_name(kind, title))).join("0")
 }
 
+/// Whether the save under `root` may be there although a scan was told to look at
+/// `pending` ([`pending_dir`]): the index can't be read, or names one by now.
+pub fn may_be_there(root: &str, pending: &Path) -> bool {
+    let Some((kind, title)) = parse_root(root).filter(|_| is_pending(pending)) else { return false };
+    let Some(emu) = pending.ancestors().nth(5).filter(|emu| index_dir(emu).join("0").join("imkvdb.arc").exists()) else { return false };
+    read_index(emu).is_err() || find_save(emu, kind, title).is_some()
+}
+
 pub fn is_pending(p: &Path) -> bool {
     p.parent().and_then(Path::file_name).is_some_and(|n| n.to_string_lossy().starts_with("ludonimbus-new-"))
 }
@@ -1044,6 +1052,13 @@ mod tests {
 
         assert!(is_pending(&pending_dir(&emu, SaveKind::Account, MHGU)));
         assert!(!is_pending(&p));
+
+        // A scan found none where it was sent: there may be one all the same when the index
+        // names it by now, or can't be read.
+        let may_be = |title| may_be_there(&root_name(SaveKind::Account, title), &pending_dir(&emu, SaveKind::Account, title));
+        assert!(may_be(MHGU) && !may_be(MHGU + 1));
+        std::fs::write(index_dir(&emu).join("0").join("imkvdb.arc"), b"half of it").unwrap();
+        assert!(may_be(MHGU + 1));
     }
 
     #[test]

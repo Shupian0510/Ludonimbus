@@ -397,8 +397,8 @@ pub enum WhoChanged {
     /// nothing to that. It has no saves, or older ones, or one of those
     /// versions from another device.
     Cloud,
-    /// They never were the same: the user started the game here without the cloud's
-    /// saves, and left those where they are ([`Local::anew`]).
+    /// They never were the same: the game was begun here with no saves, as these were
+    /// gone, or as the user left the cloud's where they are ([`Local::anew`]).
     Anew,
     /// Nobody can tell: one of the two may go on from the other.
     #[default]
@@ -411,7 +411,7 @@ pub fn who_changed(local: &Local, line: &LineView, device: &str, shown: &str) ->
     let local = compared(local, line);
     let line = &line.usable();
     let only_the_clouds = matches!(decide_on(&local, line), Action::Conflict { local_is_candidate: false, .. });
-    // The user said so, whatever these look like by now.
+    // That is known, whatever these look like by now.
     if local.anew && local.content_hash.is_some() {
         return WhoChanged::Anew;
     }

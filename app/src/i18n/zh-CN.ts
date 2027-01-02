@@ -1788,7 +1788,7 @@ export const game = {
     pickTitle: "这台设备上放这个游戏存档的文件夹",
   },
   conflictTitle: "两边都改过",
-  conflictHint: "这台设备和别的设备各玩过，存档各不相同。选一份接着玩；没选的那份也会留在「存档」里，随时可以恢复。",
+  conflictHint: "这台设备和别的设备各玩过，存档各不相同。云端那份如果是拷过去、或由 Steam 带过去接着玩的，里面已经有这台设备的进度。选一份接着玩；没选的那份也会留在「存档」里，随时可以恢复。",
   /** Only the cloud's newest saves differ (`StatusReport.whoChanged`): nothing new here, or no saves at all (`none…`). */
   apart: {
     title: "云端有几份不同的进度",
@@ -1800,8 +1800,8 @@ export const game = {
   unsure: {
     title: "两边的存档不一样",
     why: "看不出一份是不是接着另一份玩的。",
-    /** `whoChanged` is `anew`: the user started the game here with none of its saves, and left the cloud's where they are. Say what they chose, in the words of that button (the launch wrapper's `ask_which`). */
-    anew: "之前启动时选了「不用存档，直接玩」。",
+    /** `whoChanged` is `anew`: the saves here were gone, and others were begun since. Also where the user chose 「不用存档，直接玩」 (the launch wrapper's `ask_which`): say nothing that is only so for one of the two. */
+    anew: "这台的存档没了以后，又从头玩过。",
     older: (device: string) => `「${device}」用旧版本的 Ludonimbus 存过存档，所以要你选。那台设备还没更新的话，请更新`,
     olderHint: "旧版本存的存档没有写明是接着哪一份玩的，看不出里面有没有这台设备的进度。",
   },

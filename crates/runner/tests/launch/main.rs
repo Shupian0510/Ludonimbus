@@ -11,7 +11,7 @@ mod another_version;
 mod nothing_new;
 mod pc;
 
-use pc::{which, Cloud, Kept, Launch, BOTH_CHANGED, CANT_TELL, NOTHING_NEW, NO_SAVE};
+use pc::{which, Cloud, Kept, Launch, BEGUN_ANEW, BOTH_CHANGED, CANT_TELL, NOTHING_NEW, NO_SAVE};
 use std::fs;
 use std::process::Command;
 
@@ -154,9 +154,11 @@ fn played_while_somebody_went_back_to_the_saves_from_before() {
             assert_eq!((run.started_with.as_deref(), asked(&run)), (Some("played on the deck"), vec![]));
         } else {
             assert_eq!((run.shown.len(), deck.newest()), (1, vec!["tv".to_string()]), "{here:?}");
-            assert!(run.shown[0].text.contains("nobody can tell"), "{}", run.shown[0].text);
+            // Where there were none as the game started, the wrapper saw that.
+            let (after, before) = if here == As::Gone { ("different progress", BEGUN_ANEW) } else { ("nobody can tell", CANT_TELL) };
+            assert!(run.shown[0].text.contains(after), "{}", run.shown[0].text);
             let run = deck.launch(&["cloud"], "played on");
-            assert_eq!((run.started_with.as_deref(), asked(&run)), (Some("the first"), vec![("tv", CANT_TELL, false)]), "{here:?}");
+            assert_eq!((run.started_with.as_deref(), asked(&run)), (Some("the first"), vec![("tv", before, false)]), "{here:?}");
         }
     }
 }

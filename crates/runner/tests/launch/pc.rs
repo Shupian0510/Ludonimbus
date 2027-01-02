@@ -38,7 +38,7 @@ pub const NONE_HERE: &str = "This PC has no saves of \"Fake Game\"; the cloud do
 pub const NOTHING_NEW: &str = "The cloud has several saves of \"Fake Game\" that differ, and there is no new progress on this PC.";
 pub const BOTH_CHANGED: &str = "Both this PC and the cloud have new changes to the saves of \"Fake Game\".";
 pub const CANT_TELL: &str = "Nobody can tell whether one of these went on from the other.";
-pub const BEGUN_ANEW: &str = "You chose \"Play without saves\" at an earlier launch.";
+pub const BEGUN_ANEW: &str = "The saves on this device were gone, and the game has been played from the beginning since.";
 pub const FAILED: &str = "Syncing saves before launch failed";
 
 /// The app: it keeps what it is to show, and whether the game had started by

@@ -27,7 +27,7 @@ use super::publish::flush;
 use super::queue::{with_queue, Played, Shot};
 use super::run::{fresh, steam_decided};
 use super::session::Session;
-use super::watched::{local_in, steam_brings};
+use super::watched::{local_in, note_gone, steam_brings};
 use super::{holding, log, must_wait, Ctx, Outcome};
 use crate::cloud;
 use crate::cloud::decide::{self, Action};
@@ -183,7 +183,10 @@ pub fn checkpoint(ctx: &Ctx, game: &GameEntry, terms: Terms, sitting: Option<&Si
     // version this device is at wasn't kept): the saves alone then, which
     // count as changed, and the cloud says the rest below.
     let found = match local_here(None, game, None, false) {
-        Ok(found) => found,
+        Ok(found) => {
+            note_gone(game, &found, || false);
+            found
+        }
         Err(_) => match snapshot::local_state(game) {
             Err(_) if crate::bind::converts(&game.bind) => return only(Kept::Writing),
             found => found?,

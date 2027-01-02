@@ -2273,9 +2273,9 @@ impl Model {
 
     /// What a question of device `n` says of the two is so: that both sides
     /// changed since they were the same, or only the cloud's, or that they never
-    /// were the same: the user began the game anew. That nobody can
-    /// tell is always so. A device that forgot what its saves go on from says
-    /// what it remembers, and none can know what it never saw
+    /// were the same: the game was begun anew, with its saves gone or left in the
+    /// cloud. That nobody can tell is always so. A device that forgot what its saves
+    /// go on from says what it remembers, and none can know what it never saw
     /// ([`Self::can_know`]).
     fn look_at_what_it_says(&self, n: usize, here: &Here, mine: Option<&Node>, shown: &str, says: Option<WhoChanged>) -> Result<(), Wrong> {
         let (name, Some(theirs)) = (self.name(n), self.versions.get(shown)) else { return Ok(()) };
@@ -2293,6 +2293,12 @@ impl Model {
             others.filter_map(|v| self.versions.get(&v.entry.id)).any(|node| contents(node) == contents(mine) || self.goes_on(node, mine))
         };
         let made_here = |mine: &&Node| name.to_lowercase().starts_with(&mine[..1]) && save_of(mine) == *mine;
+        // The saves there were gone, and what it has was played from nothing since (the plan
+        // for #398, rule 9).
+        let was_gone = |mine: &Node| {
+            let all = self.all_before(mine).into_iter().map(str::to_string).chain([mine.clone()]);
+            all.filter(|node| made_here(&node)).any(|node| self.made.get(&node).is_some_and(|made| made.anew))
+        };
         match says {
             Some(WhoChanged::Both) if *here == Here::Nothing => {
                 wrong(Rule::Question, format!("{name} has no saves, and is told that both sides changed: there and in the cloud's {theirs}"))
@@ -2309,8 +2315,10 @@ impl Model {
                 Some(mine) => wrong(Rule::Question, format!("{name} is told that nothing is new there, and {mine} is, about which nobody has chosen")),
                 None => Ok(()),
             },
-            Some(WhoChanged::Anew) if !self.on[n].begins_anew && !self.on[n].began_anew && !mine.is_some_and(|mine| self.is_unclear(n, mine)) => {
-                wrong(Rule::Question, format!("{name} is told that they began anew and left the cloud's where they were, and they didn't"))
+            Some(WhoChanged::Anew)
+                if !self.on[n].begins_anew && !self.on[n].began_anew && !mine.is_some_and(|mine| was_gone(mine) || self.is_unclear(n, mine)) =>
+            {
+                wrong(Rule::Question, format!("{name} is told that they began anew once the saves there were gone, and they didn't"))
             }
             Some(WhoChanged::Anew | WhoChanged::Unknown) | None => Ok(()),
         }

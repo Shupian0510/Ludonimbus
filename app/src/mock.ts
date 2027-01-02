@@ -643,8 +643,8 @@ const checks: Record<string, StatusReport> = {
   "ryujinx-0100e65002bb8000": { ...report("ryujinx-0100e65002bb8000", "cloudNewer", 4, 398000), tooNew: "1.6.15" },
 };
 if (!mockScene) checks["slay-the-spire"] = { ...report("slay-the-spire", "synced", 6, 48200), incomplete: true };
-// What else a conflict can be: only the cloud's saves differ, none are here, the user began anew here without the
-// cloud's, nobody can tell who changed them, or that because an older Ludonimbus on the other device didn't say what
+// What else a conflict can be: only the cloud's saves differ, none are here, the game was begun anew here once its
+// saves were gone, nobody can tell who changed them, or that because an older Ludonimbus on the other device didn't say what
 // its saves went on from.
 const mockConflicts: Record<string, Partial<StatusReport>> = {
   apart: { whoChanged: "cloud" },
@@ -2405,11 +2405,15 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
               ? L("「Bloodborne」在云端有几份不同的进度，本机没有新的进度。", "The cloud has several saves of \"Bloodborne\" that differ, and there is no new progress on this PC.")
               : L("「Bloodborne」的存档在本机和云端不一样。", "The saves of \"Bloodborne\" on this PC and in the cloud differ.");
         const notes: Record<string, string> = {
+          both: L(
+            "云端那份如果是拷过去、或由 Steam 带过去接着玩的，里面已经有这台设备的进度。",
+            "If the cloud's went on from a copy of these, or from what Steam brought over, this device's progress is in it already.",
+          ),
           none: L(
             "云端有几份不同的进度，这是其中一份，选了以后会接着问其他的。",
             "The cloud has several saves that differ. This is one of them; once you pick it, you are asked about the others.",
           ),
-          anew: L("之前启动时你选了「不用存档，直接玩」。", "You chose \"Play without saves\" at an earlier launch."),
+          anew: L("这台的存档没了以后，又从头玩过。", "The saves on this device were gone, and the game has been played from the beginning since."),
           unsure: L("看不出一份是不是接着另一份玩的。", "Nobody can tell whether one of these went on from the other."),
           older: L(
             "「GPD-Win-Mini」用旧版本的 Ludonimbus 存过存档，看不出云端这份是不是接着这台设备的进度玩的。「GPD-Win-Mini」还没更新的话，请更新。",
@@ -2451,7 +2455,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
                 ? null
                 : { name: L("本机", "This PC"), platform: "emu:shadps4", device: "DESKTOP-MAIN", at: ago(40), playtime: 40.5 * 3600, size: 15309618, files: 16, newer: true },
               convert: "",
-              notes: notes[kind] ? [notes[kind]] : [],
+              notes: both ? [notes.both] : [notes[kind]].filter(Boolean),
               byPlace: true,
               conflict: !none,
             },

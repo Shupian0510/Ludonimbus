@@ -42,11 +42,15 @@
 //! program does. A version that has to wait for the cloud takes it along
 //! ([`Manifest::saw`]), so that it goes up as it would have at once.
 //!
+//! That saves were gone is noted as well, by everybody who reads them ([`note_gone`]): what
+//! is saved then goes on from nothing.
+//!
 //! Without all of that nobody can tell. A version of a game that Steam Cloud
 //! keeps names none it went on from then and goes up beside the newest one;
 //! any other goes on top of what was synced last, as ever, and beside a copy
 //! of that. The devices that Ludonimbus syncs ask.
 
+use super::lock::sync_running;
 use super::queue::made_anew;
 use super::{carry, local_of, log};
 use crate::catchup;
@@ -55,8 +59,8 @@ use crate::cloud::line::LineView;
 use crate::cloud::lineage::STEAM;
 use crate::cloud::{Cloud, OpenLine};
 use crate::config::{self, AppConfig, CloudConfig, GameEntry};
-use crate::played::Sitting;
-use crate::snapshot::LocalState;
+use crate::played::{self, Sitting};
+use crate::snapshot::{self, LocalState, EMPTY_HASH};
 use crate::state::{self, GameState, Watched};
 use crate::{paths, process};
 use anyhow::Result;
@@ -108,14 +112,20 @@ pub fn note_start(game: &GameEntry, since: DateTime<Utc>) {
         return;
     }
     let noted = || {
+        let was = state::game(&game.key);
         // What was seen of an earlier session says nothing about this one, not
         // even when these saves can't be read.
         began(&game.key, since, None)?;
         let local = carry::local_here(None, game, None, false)?;
-        if !local.is_empty() {
-            state::update_game(&game.key, |g| note_before(g, since, &local))?;
-        }
-        Ok(())
+        let gone = what_is_gone(game, &was, &local, || true);
+        state::update_game(&game.key, |g| {
+            if let Some(anew) = gone.and_then(|(anew, _)| anew).filter(|_| g.synced() == was.synced()) {
+                (g.anew, g.apart) = (anew, false);
+            }
+            if !local.is_empty() || (g.anew && (!was.anew || were_gone(&was))) {
+                note_before(g, since, &local);
+            }
+        })
     };
     noted().unwrap_or_else(|e: anyhow::Error| log(format!("{}: can't note what the saves are as the game starts: {e:#}", game.key)));
 }
@@ -145,16 +155,21 @@ fn asked_for(game: &GameEntry) -> bool {
 }
 
 /// The session that began at `since` is watched from here on. Its saves were
-/// `before`, when that is known already.
+/// `before`, when that is known already. What was missing here still is, until
+/// somebody looks.
 fn began(key: &str, since: DateTime<Utc>, before: Option<String>) -> Result<()> {
     watching().insert(id(key), Session { since, slept: false, ended: false });
-    state::update_game(key, |g| g.watched = Some(Watched { since, before, missing: Vec::new(), after: None, slept: false }))
+    state::update_game(key, |g| {
+        let missing = g.watched.take().map(|w| w.missing).unwrap_or_default();
+        g.watched = Some(Watched { since, before, missing, after: None, slept: false });
+    })
 }
 
 /// The saves were `local` as the session began that began at `since`. When they
-/// were synced while they were read, it goes on from that.
+/// were synced while they were read, it goes on from that. Where some can't be
+/// read nobody knows what it began with.
 fn note_before(g: &mut GameState, since: DateTime<Utc>, local: &LocalState) {
-    if let Some(w) = g.watched.as_mut().filter(|w| w.since == since) {
+    if let Some(w) = g.watched.as_mut().filter(|w| w.since == since && local.unread.is_empty()) {
         w.before.get_or_insert_with(|| local.hash.clone());
         w.missing = local.unseen.clone();
     }
@@ -273,6 +288,125 @@ pub(crate) fn taken_over(game: &GameEntry) -> Result<()> {
     let as_synced = |local: LocalState| !local.is_empty() && matches!(went_on_from(game, &st, &local, &|| true), From::LastSync);
     let settled = carry::local_here(None, game, None, false).is_ok_and(as_synced);
     state::update_game(&game.key, |g| g.was_steams = !settled)
+}
+
+// ------------------------------------------------------- saves that are gone
+
+/// The saves here were read as `local`. Where those this device synced last are gone,
+/// what is saved here next begins anew ([`GameState::anew`]), and nobody can tell that any
+/// more once it is there. So it is noted by everybody who reads them, and the user is asked
+/// about what comes of it, also when the newest version is still the one they had.
+///
+/// - Only where they are gone for sure ([`snapshot::are_gone`]), and while the game is
+///   `closed`: what it does to its saves while it runs is up to who plays it.
+/// - Saves that are here again just as they were (a memory card) never were gone.
+/// - Where some of them are missing, the others are played on as ever. What is saved in
+///   the place of those ([`Watched::missing`]) begins anew as well, whenever it is found.
+///
+/// Not where Steam Cloud keeps them. It may bring these back or others, and what nobody saw
+/// counts as going on from nothing there as it is ([`steams`]).
+pub(super) fn note_gone(game: &GameEntry, local: &LocalState, closed: impl Fn() -> bool) {
+    let was = state::game(&game.key);
+    let Some((anew, watched)) = what_is_gone(game, &was, local, closed) else { return };
+    let noted = state::update_game(&game.key, |g| {
+        // Not when they were synced, or a session began, since they were read.
+        if g.synced() == was.synced() && g.watched == was.watched {
+            g.watched = watched;
+            if let Some(anew) = anew {
+                (g.anew, g.apart) = (anew, false);
+                // Nor is there anything to ask about saves that never were gone.
+                g.conflict = g.conflict.take().filter(|_| anew);
+            }
+        }
+    });
+    if let Err(e) = noted {
+        log(format!("{}: can't note which saves are gone: {e:#}", game.key));
+    }
+}
+
+/// [`note_gone`] for who only looks at the saves, and doesn't keep anybody from changing
+/// them: not while a sync does, or the game runs.
+pub(super) fn note_gone_seen(game: &GameEntry, local: &LocalState) {
+    note_gone(game, local, || !sync_running(&game.key) && !runs(game));
+}
+
+/// [`note_gone`] before a launch without the cloud, which reads no saves otherwise: nor
+/// does this what is in them, where all of them are there.
+pub(super) fn note_gone_at_launch(game: &GameEntry) {
+    if state::game(&game.key).last_synced_id.is_none() {
+        return;
+    }
+    let looked = snapshot::glance(game).and_then(|local| {
+        if local.is_empty() || !snapshot::not_there(game, &local).is_empty() {
+            note_gone(game, &carry::local_here(None, game, None, false)?, || true);
+        }
+        Ok(())
+    });
+    if let Err(e) = looked {
+        log(format!("{}: can't look whether its saves are there as the game starts: {e:#}", game.key));
+    }
+}
+
+/// Whether the game runs, as far as this device can tell.
+pub(super) fn runs(game: &GameEntry) -> bool {
+    watching().get(&id(&game.key)).is_some_and(|s| !s.ended) || played::now(game)
+}
+
+/// What [`note_gone`] notes of a game in the state `was`, if anything is new: whether what
+/// is saved here begins anew, where that changes, and what was seen ([`GameState::watched`]).
+fn what_is_gone(game: &GameEntry, was: &GameState, local: &LocalState, closed: impl Fn() -> bool) -> Option<(Option<bool>, Option<Watched>)> {
+    if was.last_synced_id.is_none() || steams(game, was) {
+        return None;
+    }
+    let seen = was.watched.as_ref();
+    let since = || seen.map_or_else(Utc::now, |w| w.since);
+    if local.is_empty() {
+        let is_new = !was.anew && snapshot::are_gone(game, local) && closed();
+        let nothing = || Some(EMPTY_HASH.to_string());
+        return is_new.then(|| (Some(true), Some(Watched { since: since(), before: nothing(), missing: Vec::new(), after: nothing(), slept: false })));
+    }
+    if was.anew {
+        let is_as_synced = was.last_synced_hash.as_ref() == Some(&local.hash);
+        let goes_on = seen.filter(|w| w.after.is_none()).map(|w| Watched { before: Some(local.hash.clone()), ..w.clone() });
+        return (were_gone(was) && is_as_synced && closed()).then_some((Some(false), goes_on));
+    }
+    if !local.unread.is_empty() {
+        return None;
+    }
+    let missing = seen.map_or(&[][..], |w| &w.missing);
+    let found: Vec<&String> = missing.iter().filter(|f| !local.unseen.contains(f)).collect();
+    let anew = (!found.is_empty() && are_others(game, was, local, &found)).then_some(true);
+    if *missing == local.unseen || !closed() {
+        return anew.map(|_| (anew, was.watched.clone()));
+    }
+    let now = match seen {
+        // Of a session that is over and whose start nobody saw there is nothing else to say.
+        Some(w) if w.before.is_none() && w.after.is_some() && local.unseen.is_empty() => None,
+        Some(w) => Some(Watched { missing: local.unseen.clone(), ..w.clone() }),
+        None => Some(Watched { since: since(), before: None, missing: local.unseen.clone(), after: Some(local.hash.clone()), slept: false }),
+    };
+    Some((anew, now))
+}
+
+/// Whether what is saved here begins anew because the saves were gone, and not because its
+/// user began so ([`super::play_without`]): the last session began with nothing, or nothing
+/// was here when somebody looked last.
+fn were_gone(st: &GameState) -> bool {
+    st.anew && st.watched.as_ref().is_some_and(|w| w.before.as_deref() == Some(EMPTY_HASH))
+}
+
+/// Whether there are other saves now in the place of the files `found`, which were missing
+/// here: one of them isn't what this device synced last, or it isn't there and the folder it
+/// belongs in has a new one. A folder that is back without them says that they were deleted.
+fn are_others(game: &GameEntry, st: &GameState, local: &LocalState, found: &[&String]) -> bool {
+    let Some(synced) = carry::known_base(&game.key, st) else { return true };
+    let of_then: BTreeMap<String, &str> = synced.files.iter().map(|f| (f.path.to_lowercase(), f.hash.as_str())).collect();
+    let now: BTreeMap<String, &str> = local.entries.iter().map(|e| (e.path.to_lowercase(), e.hash.as_str())).collect();
+    let new: Vec<&str> = local.entries.iter().map(|e| e.path.as_str()).filter(|path| !of_then.contains_key(&path.to_lowercase())).collect();
+    found.iter().any(|path| {
+        let Some(then) = of_then.get(&path.to_lowercase()) else { return false };
+        now.get(&path.to_lowercase()).map_or_else(|| snapshot::is_beside(game, path, &new), |now| now != then)
+    })
 }
 
 // ---------------------------------------------------------- what it is for

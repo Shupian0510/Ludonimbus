@@ -1746,7 +1746,7 @@ export const game: typeof Zh.game = {
     pickTitle: "The folder this game keeps its saves in on this device",
   },
   conflictTitle: "Both changed",
-  conflictHint: "This device and another one both played, and the saves differ. Pick one to go on with; the other stays under Saves and can be restored at any time.",
+  conflictHint: "This device and another one both played, and the saves differ. If the cloud's went on from a copy of these, or from what Steam brought over, this device's progress is in it already. Pick one to go on with; the other stays under Saves and can be restored at any time.",
   apart: {
     title: "Different saves in the cloud",
     why: "Nobody can tell which of them went on from which, and this device has no new progress.",
@@ -1756,7 +1756,7 @@ export const game: typeof Zh.game = {
   unsure: {
     title: "The saves differ",
     why: "Nobody can tell whether one of these went on from the other.",
-    anew: "\"Play without saves\" was chosen at an earlier launch.",
+    anew: "The saves on this device were gone, and the game has been played from the beginning since.",
     older: (device) => `${device} made saves with an older Ludonimbus, so you have to choose. Update it there if you haven't yet`,
     olderHint: "An older version doesn't say which save its own went on from, so whether this device's progress is in it can't be told.",
   },

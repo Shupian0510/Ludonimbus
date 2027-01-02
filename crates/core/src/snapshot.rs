@@ -812,6 +812,23 @@ pub fn not_there(game: &GameEntry, local: &LocalState) -> Vec<PathBuf> {
     out
 }
 
+/// Whether the game has no saves here any more, as far as the scan `local` can tell: it
+/// found none, and could look everywhere. Where nothing says where they are, or something
+/// couldn't be read, they may be there all the same.
+pub fn are_gone(game: &GameEntry, local: &LocalState) -> bool {
+    let hidden = || local.roots.iter().any(|(root, at)| crate::switch::may_be_there(root, at));
+    local.is_empty() && local.unread.is_empty() && locations_unknown(game).is_none() && !hidden()
+}
+
+/// Whether one of the files `others` is in the same save location as the file `path`. All
+/// are paths in the line.
+pub fn is_beside(game: &GameEntry, path: &str, others: &[&str]) -> bool {
+    let Ok(wanted) = restore_locations(game, &spec::effective(game)) else { return false };
+    let places = |path: &str| own_path(game, path).map(|own| wanted.holding(&own)).unwrap_or_default();
+    let here = places(path);
+    others.iter().any(|other| places(other).iter().any(|at| here.iter().any(|place| std::ptr::eq(*at, *place))))
+}
+
 /// What a scan of `game` here looks for, by the line's paths, for a version
 /// made of what it found (`local`; [`SnapshotMeta::scanned`]): the game's
 /// save locations, Ludusavi's too for a game that goes by its database, the
@@ -1210,8 +1227,7 @@ pub fn content_hash(entries: &[FileEntry]) -> String {
 
 /// Scan and hash the local saves of a game.
 pub fn local_state(game: &GameEntry) -> Result<LocalState> {
-    let mut unread = Vec::new();
-    let (files, roots) = scan_noting(game, &mut unread)?;
+    let LocalState { files, roots, unread, .. } = glance(game)?;
     let mut entries = Vec::with_capacity(files.len());
     let mut total = 0;
     for f in &files {
@@ -1220,6 +1236,14 @@ pub fn local_state(game: &GameEntry) -> Result<LocalState> {
     }
     let hash = content_hash(&entries);
     Ok(LocalState { files, entries, hash, total_size: total, roots, unread, ..LocalState::default() })
+}
+
+/// [`local_state`] without what is in the files: which there are, and what couldn't be
+/// read.
+pub fn glance(game: &GameEntry) -> Result<LocalState> {
+    let mut unread = Vec::new();
+    let (files, roots) = scan_noting(game, &mut unread)?;
+    Ok(LocalState { files, roots, unread, ..LocalState::default() })
 }
 
 /// Pack a snapshot zip into the staging folder.

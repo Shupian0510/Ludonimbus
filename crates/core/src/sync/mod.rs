@@ -512,8 +512,12 @@ fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str
     g.last_synced_knows = at.knows.clone();
     g.was_steams = false;
     // What a session that goes on makes next went on from that ([`watched`]);
-    // of one that is over nothing more has to be known.
-    g.watched = g.watched.take().filter(|w| w.after.is_none()).map(|w| Watched { before: Some(at.content_hash.clone()), ..w });
+    // of one that is over nothing more has to be known but what is missing here.
+    g.watched = g
+        .watched
+        .take()
+        .filter(|w| w.after.is_none() || !w.missing.is_empty())
+        .map(|w| Watched { before: w.after.is_none().then(|| at.content_hash.clone()), ..w });
     g.use_count(at.vv.get(own_device));
     g.last_sync_at = Some(Utc::now());
     g.last_synced_device = Some(device_name.to_string());

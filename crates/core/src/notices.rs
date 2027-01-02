@@ -234,7 +234,12 @@ impl Watch {
                     "云端有几份不同的进度，这台设备没有新的进度。在 Ludonimbus 里选用哪一份。",
                     "The cloud has several saves that differ, and there is no new progress on this device. Choose which to use in Ludonimbus."
                 ),
-                WhoChanged::Anew | WhoChanged::Unknown => tr!(
+                WhoChanged::Anew => tr!(
+                    "这台的存档没了以后，又从头玩过，和云端来自 {} 的那份不一样，两份都在。在 Ludonimbus 里选用哪一份。",
+                    "The saves on this device were gone, and the game has been played from the beginning since. It differs from the saves from {} in the cloud; both are kept. Choose which to use in Ludonimbus.",
+                    conflict.cloud_device
+                ),
+                WhoChanged::Unknown => tr!(
                     "云端来自 {} 的存档和这里的不一样，两份都在。在 Ludonimbus 里选用哪一份。",
                     "The saves from {} in the cloud differ from what is here; both are kept. Choose which to use in Ludonimbus.",
                     conflict.cloud_device
@@ -428,18 +433,15 @@ mod tests {
         let said = |found: &State| Watch::new(&state(None, None), Vec::new(), t).look(&cfg(), found, t, &facts).remove(0);
         let (_, key, both) = said(&found);
         assert!(key == "tale" && both.contains("PC"), "{both}");
-        // Nothing was played here, or nobody can tell: that is said in other
-        // words, in any language.
+        // Nothing was played here, nobody can tell, or the game was begun anew here:
+        // that is said in other words, in any language.
         let mut before = vec![both];
-        for (who, says_pc) in [(WhoChanged::Cloud, false), (WhoChanged::Unknown, true)] {
+        for (who, says_pc) in [(WhoChanged::Cloud, false), (WhoChanged::Unknown, true), (WhoChanged::Anew, true)] {
             found.games.get_mut("tale").and_then(|g| g.conflict.as_mut()).unwrap().who_changed = who;
             let (_, _, text) = said(&found);
             assert!(!before.contains(&text) && text.contains("PC") == says_pc, "{text}");
             before.push(text);
         }
-        // Begun anew here: that isn't new progress on the other one either.
-        found.games.get_mut("tale").and_then(|g| g.conflict.as_mut()).unwrap().who_changed = WhoChanged::Anew;
-        assert_eq!(Some(&said(&found).2), before.last());
     }
 
     #[test]

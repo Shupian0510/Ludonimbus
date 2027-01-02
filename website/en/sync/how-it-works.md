@@ -95,7 +95,7 @@ Before the swap, saves on this PC that weren't uploaded yet are kept; a wrong sw
 
 When the folder of a save location is gone as a whole or can't be read (an SD card or external drive isn't connected, the folder was renamed or deleted), Ludonimbus doesn't take it as you deleting the saves, and your other devices keep theirs:
 
-- **All of them are gone**: nothing is uploaded, and the game says "Saves missing here".
+- **All of them are gone**: nothing is uploaded, and the game says "Saves missing here". If you start over then, you are [asked which saves to use](./conflicts.md).
 - **Only some are gone**: the game says "Some saves missing here", and the "?" next to that title on the game page says which folder. Playing on uploads as usual; the versions made take the missing files along as they are, so every version in the cloud is whole.
 
 Once the folder is back, all is as before and there is nothing to do. Until then you choose:

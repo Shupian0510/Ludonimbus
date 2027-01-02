@@ -292,7 +292,9 @@ pub struct Watched {
     /// When it began: which session this is about.
     pub since: DateTime<Utc>,
     /// The content of the saves as it began, or what this device uploaded
-    /// or downloaded since. `None`: there were none, or they couldn't be read.
+    /// or downloaded since; of none where those it synced are gone
+    /// (`sync::watched`). `None`: there never were any, they couldn't be read, or the
+    /// user began without them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<String>,
     /// Those files of it that were missing as it began

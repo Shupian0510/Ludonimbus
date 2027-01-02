@@ -12,6 +12,8 @@
 //! - Saves that come back with a folder like that weren't played on from what
 //!   was here meanwhile, and don't pass for it.
 //! - A restore that was cut short may have put its files here all the same.
+//! - What is saved where saves were gone begins anew. Whoever saw that they were says so,
+//!   and nobody's saves make way for these without a question.
 //!
 //! The data directory is chosen through an environment variable, so the
 //! tests take turns.
@@ -22,14 +24,16 @@ use ludonimbus_core::cloud::store::{Entry, Store};
 use ludonimbus_core::cloud::{v2, Cloud, Unavailable};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::moment::{self, What};
+use ludonimbus_core::played::Sitting;
 use ludonimbus_core::snapshot::{Scanned, Trigger};
-use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
-use ludonimbus_core::{games, state};
+use ludonimbus_core::sync::{self, Ctx, Gate, Kept, Outcome, Phase, Resolution, Skip, Status, Terms, WhoChanged};
+use ludonimbus_core::{games, pause, state};
 use std::fs;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 static ENV: Mutex<()> = Mutex::new(());
 
@@ -203,6 +207,40 @@ impl Device {
     /// The launch wrapper's, before the game starts through Steam.
     fn before_launch(&self) -> Outcome {
         self.try_sync(Resolution::Auto, Trigger::PreLaunch).unwrap()
+    }
+
+    /// The launch wrapper's after playing.
+    fn after_playing(&self) -> Outcome {
+        self.try_sync(Resolution::Auto, Trigger::AutoExit).unwrap()
+    }
+
+    /// A program watches the game run, which writes `saves` (file and content).
+    fn plays(&self, saves: &[(&str, &str)]) {
+        let (entry, since) = (self.ctx().game(KEY).unwrap(), chrono::Utc::now());
+        sync::note_start(&entry, since);
+        saves.iter().for_each(|(file, text)| self.write(file, text));
+        sync::note_end(&entry, &Sitting::new(since));
+    }
+
+    /// The user doesn't wait for the saves that are being downloaded before the game starts.
+    fn starts_without_waiting(&self) {
+        let (ctx, gate) = (self.ctx(), Gate::new());
+        let of = gate.clone();
+        gate.watch(move |phase| {
+            if matches!(phase, Phase::Downloading { .. }) {
+                assert!(of.give_up());
+            }
+        });
+        let done = sync::sync_with(&ctx, &ctx.game(KEY).unwrap(), Resolution::Auto, Trigger::PreLaunch, &gate).unwrap();
+        assert!(matches!(done, Outcome::Offline { .. }));
+    }
+
+    /// Syncing is paused on this device while it does this.
+    fn pauses<T>(&self, does: impl FnOnce() -> T) {
+        self.activate();
+        pause::pause().unwrap();
+        does();
+        pause::resume().unwrap();
     }
 
     /// 「取回」: the user takes the cloud's saves.
@@ -1534,10 +1572,7 @@ fn what_is_not_here_never_goes_back_to_before_a_change() {
 /// Offline and watched, this device writes `saves` where it is at.
 fn played_offline(store: &Shared, on: &Device, saves: &str) {
     store.down(true);
-    let (entry, since) = (on.ctx().game(KEY).unwrap(), chrono::Utc::now());
-    sync::note_start(&entry, since);
-    on.write("save/slot1.sav", saves);
-    sync::note_end(&entry, &ludonimbus_core::played::Sitting::new(since));
+    on.plays(&[("save/slot1.sav", saves)]);
     assert!(matches!(on.background(), Outcome::Queued { .. }));
     store.down(false);
 }
@@ -1591,5 +1626,213 @@ fn only_the_very_version_chosen_is_gone_on_from() {
         }
         let out = l.background();
         assert!(matches!(out, Outcome::Conflict { .. }), "deleted={deleted}: {out:?}");
+    }
+}
+
+/// B's saves are gone, or some of them, and somebody saw it. What the game saves then began
+/// anew, and B's user is asked, although the newest version is the one B had. Not about saves
+/// that came back as they were, were taken back or couldn't be read, nor when the game
+/// itself deleted them.
+#[test]
+fn what_is_saved_where_saves_were_gone_is_asked_about() {
+    let _turn = take_turn();
+    const ALL: [&str; 2] = ["save", "profile"];
+    let move_all =
+        |b: &Device, from: &str, to: &str| ALL.iter().for_each(|f| fs::rename(b.game.join(format!("{from}{f}")), b.game.join(format!("{to}{f}"))).unwrap());
+    let (out, back) = (|b: &Device| move_all(b, "", "card "), |b: &Device| move_all(b, "card ", ""));
+    let new = |b: &Device| b.write("save/slot1.sav", "level 1");
+    let offline = |b: &Device, f: &dyn Fn()| {
+        b.store.down(true);
+        f();
+        b.store.down(false);
+    };
+    // What happens on B, and whether its user is asked after playing.
+    type Row<'a> = (&'a str, bool, &'a dyn Fn(&Device));
+    let rows: [Row; 20] = [
+        ("a page is open", true, &|b| {
+            out(b);
+            b.status();
+            new(b);
+        }),
+        ("a page is open and the cloud is away", true, &|b| {
+            out(b);
+            offline(b, &|| assert_eq!(b.status(), Status::Offline));
+            new(b);
+        }),
+        ("the background looks", true, &|b| {
+            out(b);
+            missing(b.background());
+            new(b);
+        }),
+        ("the background looks while the cloud is away", true, &|b| {
+            out(b);
+            offline(b, &|| drop(b.background()));
+            new(b);
+        }),
+        ("the tray sees the game start", true, &|b| {
+            out(b);
+            b.plays(&[("save/slot1.sav", "level 1")]);
+        }),
+        ("the game starts while the cloud is away", true, &|b| {
+            out(b);
+            offline(b, &|| drop(b.before_launch()));
+            new(b);
+        }),
+        ("the game starts while syncing is paused", true, &|b| {
+            out(b);
+            b.pauses(|| b.before_launch());
+            new(b);
+        }),
+        ("the user starts the game while its saves are downloaded", true, &|b| {
+            out(b);
+            b.starts_without_waiting();
+            b.plays(&[("save/slot1.sav", "level 1")]);
+        }),
+        ("the game left none", true, &|b| {
+            out(b);
+            b.plays(&[]);
+            new(b);
+        }),
+        ("one of two folders, seen by a page", true, &|b| {
+            b.remove("profile");
+            b.status();
+            b.write("profile/user.dat", "new");
+        }),
+        ("one of two folders, and it has another file by now", true, &|b| {
+            b.remove("profile");
+            b.status();
+            b.write("profile/other.dat", "new");
+        }),
+        ("one of two folders, while the game is played", true, &|b| {
+            b.remove("profile");
+            let (entry, since) = (b.ctx().game(KEY).unwrap(), chrono::Utc::now());
+            let here = sync::check(&b.ctx(), &entry).local_hash.unwrap();
+            sync::note_start_as(&entry, since, &here);
+            b.write("profile/user.dat", "new");
+            let done_writing = Terms { quiet: Duration::ZERO, largest: u64::MAX };
+            assert_ne!(sync::checkpoint(&b.ctx(), &entry, done_writing, None).unwrap().kept, Kept::Uploaded);
+            sync::note_end(&entry, &Sitting::new(since));
+        }),
+        ("one of two folders, and what was played meanwhile went up", true, &|b| {
+            b.remove("profile");
+            b.write("save/slot1.sav", "a2");
+            uploaded(b.after_playing());
+            b.write("profile/user.dat", "new");
+        }),
+        ("they come back as they were", false, &|b| {
+            out(b);
+            b.status();
+            offline(b, &|| b.plays(&[]));
+            back(b);
+            assert_eq!(b.status(), Status::Synced);
+            b.write("save/slot1.sav", "a2");
+        }),
+        ("one of two folders comes back as it was", false, &|b| {
+            fs::rename(b.game.join("profile"), b.game.join("card")).unwrap();
+            b.status();
+            fs::rename(b.game.join("card"), b.game.join("profile")).unwrap();
+            b.plays(&[("profile/user.dat", "p2")]);
+        }),
+        ("one of two folders comes back with nothing in it", false, &|b| {
+            b.remove("profile");
+            b.status();
+            fs::create_dir(b.game.join("profile")).unwrap();
+            b.write("save/slot2.sav", "a2");
+        }),
+        ("they can't be read", false, &|b| {
+            let held = |what: What, file: &Path| match what == What::Read && ALL.iter().any(|f| file.ends_with(f)) {
+                true => Err(std::io::ErrorKind::PermissionDenied.into()),
+                false => Ok(()),
+            };
+            moment::watch(held, || b.status());
+            new(b);
+        }),
+        ("one of two folders can't be read", false, &|b| {
+            let held = |what: What, file: &Path| match what == What::Read && file.ends_with("profile") {
+                true => Err(std::io::ErrorKind::PermissionDenied.into()),
+                false => Ok(()),
+            };
+            let (entry, since) = (b.ctx().game(KEY).unwrap(), chrono::Utc::now());
+            moment::watch(held, || {
+                b.status();
+                sync::note_start(&entry, since);
+            });
+            b.write("profile/user.dat", "p2");
+            sync::note_end(&entry, &Sitting::new(since));
+        }),
+        ("the user takes them back, or the launch does", false, &|b| {
+            for back in [|b: &Device| b.take().unwrap(), Device::before_launch] {
+                for gone in [&ALL[..], &ALL[1..]] {
+                    gone.iter().for_each(|folder| b.remove(folder));
+                    b.status();
+                    pulled(back(b));
+                }
+            }
+            b.write("save/slot1.sav", "a2");
+            b.write("profile/user.dat", "p2");
+        }),
+        ("the game deletes them", false, &|b| {
+            let (entry, since) = (b.ctx().game(KEY).unwrap(), chrono::Utc::now());
+            sync::note_start(&entry, since);
+            out(b);
+            b.status();
+            new(b);
+            sync::note_end(&entry, &Sitting::new(since));
+        }),
+    ];
+    for (case, asks, happens) in rows {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let (a, b, _first) = two_alike(tmp.path(), &store);
+        happens(&b);
+        let done = b.after_playing();
+        if !asks {
+            uploaded(done);
+            continue;
+        }
+        let Outcome::Conflict { who_changed, .. } = done else { panic!("{case}: {done:?}") };
+        assert_eq!(who_changed, WhoChanged::Anew, "{case}");
+        a.before_launch();
+        assert_ne!(a.read("save/slot1.sav").as_deref(), Some("level 1"), "{case}");
+        assert_eq!(a.read("profile/user.dat").as_deref(), Some("p1"), "{case}");
+    }
+}
+
+/// B's saves are gone, and it is played from the start while the cloud is away. Whoever
+/// syncs first then, whether A's user backed up meanwhile, and whether 1.1.1 dropped what the
+/// state said of it: both are asked, and A has its saves until its user chose.
+#[test]
+fn what_began_anew_offline_goes_over_nobodys_saves() {
+    let _turn = take_turn();
+    for case in 0..8 {
+        let [backs_up, a_first, forgets] = [1, 2, 4].map(|bit| case & bit > 0);
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let (a, b, _first) = two_alike(tmp.path(), &store);
+        store.down(true);
+        if backs_up {
+            let ctx = a.ctx();
+            assert!(matches!(sync::backup_now(&ctx, &ctx.game(KEY).unwrap(), "mine").unwrap(), Outcome::Queued { .. }));
+        }
+        b.remove("save");
+        b.remove("profile");
+        b.before_launch();
+        b.plays(&[("save/slot1.sav", "level 1")]);
+        assert!(matches!(b.after_playing(), Outcome::Queued { .. }));
+        if forgets {
+            b.activate();
+            state::update_game(KEY, |g| (g.anew, g.apart, g.watched) = (false, false, None)).unwrap();
+        }
+        store.down(false);
+        if a_first {
+            a.before_launch();
+        }
+        let on_b = b.before_launch();
+        assert!(matches!(on_b, Outcome::Conflict { who_changed: WhoChanged::Anew, .. }), "{case}: {on_b:?}");
+        assert!(matches!(a.before_launch(), Outcome::Conflict { .. } | Outcome::UpToDate), "{case}");
+        assert_eq!(a.read("save/slot1.sav").as_deref(), Some("a1"), "{case}");
+        let e = Device::new(tmp.path(), &store, "E", &BOTH);
+        e.before_launch();
+        assert_ne!(e.read("save/slot1.sav").as_deref(), Some("level 1"), "{case}");
     }
 }

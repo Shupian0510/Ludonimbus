@@ -460,10 +460,10 @@ fn played_up_to_one_of_two() {
         c.plays(text, saw);
         c.goes_on();
         let was_at = state::game(KEY).last_synced_id;
-        // Unless it was seen to go on from the one before, to its end, it may be that very
-        // version, brought here by hand.
+        // Its saves were seen to be gone before that, or it was seen to go on from the one
+        // before, to its end. Else it may be that very version, brought here by hand.
         let mut because = match (from, saw) {
-            (From::Nothing, _) => WhoChanged::Anew,
+            (From::Nothing | From::TheOneBefore { gone: true }, _) => WhoChanged::Anew,
             (From::TheOneBefore { gone: false }, Saw::All) => WhoChanged::Both,
             _ => WhoChanged::Unknown,
         };

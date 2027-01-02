@@ -95,7 +95,7 @@ interface Shown {
   local?: LocalSaves | null;
   /** What matters for writing the cloud's saves here, said before it is done (API 7). */
   writeNotes?: string[];
-  /** Of a conflict, who changed the saves (API 13): `cloud`: only the cloud's newest ones differ; `anew`: the game was started here without the cloud's. */
+  /** Of a conflict, who changed the saves (API 13): `cloud`: only the cloud's newest ones differ; `anew`: the saves here were gone, or left in the cloud, and the game was begun anew. */
   whoChanged?: "both" | "cloud" | "anew" | "unknown" | null;
   /** A conflict asked only because an older Ludonimbus on this device made its saves and didn't say what they went on from (API 13). It may have been updated since. */
   olderApp?: string | null;
@@ -259,7 +259,7 @@ const TEXT = {
     // Only the cloud's differ, and none are here.
     apart: "云端有几份不同的进度，这台设备没有新的进度。选一份使用：",
     apartNone: "云端有几份不同的进度，这台设备没有存档。取回这一份使用：",
-    anew: "本机和云端的存档不一样：之前启动时选了「不用存档，直接玩」。选一份使用：",
+    anew: "本机和云端的存档不一样：这台的存档没了以后，又从头玩过。选一份使用：",
     cantTell: "本机和云端的存档不一样，看不出一份是不是接着另一份玩的。选一份使用：",
     unsure: (device: string) =>
       `本机和云端的存档不一样，选一份使用。「${device}」用旧版本的 Ludonimbus 存过存档，看不出云端这份是不是接着这台设备的进度玩的。「${device}」还没更新的话，请更新。`,
@@ -404,7 +404,7 @@ const TEXT = {
     conflict: "Both this device and the cloud have new changes. Choose one:",
     apart: "The cloud has several saves that differ, and this device has no new progress. Choose one:",
     apartNone: "The cloud has several saves that differ, and this device has no saves. Bring this one here:",
-    anew: "The saves on this device and in the cloud differ: \"Play without saves\" was chosen at an earlier launch. Choose one:",
+    anew: "The saves on this device and in the cloud differ: those here were gone, and the game has been played from the beginning since. Choose one:",
     cantTell: "The saves on this device and in the cloud differ, and nobody can tell whether one went on from the other. Choose one:",
     unsure: (device: string) =>
       `The saves on this device and in the cloud differ. Choose one. ${device} made saves with an older Ludonimbus, so nobody can tell whether the cloud's went on from this device's progress. Update Ludonimbus on ${device} if you haven't yet.`,
