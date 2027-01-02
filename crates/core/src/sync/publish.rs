@@ -11,8 +11,8 @@ use super::gate::Gate;
 use super::incomplete::set_aside;
 use super::lock::lock_game;
 use super::queue::{
-    add_to_view, ahead_of_its_base, as_it_goes_up, back_from, left_since, mark_built_on, queue_dir, queued, queued_one, repair_zips, settle_in_turn,
-    settle_queued, unqueue,
+    add_to_view, ahead_of_its_base, as_it_goes_up, as_it_waits, as_it_went_up, back_from, left_since, mark_built_on, queue_dir, queued, queued_one,
+    repair_zips, settle_in_turn, settle_queued, unqueue,
 };
 use super::watched::steam_brings;
 use super::{log, BASE_DAYS, COMMENT};
@@ -22,7 +22,8 @@ use crate::cloud::v2::{IndexEntry, Manifest, Pin};
 use crate::cloud::{library, line, packs, Cloud, CloudGame, OpenLine};
 use crate::config::{self, GameEntry};
 use crate::snapshot::{self, SnapshotMeta, Trigger};
-use crate::{paths, state, util};
+use crate::state::{self, GameState};
+use crate::{paths, util};
 use anyhow::Result;
 use chrono::{Duration, Utc};
 use std::path::Path;
@@ -105,6 +106,14 @@ pub(super) fn other_lines_of(cloud: &Cloud, here: &Place) -> Result<Vec<(Place, 
     Ok(out)
 }
 
+/// Where this device is at `m`, which it counts as synced to since it was made: as it is now.
+fn counts_as_at(g: &mut GameState, m: &Manifest) {
+    if g.last_synced_id.as_deref() == Some(m.id.as_str()) {
+        g.last_synced_vv = m.vv.clone();
+        g.last_synced_knows = m.knows().cloned().unwrap_or_default();
+    }
+}
+
 /// Upload one waiting version and make it part of its line. It stays in the
 /// queue ([`unqueue`]).
 ///
@@ -132,6 +141,10 @@ pub(super) fn other_lines_of(cloud: &Cloud, here: &Place) -> Result<Vec<(Place, 
 /// before it made them ([`back_from`]): the state says so before the version
 /// goes up.
 ///
+/// Whatever breaks off before its manifest is in the cloud, `m` waits as it was
+/// made, and the next try fits it to the line as that is then ([`as_it_waits`]).
+/// Once it went up, `m` is what it went up as.
+///
 /// `may` is asked once all of that is ready, right before the version goes
 /// up ([`flush_while`]). `dir` is where it waits: the queue, but for one
 /// made aside ([`publish_aside`]).
@@ -149,30 +162,25 @@ fn publish_queued(
 ) -> Result<()> {
     let key = line.key.clone();
     let seen = line.view.get(&m.id).cloned();
-    // Once its manifest is in the cloud it doesn't change any more.
+    let mut fit = seen.as_ref().map_or_else(|| m.clone(), |there| as_it_went_up(m, there));
     if seen.is_none() {
-        ahead_of_its_base(&key, m, &line.view, cloud.device_id())?;
-        let was_side = m.is_side();
+        ahead_of_its_base(&key, &mut fit, &line.view, cloud.device_id())?;
         let went_up = state::game(&key).went_up();
         let brings = steam_brings(cloud, line);
         let left = |m: &Manifest| left_since(&key, here.game, m, &line.view, &brings);
-        let settled = settle_in_turn(m, aside, |m| settle_queued(m, &line.place, &line.view, cloud.device_id(), went_up, &left, &brings));
-        if settled || from_06 {
+        settle_in_turn(&mut fit, aside, |m| settle_queued(m, &line.place, &line.view, cloud.device_id(), went_up, &left, &brings));
+        let waits = as_it_waits(m, &fit);
+        if waits != *m || from_06 {
             // Those made on it follow it beside the history: marked before
             // it is, so that a program that ends in between still finds
             // them so.
-            if !was_side && m.is_side() {
-                mark_built_on(&key, m)?;
+            if !m.is_side() && waits.is_side() {
+                mark_built_on(&key, &waits)?;
             }
+            *m = waits;
             util::atomic_write(&dir.join(format!("{}.json", m.id)), &serde_json::to_vec(m)?)?;
-            // The device counts as synced to this version since it was made.
             if !m.is_side() {
-                let _ = state::update_game(&key, |g| {
-                    if g.last_synced_id.as_deref() == Some(m.id.as_str()) {
-                        g.last_synced_vv = m.vv.clone();
-                        g.last_synced_knows = m.knows().cloned().unwrap_or_default();
-                    }
-                });
+                let _ = state::update_game(&key, |g| counts_as_at(g, m));
             }
         }
     }
@@ -189,16 +197,17 @@ fn publish_queued(
         log(format!("{key}: {} went beside the history; the saves here go on from none of the line's versions", m.id));
     }
     let borrows = packs::borrows(m);
-    if borrows && seen.is_none() && !saves::was_shown(dir, &m.id) && waited_too_long(m, &line.view) {
+    if borrows && seen.is_none() && !saves::was_shown(dir, &m.id) && waited_too_long(&fit, &line.view) {
         let local = here.get().unwrap_or_default().to_vec();
         let zips = repair_zips(&key);
         let others = other_lines_of(cloud, &line.place)?;
         let mut lines: Vec<(&Place, &LineView)> = vec![(&line.place, &line.view)];
         lines.extend(others.iter().map(|(p, v)| (p, v)));
         let sources = saves::Sources { local: &local, zips: &zips };
-        if let Some(whole) = saves::repair_queued(cloud.files(), &lines, &line.place, m, sources, dir, &paths::staging_dir())? {
+        if let Some(whole) = saves::repair_queued(cloud.files(), &lines, &line.place, &fit, sources, dir, &paths::staging_dir())? {
             log(format!("{key}: {} took files from packs that are gone; it takes them from elsewhere now", m.id));
-            *m = whole;
+            fit = whole;
+            *m = as_it_waits(m, &fit);
             util::atomic_write(&dir.join(format!("{}.json", m.id)), &serde_json::to_vec(m)?)?;
         }
     }
@@ -206,9 +215,9 @@ fn publish_queued(
         true => here.get().unwrap_or_default().to_vec(),
         false => Vec::new(),
     };
-    let m = &as_it_goes_up(m);
+    let up = &as_it_goes_up(&fit);
     may()?;
-    match saves::publish_noting(cloud.files(), &line.place, &mut line.cache, m, dir, &files, cloud.device_id(), shown) {
+    match saves::publish_noting(cloud.files(), &line.place, &mut line.cache, up, dir, &files, cloud.device_id(), shown) {
         Ok(()) => {}
         Err(e) if packs::missing_pack(&e).is_some() => {
             // The manifest was in the cloud for a moment, and stays as it is:
@@ -218,24 +227,30 @@ fn publish_queued(
             let mut lines: Vec<(&Place, &LineView)> = vec![(&line.place, &line.view)];
             lines.extend(others.iter().map(|(p, v)| (p, v)));
             let sources = saves::Sources { local: &files, zips: &zips };
-            match saves::put_back(cloud.files(), &lines, &line.place, m, None, sources, &paths::staging_dir(), cloud.device_id(), Utc::now())? {
+            match saves::put_back(cloud.files(), &lines, &line.place, up, None, sources, &paths::staging_dir(), cloud.device_id(), Utc::now())? {
                 saves::Repair::Lost(_) => return Err(e),
                 // Not asked again: the manifest is in the cloud by now, and
                 // a version whose manifest may be there is always finished.
-                _ => saves::publish(cloud.files(), &line.place, &mut line.cache, m, dir, &files, cloud.device_id())?,
+                _ => saves::publish(cloud.files(), &line.place, &mut line.cache, up, dir, &files, cloud.device_id())?,
             }
         }
         Err(e) => return Err(e),
     }
+    *m = fit;
     // A backup made by hand is a kept save from the start.
     if m.trigger == Trigger::Manual.as_str() && seen.as_ref().is_none_or(|s| s.pin.is_none()) {
         let name = m.extra.get(COMMENT).and_then(|v| v.as_str()).unwrap_or_default().to_string();
         let pin = Pin { name, created_at: Some(m.created_at), device_id: m.device_id.clone(), ..Pin::default() };
         line::write_pin(cloud.files(), line.place.dir(), &m.id, &pin)?;
     }
-    add_to_view(&mut line.view, [m.summary()]);
-    if !m.is_side() && m.device_id == cloud.device_id() {
-        state::update_game(&key, |g| g.note_went_up(m.vv.get(&m.device_id)))?;
+    add_to_view(&mut line.view, [up.summary()]);
+    if !m.is_side() {
+        state::update_game(&key, |g| {
+            if m.device_id == cloud.device_id() {
+                g.note_went_up(m.vv.get(&m.device_id));
+            }
+            counts_as_at(g, m);
+        })?;
     }
     log(format!("{key}: uploaded {} ({})", m.id, m.trigger));
     // A Switch that reaches the cloud itself may take this version (an

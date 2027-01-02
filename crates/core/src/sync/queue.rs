@@ -51,7 +51,7 @@ const WAS_AT: &str = "wasAt";
 /// Steam Cloud keeps the saves a version was made of, and the device slept in the
 /// session that made them ([`decide::Local::slept`]). Whether Steam may have brought
 /// another device's then is settled once the line is at hand, however long the version
-/// waits. Never goes up.
+/// waits, and anew at each try ([`as_it_waits`]). Never goes up.
 const SLEPT: &str = "slept";
 
 /// A version 0.6 left in the queue, as a manifest of layout 2. Its zip is
@@ -268,8 +268,8 @@ pub(super) fn add_to_view(view: &mut LineView, entries: impl IntoIterator<Item =
 }
 
 /// Make a waiting version fit the line it is about to join. Nobody has seen
-/// it yet, so it may still change. Returns whether it did. `device` is this
-/// device.
+/// it yet, so it may still change. By the next try the line may be another:
+/// what stays in the queue of this is [`as_it_waits`]. `device` is this device.
 ///
 /// - It is labelled with the game and line as they are now (the cloud may
 ///   have been upgraded since it was made).
@@ -292,8 +292,7 @@ pub(super) fn add_to_view(view: &mut LineView, entries: impl IntoIterator<Item =
 ///
 /// `went_up`: [`GameState::went_up`]. `left`: [`left_since`]. `brings`:
 /// [`steam_brings`](super::watched::steam_brings).
-pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView, device: &str, went_up: u64, left: Left, brings: &dyn Fn() -> bool) -> bool {
-    let before = m.clone();
+pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView, device: &str, went_up: u64, left: Left, brings: &dyn Fn() -> bool) {
     m.game = place.game.clone();
     m.line = place.line.clone();
     if m.extra.contains_key(SLEPT) && !brings() {
@@ -323,7 +322,27 @@ pub(super) fn settle_queued(m: &mut Manifest, place: &Place, view: &LineView, de
     if !m.is_side() {
         know_the_line(m, view, if m.device_id == device { went_up } else { 0 }, left);
     }
-    *m != before
+}
+
+/// `m` as it stays in the queue until it is in the cloud, where it would go up as `fit`
+/// ([`settle_queued`]). That may break off, and by the next try Steam may have brought another
+/// device's after all, or another version may be the newest. So what goes by the line of this
+/// moment isn't written down, and is judged anew then: whether somebody watched ([`SLEPT`]),
+/// whether it has a place without a base ([`NO_BASE`]), what it went on from where it names none,
+/// and what it goes over. Two things are: that it goes beside the history, as this device is where
+/// it was before from then on ([`back_from`]), and the vector of one that had none, as later ones
+/// count on from it.
+pub(super) fn as_it_waits(m: &Manifest, fit: &Manifest) -> Manifest {
+    let mut waits = fit.clone();
+    if !fit.is_side() {
+        (waits.parent, waits.info) = (m.parent.clone(), m.info.clone());
+        if !m.vv.is_empty() {
+            waits.vv = m.vv.clone();
+        }
+    }
+    let marks = if fit.is_side() { &[SLEPT][..] } else { &[SLEPT, NO_BASE] };
+    waits.extra.extend(marks.iter().filter_map(|mark| Some((mark.to_string(), m.extra.get(*mark)?.clone()))));
+    waits
 }
 
 /// The saves of `m`, a version that waits, when they went on from `base`: as
@@ -351,6 +370,14 @@ fn find_what_it_saw(m: &mut Manifest, view: &LineView, left: Left) {
     }
 }
 
+/// `m`, whose manifest is in the cloud by now, as that says it (`there`): it doesn't
+/// change any more. An upload that broke off after that is only finished.
+pub(super) fn as_it_went_up(m: &Manifest, there: &IndexEntry) -> Manifest {
+    let mut m = Manifest { parent: there.parent.clone(), vv: there.vv.clone(), info: there.info.clone(), ..m.clone() };
+    m.extra.remove(SLEPT);
+    m
+}
+
 /// `m` as it goes up. That its saves were seen to go on from the version it
 /// names ([`Manifest::saw`]) is for this device to settle where it goes
 /// ([`know_the_line`]), as often as it is tried. Nor does it say what they were
@@ -361,7 +388,7 @@ pub(super) fn as_it_goes_up(m: &Manifest) -> Manifest {
     if m.parent.is_some() || m.extra.contains_key(SLEPT) {
         m.set_saw(None);
     }
-    for only_here in [SLEPT, WAS_AT] {
+    for only_here in [SLEPT, WAS_AT, NO_BASE] {
         m.extra.remove(only_here);
     }
     m
@@ -509,16 +536,15 @@ fn counts_as_far(m: &Manifest, view: &LineView, device: &str) -> bool {
 /// version that went beside the history for want of a base goes there too,
 /// even when it isn't marked ([`counted_blind`] finds only the first).
 /// `aside`: the versions that went there so far.
-pub(super) fn settle_in_turn(m: &mut Manifest, aside: &mut Vec<String>, settle: impl FnOnce(&mut Manifest) -> bool) -> bool {
+pub(super) fn settle_in_turn(m: &mut Manifest, aside: &mut Vec<String>, settle: impl FnOnce(&mut Manifest)) {
     let was_side = m.is_side();
     if !was_side && m.parent.as_ref().is_some_and(|p| aside.contains(p)) {
         m.extra.insert(NO_BASE.to_string(), true.into());
     }
-    let changed = settle(m);
+    settle(m);
     if !was_side && m.is_side() {
         aside.push(m.id.clone());
     }
-    changed
 }
 
 /// `m` goes up before the version it was made on, which still waits in the
@@ -1231,7 +1257,7 @@ mod tests {
         // a has versions already. It goes beside them and says nothing.
         let mut m = Manifest { parent: None, ..made(3, "a2", &line) };
         m.extra.insert(NO_BASE.to_string(), true.into());
-        assert!(settle_queued(&mut m, &place, &line, "a", 2, &|_| false, &|| true));
+        settle_queued(&mut m, &place, &line, "a", 2, &|_| false, &|| true);
         assert_eq!((m.side, m.vv.is_empty(), m.info), (true, true, None));
 
         // Nobody can tell what it went on from, and the line has its very
@@ -1287,6 +1313,24 @@ mod tests {
         assert_eq!(found("a2", "x", true, false, false), "a2");
         let none = [("b1", "x", false, false, true), ("a2", "b1", false, false, true), ("a2", "x", false, true, true), ("a2", "x", true, false, true)];
         assert_eq!(none.map(|(saw, saves, slept, left, brings)| found(saw, saves, slept, left, brings)), [""; 4]);
+
+        // The upload broke off, and by the next try Steam may have brought others: it is judged
+        // as if that had been the first. One that names none was made without the line, too.
+        let line = lineage::tests::line(&["a1", "a2 on a1", "b1 on a1 over a2 like a1 restored"]);
+        let fit = |m: &Manifest, brings: bool| {
+            let mut m = m.clone();
+            settle_queued(&mut m, &place, &line, "a", 2, &|_| false, &|| brings);
+            m
+        };
+        let mut slept = watched(3, "a1", &line);
+        slept.extra.insert(SLEPT.to_string(), true.into());
+        let mut blind = Manifest { parent: None, ..slept.clone() };
+        blind.extra.insert(NO_BASE.to_string(), true.into());
+        for (m, first, then) in [(slept, "a1 a2 b1", "a1 a2"), (blind, "a1 a2 b1", "beside")] {
+            let goes = |m: &Manifest| if m.side { "beside".to_string() } else { over(m, &line) };
+            let waits = as_it_waits(&m, &fit(&m, false));
+            assert_eq!([goes(&fit(&m, false)), goes(&fit(&waits, true)), goes(&fit(&waits, false))], [first, then, first]);
+        }
 
         // What waits is one chain: a device left each version of it that has a later one
         // on top of which nobody saw that it goes on from there, or which the cloud had.

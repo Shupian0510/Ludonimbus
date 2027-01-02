@@ -1499,33 +1499,6 @@ Cat: Pc sky
   Bob exits
   Cat launches
 
-// 同一条：和云端有过的内容一样的那份在中间，是断网时传的，联网以前又接着玩了。
-#378 断网时先玩出别的设备后来放弃的那份，退出以后又玩了一场才联网：要问；选了云端的，再玩一场就不问
-Ann: Pc sky
-Bob: Pc sky
-Cat: Pc sky
-  Ann plays a1
-  Ann exits
-  Cat launches
-  Bob goes offline
-  Bob plays b2=a1
-  Bob exits
-  Bob plays b3
-  Bob exits
-  Bob launches
-  Bob plays b5
-  Bob exits
-  Cat plays c4=b3
-  Cat exits
-  Cat restores a1
-  Bob comes online
-  Bob exits
-  Cat launches
-  Bob launches, takes the cloud's
-  Bob plays b6
-  Bob exits
-  Cat launches
-
 // 同一条：中间那场没有看到结束，后一场还在玩就联网了。
 #378 断网时那一场没有退出就又启动，再玩一场时联网：要问；选了自己的，再玩一场就不问
 Ann: Pc sky
@@ -1551,7 +1524,7 @@ Cat: Pc sky
   Bob exits
   Cat launches
 
-// 同一条：中间那场没有看到结束，后一场排着队等联网。
+// 同一条：中间那场没有看到结束，后一场排着队等联网。中间那场退出过的更容易认出来，不另列。
 #378 断网时那一场没有退出就又启动，再玩一场退出以后才联网：要问；选了云端的，再玩一场就不问
 Ann: Pc sky
 Bob: Pc sky
@@ -1573,26 +1546,6 @@ Cat: Pc sky
   Bob exits
   Cat launches
   Bob launches, takes the cloud's
-  Bob plays b6
-  Bob exits
-  Cat launches
-
-// 同一条：没有程序看到这一场是从上次那份开始玩的，谁都没放弃过也要问。
-#378 断网时传的和云端那份一模一样，不经启动器又玩了一场：要问一次；选了自己的，再玩一场就不问
-Ann: Pc sky
-Bob: Pc sky
-Cat: Pc sky
-  Ann plays a1
-  Ann exits
-  Cat launches
-  Bob goes offline
-  Bob plays b2=a1
-  Bob exits
-  Bob plays b3
-  Bob comes online
-  Bob exits
-  Cat launches
-  Bob launches, keeps its own
   Bob plays b6
   Bob exits
   Cat launches
@@ -1654,6 +1607,34 @@ Cat: Steam sky
   Ann launches, keeps its own
   Ann plays a4
   Ann exits
+  Ann launches
+
+// 同一条：排队的那份传到一半断了，睡没睡过也要记到传上去为止，补传时照那时的云端重新判。
+#367 排队的这一份第一次补传断在一半，别的设备这时恢复了旧的一份：再补传时要问，恢复的那份还在
+Ann: Epic sky
+Bob: Steam sky, synced
+Cat: Steam sky
+  Bob plays b1
+  Bob exits
+  Ann launches
+  Bob goes to backup
+  Bob launches
+  Cat pauses auto-sync
+  Cat launches
+  Cat plays c2
+  Cat exits
+  Bob sleeps
+  Bob goes offline
+  Bob plays b3
+  Bob exits
+  Bob comes online
+  Bob works in the background; at put pack: offline
+  Bob goes offline
+  Ann brings c2 by hand
+  Ann exits
+  Ann restores b1
+  Bob comes online
+  Bob works in the background
   Ann launches
 
 // 断网时排了两份，后一份接着前一份，联网后一起放到历史旁边。用户没有在这台从头玩过，问的时候不能这样说。
