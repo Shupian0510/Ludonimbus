@@ -10,7 +10,8 @@
 //! pages, and `ludoart://` answers only the app's windows (`art.rs`).
 
 use anyhow::{anyhow, Result};
-use ludonimbus_core::{epicaccount, tr};
+use ludonimbus_core::epicaccount::{self, RedirectPage};
+use ludonimbus_core::{logger, tr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -20,9 +21,49 @@ use tauri::{AppHandle, Manager};
 const LABEL: &str = "epic-login";
 /// Where the redirect page's text is handed over: never loaded.
 const HAND_OVER: &str = "ludonimbus.invalid";
+/// How often a page that can't be read is read, a second apart: it may not
+/// be all there yet.
+const READS: u32 = 5;
+/// This many pages without a code within [`NO_CODE_WITHIN`]: Epic sends the
+/// window straight back from its login page, and would go on doing so.
+const NO_CODE_TIMES: usize = 3;
+const NO_CODE_WITHIN: Duration = Duration::from_secs(10);
+
+fn log(msg: impl AsRef<str>) {
+    logger::log("epic", msg);
+}
+
+fn is_redirect_page(url: &tauri::Url) -> bool {
+    url.path() == "/id/api/redirect"
+}
+
+/// The script that hands the page's text over.
+fn hand_over() -> String {
+    format!("location.href = 'https://{HAND_OVER}/epic?t=' + encodeURIComponent(document.body.innerText);")
+}
+
+/// The sign-in stops at a page that gives no code: note what it was like
+/// (never its text, which may hold a code) and say what to do.
+fn stopped(what: &str, times: usize, length: usize) -> anyhow::Error {
+    let webview = tauri::webview_version().unwrap_or_else(|_| "unknown".into());
+    log(format!("sign-in stopped: {what}, read {times} times, {length} characters, webview {webview}"));
+    // Linux has no WebView2 to update.
+    if cfg!(target_os = "linux") {
+        anyhow!(tr!(
+            "登录 Epic 以后的页面读不出来，这次没有登录成。请重试；还是不行，请反馈给我们。",
+            "Couldn't read the page Epic shows after signing in, so the sign-in didn't finish. Try again; if it still fails, please let us know."
+        ))
+    } else {
+        anyhow!(tr!(
+            "登录 Epic 以后的页面读不出来，这次没有登录成。把 Windows 和 WebView2 更新到最新后再试；还是不行，请反馈给我们。",
+            "Couldn't read the page Epic shows after signing in, so the sign-in didn't finish. Update Windows and WebView2 and try again; if it still fails, please let us know."
+        ))
+    }
+}
 
 /// The authorization code of a signed-in Epic page. Errors when the window
-/// is closed, the sign-in is cancelled or takes longer than 10 minutes.
+/// is closed, the sign-in is cancelled or takes longer than 10 minutes, or
+/// Epic's page can't be read.
 pub async fn sign_in(app: &AppHandle, cancel: &AtomicBool) -> Result<String> {
     if let Some(old) = app.get_webview_window(LABEL) {
         let _ = old.destroy();
@@ -42,12 +83,19 @@ pub async fn sign_in(app: &AppHandle, cancel: &AtomicBool) -> Result<String> {
                 false
             })
             .on_page_load(|window, payload| {
-                if payload.event() == PageLoadEvent::Finished && payload.url().path() == "/id/api/redirect" {
-                    let _ = window.eval(format!("location.href = 'https://{HAND_OVER}/epic?t=' + encodeURIComponent(document.body.innerText)"));
+                // Stopping the hand-over counts as another finished load of
+                // the same page (WebView2 131): each page does it once.
+                if payload.event() == PageLoadEvent::Finished && is_redirect_page(payload.url()) {
+                    let _ = window.eval(format!("if (!window.__ludonimbusRead) {{ window.__ludonimbusRead = true; {} }}", hand_over()));
                 }
             })
     })?;
     let started = Instant::now();
+    // A page that can't be read: how often it was read, when last, and how
+    // long its text was.
+    let mut unreadable: Option<(u32, Instant, usize)> = None;
+    // When the last pages without a code came.
+    let mut no_code: Vec<Instant> = Vec::new();
     let result = loop {
         tokio::time::sleep(Duration::from_millis(500)).await;
         if cancel.load(Ordering::SeqCst) {
@@ -61,12 +109,34 @@ pub async fn sign_in(app: &AppHandle, cancel: &AtomicBool) -> Result<String> {
         }
         let text = got.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(text) = text {
-            match epicaccount::code_from_page(&text) {
-                Some(code) => break Ok(code),
+            let length = text.chars().count();
+            match epicaccount::read_redirect_page(&text) {
+                RedirectPage::Code(code) => break Ok(code),
                 // Not signed in yet: Epic shows its login page again.
-                None => {
+                RedirectPage::NotSignedIn => {
+                    unreadable = None;
+                    no_code.retain(|at| at.elapsed() < NO_CODE_WITHIN);
+                    no_code.push(Instant::now());
+                    if no_code.len() >= NO_CODE_TIMES {
+                        break Err(stopped("no code on the page", no_code.len(), length));
+                    }
                     let _ = window.navigate(epicaccount::login_url().parse()?);
                 }
+                RedirectPage::Unreadable => {
+                    let (reads, at, _) = unreadable.unwrap_or((1, Instant::now(), 0));
+                    unreadable = Some((reads, at, length));
+                }
+            }
+        }
+        if let Some((reads, _, length)) = unreadable.filter(|(_, at, _)| at.elapsed() >= Duration::from_secs(1)) {
+            if !window.url().is_ok_and(|url| is_redirect_page(&url)) {
+                // The window went on to another page.
+                unreadable = None;
+            } else if reads >= READS {
+                break Err(stopped("unreadable page", reads as usize, length));
+            } else {
+                let _ = window.eval(hand_over());
+                unreadable = Some((reads + 1, Instant::now(), length));
             }
         }
     };
