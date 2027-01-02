@@ -19,6 +19,7 @@
 mod damage;
 mod faults;
 mod files;
+mod kept;
 mod power;
 mod programs;
 
@@ -161,7 +162,7 @@ fn a_record_is_there_as_it_was_written() {
     with_data_dir(dir, || {
         // Nobody has written any yet. To ask doesn't make a database.
         assert_eq!((ledger::book(), ledger::one("a"), ledger::start_over(0, "", &BTreeMap::new())), (Ok(None), Ok(None), Ok(None)));
-        assert!(!dir.join("sync.db").exists());
+        assert!(!dir.join("sync.db").exists() && ledger::is_there() == Ok(false));
 
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
         // Whatever is in a name.
@@ -179,6 +180,7 @@ fn a_record_is_there_as_it_was_written() {
         let first = writes(0, "here", &[("a", Some("one")), (odd, Some("")), ("b", None)]).unwrap();
         assert!((now..now + 60_000).contains(&first));
         is(first, "here", &[("a", "one"), (odd, "")]);
+        assert_eq!(ledger::is_there(), Ok(true));
 
         // The number grows with every write, also when the clock was put back since, and over the one in the old file.
         let ahead = now + 86_400_000;
@@ -207,11 +209,12 @@ fn what_is_there_already_can_be_read() {
     let db = rusqlite::Connection::open(tmp.path().join("sync.db")).unwrap();
     db.execute_batch(
         r#"CREATE TABLE game(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, rev INTEGER NOT NULL, record TEXT NOT NULL, sum BLOB NOT NULL) STRICT;
-           INSERT INTO game VALUES(1, '', 1798000000001, '{"seen":1}', x'ae0f2732247ce7a719ca15c8889f3b46');
-           INSERT INTO game VALUES(2, 'Hades', 1798000000000, '{"of":1}', x'6d4f1f59026f260b3e34402e043da50d');
-           INSERT INTO game VALUES(3, '游戏', 1798000000001, '', x'2eafb5cddaca3c72f570d477e0b00d3d');
+           CREATE TABLE own(id INTEGER PRIMARY KEY, rev INTEGER NOT NULL, record TEXT NOT NULL, sum BLOB NOT NULL) STRICT;
+           INSERT INTO game VALUES(1, 'Hades', 1798000000000, '{"of":1}', x'6d4f1f59026f260b3e34402e043da50d');
+           INSERT INTO game VALUES(2, '游戏', 1798000000001, '', x'2eafb5cddaca3c72f570d477e0b00d3d');
+           INSERT INTO own VALUES(1, 1798000000001, '{"seen":1}', x'ae0f2732247ce7a719ca15c8889f3b46');
            PRAGMA application_id=1279544898;
-           PRAGMA user_version=65537;"#,
+           PRAGMA user_version=-1591297023;"#,
     )
     .unwrap();
     drop(db);

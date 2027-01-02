@@ -19,23 +19,31 @@
 //!   second line: whoever goes past the first one is waited for.
 //! - **Not to be read is not the same as not there.** While a [`Trouble`] lasts
 //!   nobody knows what the records say, and nothing may be decided as if there
-//!   were none. Nor when `state.json` has a greater number than [`Book::last`]:
-//!   then the database was deleted, or all of it is as it was after an earlier
-//!   write. Only that number tells.
+//!   were none. Whether there is a database is asked with [`is_there`].
 //! - **But where the system has no locks** ([`Trouble::NoLocks`]) SQLite can't be
 //!   used, and `state.json` alone is.
-//! - **A broken one is made anew** from that whole copy ([`start_over`]).
-//! - **All rows are those of one write, or it is broken.** A page of the file can
-//!   be all as it was earlier, because the disk said that it had written and
-//!   hadn't. So the checksum of the device's own row is over the names and
-//!   checksums of all the others too, and whoever reads or writes goes by that
-//!   first. [`change`] does before it writes: else the next one would be over the
-//!   old rows, and hide them.
+//! - **A broken one is made anew** from that whole copy ([`start_over`]),
+//!   whichever of [`book`], [`one`] and [`change`] says that it is. Some damage
+//!   only shows to those who write, or who ask for one game.
+//! - **All of it is from one write, or it is broken.** When the disk says that it
+//!   has written a page and hasn't, that page is whole, and old. So the checksum
+//!   of the device's own row is over the names and checksums of all the others
+//!   too, and the file's first page has the end of its number. Whoever reads or
+//!   writes goes by these first. [`change`] does before it writes: else the next
+//!   checksum would be over the old rows, and hide them.
+//! - **When all that the last write changed is old again, that doesn't show
+//!   here**: the first page, the device's own row and those of the games. It is
+//!   as good as any then, but [`Book::last`] is less than the number in
+//!   `state.json`. That only helps when this was written, is still there, and
+//!   1.1.1 hasn't written it since. When both went back nobody can tell.
+//! - **A place on the disk that can't be read any more** doesn't mend by itself:
+//!   one is told every time, and in which file.
 //! - The database is open for a few milliseconds each time and never while
 //!   anybody waits: for the network, a game's lock, the user.
 //!
-//! **This is the first format, and nothing in it changes any more**: the table,
-//! what each checksum is over, in which order. Another format gets another file,
+//! **This is the first format, and nothing in it changes any more**: the two
+//! tables, what the first page says, what each checksum is over and in which
+//! order. Another format gets another file,
 //! `sync2.db` say. An older version doesn't see that one, and goes on with its
 //! own. So a header that isn't as this version writes it is never a newer one:
 //! the file is broken.
@@ -111,6 +119,14 @@ impl std::fmt::Display for Trouble {
 }
 impl std::error::Error for Trouble {}
 
+/// Whether there is a database, also where it can't be used. An error when that
+/// can't be told: then there may be one.
+pub fn is_there() -> Result<bool, Trouble> {
+    let dir = paths::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    db::is_there(&db::path(&dir))
+}
+
 /// All of them. `None`: there is no database yet.
 pub fn book() -> Result<Option<Book>, Trouble> {
     Desk::at(paths::data_dir())?.read(db::book)
@@ -129,8 +145,11 @@ pub fn one(key: &str) -> Result<Option<(u64, Option<String>)>, Trouble> {
 /// no record any more; those that aren't named keep theirs. Nothing is written
 /// when what is there is broken.
 ///
-/// Whoever calls it has `state.lock`. `above`: the number in `state.json`. It can
-/// be greater than the one here, when the database was put back as it was.
+/// Whoever calls it has `state.lock`. `above`: the number in `state.json`. When it
+/// is greater than the one here, the database went back to what it was, and every
+/// game that isn't the same in both has to be among these. With only one of them
+/// the others would stay as they were, under a number greater than any: nobody
+/// could tell any more.
 pub fn change(above: u64, device: &str, games: &BTreeMap<String, Option<String>>) -> Result<u64, Trouble> {
     Desk::at(paths::data_dir())?.write(|db| {
         let (own, there) = db::own(db)?;

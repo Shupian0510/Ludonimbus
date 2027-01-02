@@ -44,10 +44,11 @@ impl Told {
 }
 
 /// As `state.rs` has it. One that is ended at the wrong moment leaves a file
-/// that doesn't say whose it is, and that counts for 30 seconds.
+/// that doesn't say whose it is, and that counts for 30 seconds. More than one
+/// can be, before it is somebody's turn.
 fn state_lock() -> FileLock {
     let path = ludonimbus_core::paths::data_dir().join("state.lock");
-    (0..5).find_map(|_| FileLock::acquire(&path, Duration::from_secs(10)).ok()).expect("nobody gets the lock")
+    (0..12).find_map(|_| FileLock::acquire(&path, Duration::from_secs(10)).ok()).expect("nobody gets the lock")
 }
 
 /// One of the programs. On its own it does nothing.

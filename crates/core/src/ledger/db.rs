@@ -1,4 +1,4 @@
-//! The database: one file, one table, one row per game and one of this
+//! The database: one file, a table with one row per game, and one with this
 //! device's own. Opened for one thing at a time and closed again.
 
 use super::{Book, Trouble};
@@ -16,19 +16,24 @@ use std::time::{Duration, Instant};
 /// was there before. It stays, empty.
 const FILE: &str = "sync.db";
 
-/// Says in the file's header that it is this one: "LDNB".
+/// Says in the file's header that it is this one: "LDNB". Another layout gets
+/// another file (see the module's own rules). A row's own content says which
+/// version it has.
 const APP: i32 = 0x4C44_4E42;
 
-/// Says there how the table is laid out. Another layout gets another file (see
-/// the module's own rules). A row's own content says which version it has.
-const FORMAT: i32 = 0x0001_0001;
-
 /// SQLite has no checksum for what is in a row, so each has one here: `sum`.
-/// That of the device's own row is over all others too ([`checksum`]).
-const TABLE: &str = "CREATE TABLE game(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, rev INTEGER NOT NULL, record TEXT NOT NULL, sum BLOB NOT NULL) STRICT";
+/// That of the device's own row is over all the others too ([`checksum`]).
+///
+/// That row has a table to itself, and so a page. Every write changes it, and
+/// the file's first page, which has the end of its number as well
+/// (`user_version`). When any one page that was written isn't on the disk, the
+/// others don't go with it: also when only the device's own row was written.
+/// Beside games in one page, all would go back together and look right.
+const TABLES: &str =
+    "CREATE TABLE game(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, rev INTEGER NOT NULL, record TEXT NOT NULL, sum BLOB NOT NULL) STRICT;
+    CREATE TABLE own(id INTEGER PRIMARY KEY, rev INTEGER NOT NULL, record TEXT NOT NULL, sum BLOB NOT NULL) STRICT";
 
-/// The row with this name isn't a game's but this device's own. Every write
-/// changes it, so its number is that of the last one.
+/// What the device's own row has for a name in its checksum. No game has it.
 const OWN: &str = "";
 
 /// How long others are waited for. After that they are busy, and nothing is
@@ -95,11 +100,8 @@ impl Desk {
     /// Reads from the database, all of it as it is at one moment. `None`: there
     /// is none yet.
     pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T, Fault>) -> Result<Option<T>, Trouble> {
-        let file = self.file();
-        match moment::before(What::Read, &file).and_then(|()| std::fs::metadata(&file)) {
-            Ok(_) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(Trouble::unreadable(&file, e)),
+        if !is_there(&self.file())? {
+            return Ok(None);
         }
         self.with(OpenFlags::empty(), |db| {
             let all = db.transaction()?;
@@ -135,7 +137,10 @@ impl Desk {
                 return Err(self.why_not_opened(more, e));
             }
         };
+        let may_write = !db.is_readonly("main").unwrap_or(true);
         let done = set_up(&db, self.until).map_err(Fault::from).and_then(|()| f(&mut db));
+        // The system lets us write, and then the header says that SQLite can only read this kind. Nobody else would ever say that it is broken.
+        let done = if may_write && db.is_readonly("main").unwrap_or(false) { Err(broken("the header says that it can't be written")) } else { done };
         done.map_err(|fault| match fault {
             Fault::Is(trouble) => trouble,
             // SAFETY: the connection is open, and only a number is asked for.
@@ -148,8 +153,10 @@ impl Desk {
         let file = self.file();
         let mut how = std::fs::OpenOptions::new();
         how.read(true).write(true).create(more.contains(OpenFlags::SQLITE_OPEN_CREATE)).truncate(false);
+        // Not while this thread has the lock: a test lets another device go on then, and that one waits for it.
+        let moment = moment::before(What::Write, &file);
         let _alone = OPEN.write().unwrap_or_else(PoisonError::into_inner);
-        match moment::before(What::Write, &file).and_then(|()| how.open(&file)) {
+        match moment.and_then(|()| how.open(&file)) {
             Ok(_) => of_sqlite(&file, &e, 0),
             Err(says) => Trouble::of(&file, &says),
         }
@@ -157,8 +164,20 @@ impl Desk {
 
     /// All that is in the file, whatever it is.
     pub fn whole(&self) -> Result<Vec<u8>, Trouble> {
+        let file = self.file();
+        let moment = moment::before(What::Read, &file);
         let _alone = OPEN.write().unwrap_or_else(PoisonError::into_inner);
-        moment::read(self.file()).map_err(|e| Trouble::unreadable(&self.file(), e))
+        moment.and_then(|()| std::fs::read(&file)).map_err(|e| Trouble::unreadable(&file, e))
+    }
+}
+
+/// Only when its folder is there, and it isn't. Without that nobody can tell:
+/// of a network drive that is away the system says "not found" too.
+pub(super) fn is_there(file: &Path) -> Result<bool, Trouble> {
+    match moment::before(What::Read, file).and_then(|()| std::fs::metadata(file)) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound && file.parent().is_some_and(Path::is_dir) => Ok(false),
+        Err(e) => Err(Trouble::unreadable(file, e)),
     }
 }
 
@@ -182,22 +201,25 @@ pub(super) fn safely(db: &Connection) -> rusqlite::Result<()> {
     }
 }
 
-/// Makes the table, in a database with nothing in it. The device's own row is
+/// Makes the tables, in a database with nothing in it. The device's own row is
 /// always there, and says at first that nobody has written yet.
 pub(super) fn lay_out(db: &Connection) -> Result<(), Fault> {
-    db.execute_batch(&format!("{TABLE}; PRAGMA application_id={APP}; PRAGMA user_version={FORMAT}"))?;
-    put(db, &Sums::new(), OWN, 0, "", false)
+    db.execute_batch(&format!("{TABLES}; PRAGMA application_id={APP}"))?;
+    put_own(db, &Sums::new(), 0, "")
 }
 
-/// Whether the table is there. `false`: the file has nothing in it. It has
+fn number(db: &Connection, name: &str) -> rusqlite::Result<i32> {
+    db.pragma_query_value(None, name, |row| row.get(0))
+}
+
+/// Whether the tables are there. `false`: the file has nothing in it. It has
 /// just been made, or its program was ended while it did that.
 fn is_laid_out(db: &Connection) -> Result<bool, Fault> {
-    let number = |name| db.pragma_query_value(None, name, |r| r.get::<_, i32>(0));
-    match (number("application_id")?, number("user_version")?) {
-        (APP, FORMAT) => Ok(true),
+    match number(db, "application_id")? {
+        APP => Ok(true),
         // It has its first page as soon as somebody begins to write.
-        (0, 0) if number("page_count")? <= 1 && number("schema_version")? == 0 => Ok(false),
-        (app, format) => Err(broken(format!("the header says {app:x}, {format:x}"))),
+        0 if number(db, "page_count")? <= 1 && number(db, "schema_version")? == 0 => Ok(false),
+        app => Err(broken(format!("the header says {app:x}"))),
     }
 }
 
@@ -229,6 +251,11 @@ pub(super) struct Row {
 }
 
 impl Row {
+    /// What begins with `sum, rev, record`.
+    fn of(row: &rusqlite::Row) -> rusqlite::Result<Row> {
+        Ok(Row { sum: row.get(0)?, rev: row.get::<_, i64>(1)? as u64, record: row.get(2)? })
+    }
+
     fn is_right(&self, others: &Sums, key: &str) -> Result<(), Fault> {
         match self.sum == checksum(others, key, self.rev as i64, &self.record) {
             true => Ok(()),
@@ -238,7 +265,7 @@ impl Row {
     }
 }
 
-/// All rows of the table, by name: these columns of each.
+/// All games' rows, by name: these columns of each.
 fn rows<T>(db: &Connection, columns: &str, read: impl Fn(&rusqlite::Row) -> rusqlite::Result<T>) -> Result<BTreeMap<String, T>, Fault> {
     let mut found = db.prepare(&format!("SELECT {columns}, key FROM game NOT INDEXED"))?;
     let mut rows = found.query([])?;
@@ -256,55 +283,51 @@ fn sums(db: &Connection) -> Result<Sums, Fault> {
     rows(db, "sum", |row| row.get(0))
 }
 
-fn own_is_gone() -> Fault {
-    broken("the device's own row isn't there")
+/// The device's own row, when it is from the same write as these of the games
+/// and the first page.
+fn own_row(db: &Connection, games: &Sums) -> Result<Row, Fault> {
+    let row = db.query_row("SELECT sum, rev, record FROM own WHERE id=1", [], Row::of).optional()?;
+    let row = row.ok_or_else(|| broken("the device's own row isn't there"))?;
+    row.is_right(games, OWN)?;
+    match number(db, "user_version")? == row.rev as i32 {
+        true => Ok(row),
+        false => Err(broken("the first page isn't that of the last write")),
+    }
 }
 
 /// The device's own row, and which games there are, once it is sure that all
 /// rows are as the last write left them.
 pub(super) fn own(db: &Connection) -> Result<(Row, Sums), Fault> {
-    let mut all = sums(db)?;
-    let sum = all.remove(OWN).ok_or_else(own_is_gone)?;
-    let own = by_name(db, OWN, sum)?;
-    own.is_right(&all, OWN)?;
-    Ok((own, all))
+    let games = sums(db)?;
+    Ok((own_row(db, &games)?, games))
 }
 
 /// The row of one of these games. `None`: it isn't among them.
 pub(super) fn row(db: &Connection, games: &Sums, key: &str) -> Result<Option<Row>, Fault> {
-    let Some(sum) = games.get(key) else { return Ok(None) };
-    let row = by_name(db, key, *sum)?;
+    if !games.contains_key(key) {
+        return Ok(None);
+    }
+    // A broken index can lead to another one, or nowhere.
+    let row = db.query_row("SELECT sum, rev, record FROM game WHERE key=?1", [key], Row::of).optional()?;
+    let row = row.ok_or_else(|| broken(format!("the index lacks {key}")))?;
     row.is_right(&Sums::new(), key)?;
     Ok(Some(row))
 }
 
-/// The row that the index has for this name, with the checksum that the one in
-/// the table has. A broken index can lead to another one, or nowhere.
-fn by_name(db: &Connection, key: &str, sum: Sum) -> Result<Row, Fault> {
-    let row = db.query_row("SELECT rev, record FROM game WHERE key=?1", [key], |row| Ok(Row { sum, rev: row.get::<_, i64>(0)? as u64, record: row.get(1)? }));
-    row.optional()?.ok_or_else(|| broken(format!("the index lacks {key}")))
-}
-
-/// Everything in the table.
+/// Everything in the tables.
 pub(super) fn book(db: &Connection) -> Result<Book, Fault> {
-    let mut all = rows(db, "sum, rev, record", |row| Ok(Row { sum: row.get(0)?, rev: row.get::<_, i64>(1)? as u64, record: row.get(2)? }))?;
-    // By that `one` and `change` find a row. Else these would say again and again that it is broken, and whoever looks here first that it isn't.
-    let mut index = db.prepare("SELECT key FROM game INDEXED BY sqlite_autoindex_game_1 ORDER BY key")?;
-    let mut keys = index.query([])?;
-    for key in all.keys() {
-        if keys.next()?.map(|row| row.get::<_, String>(0)).transpose()?.as_ref() != Some(key) {
-            return Err(broken(format!("the index lacks {key}")));
-        }
+    let all = rows(db, "sum, rev, record, id", |row| Ok((row.get::<_, i64>(3)?, Row::of(row)?)))?;
+    // By that `one` and `change` find a row. Else only they would say that it is broken.
+    let mut index = db.prepare("SELECT key, id FROM game INDEXED BY sqlite_autoindex_game_1 ORDER BY key")?;
+    let index = index.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<Vec<(String, i64)>>>()?;
+    if !all.iter().map(|(key, (id, _))| (key, id)).eq(index.iter().map(|(key, id)| (key, id))) {
+        return Err(broken("the index doesn't lead to the rows"));
     }
-    if let Some(row) = keys.next()? {
-        return Err(broken(format!("the table lacks {}", row.get::<_, String>(0)?)));
-    }
-    let own = all.remove(OWN).ok_or_else(own_is_gone)?;
-    for (key, row) in &all {
+    for (key, (_, row)) in &all {
         row.is_right(&Sums::new(), key)?;
     }
-    own.is_right(&all.iter().map(|(key, row)| (key.clone(), row.sum)).collect(), OWN)?;
-    Ok(Book { last: own.rev, device: own.record, games: all.into_iter().map(|(key, row)| (key, row.record)).collect() })
+    let own = own_row(db, &all.iter().map(|(key, (_, row))| (key.clone(), row.sum)).collect())?;
+    Ok(Book { last: own.rev, device: own.record, games: all.into_iter().map(|(key, (_, row))| (key, row.record)).collect() })
 }
 
 /// Writes the records of these games, or takes out their rows, and what the
@@ -322,24 +345,30 @@ pub(super) fn enter<'a>(
         debug_assert!(key != OWN, "a game without a name");
         let there = row(db, there, key)?.is_some();
         match record {
-            Some(record) => put(db, &Sums::new(), key, rev, record, there)?,
+            Some(record) => put(db, key, rev, record, there)?,
             None if there => one_row(key, db.execute("DELETE FROM game WHERE key=?1", [key])?)?,
             None => {}
         }
     }
-    let mut now = sums(db)?;
-    now.remove(OWN);
-    put(db, &now, OWN, rev, device, true)
+    put_own(db, &sums(db)?, rev, device)
 }
 
-/// Puts a row in, or in place of the one that is there.
-fn put(db: &Connection, others: &Sums, key: &str, rev: u64, record: &str, there: bool) -> Result<(), Fault> {
+/// Writes the device's own row, in place of the one that is there, and what of
+/// its number goes into the first page.
+fn put_own(db: &Connection, games: &Sums, rev: u64, record: &str) -> Result<(), Fault> {
+    let sum = checksum(games, OWN, rev as i64, record);
+    db.execute("REPLACE INTO own(id, rev, record, sum) VALUES(1, ?1, ?2, ?3)", params![rev as i64, record, sum])?;
+    Ok(db.execute_batch(&format!("PRAGMA user_version={}", rev as i32))?)
+}
+
+/// Puts a game's row in, or in place of the one that is there.
+fn put(db: &Connection, key: &str, rev: u64, record: &str, there: bool) -> Result<(), Fault> {
     let rev = rev as i64;
     let sql = match there {
         true => "UPDATE game SET rev=?2, record=?3, sum=?4 WHERE key=?1",
         false => "INSERT INTO game(key, rev, record, sum) VALUES(?1, ?2, ?3, ?4)",
     };
-    one_row(key, db.execute(sql, params![key, rev, record, checksum(others, key, rev, record)])?)
+    one_row(key, db.execute(sql, params![key, rev, record, checksum(&Sums::new(), key, rev, record)])?)
 }
 
 fn one_row(key: &str, changed: usize) -> Result<(), Fault> {
@@ -412,12 +441,16 @@ fn of_sqlite(file: &Path, e: &rusqlite::Error, system: i32) -> Trouble {
 /// letting go of one there would let go of SQLite's own (see [`OPEN`]). Nobody
 /// ever removes the file that is there for it.
 fn no_locks(dir: &Path) -> Option<io::Error> {
-    let at = dir.join("sync.locks");
-    let open = || std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&at);
-    let file = moment::before(What::Write, &at).and_then(|()| open()).ok()?;
-    let tried = moment::before(What::Lock, &at).and_then(|()| system::try_sqlites_lock(&file));
     // Anything else, "no permission" and "too many open files" above all, says nothing about that.
-    tried.err().filter(|e| e.raw_os_error().is_some_and(|code| system::NO_SUCH_LOCKS.contains(&code)))
+    try_locks(dir).ok()?.err().filter(|e| e.raw_os_error().is_some_and(|code| system::NO_SUCH_LOCKS.contains(&code)))
+}
+
+/// What the system says to a lock there. `Err`: it wasn't even asked for one.
+fn try_locks(dir: &Path) -> io::Result<io::Result<()>> {
+    let at = dir.join("sync.locks");
+    moment::before(What::Write, &at)?;
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&at)?;
+    Ok(moment::before(What::Lock, &at).and_then(|()| system::try_sqlites_lock(&file)))
 }
 
 #[cfg(unix)]
@@ -473,14 +506,28 @@ mod tests {
     use crate::ledger::{book, change, one, start_over};
     use crate::paths::with_data_dir;
     use std::io::Write;
+    use std::sync::mpsc;
+
+    /// Says what the system does, for computers of another kind: whether there is
+    /// anything to test here. Not with `println!`: that would only show with
+    /// `--nocapture`, and not in the log of the checks on GitHub.
+    fn has_locks(dir: &Path) -> bool {
+        let says = match try_locks(dir) {
+            Ok(Ok(())) => "yes".into(),
+            Ok(Err(e)) if no_locks(dir).is_some() => format!("no ({e}). This isn't tested here"),
+            Ok(Err(e)) | Err(e) => format!("can't tell, 说不准 ({e}). This isn't tested here"),
+        };
+        writeln!(io::stdout(), "locks of the system in {}: {says}", dir.display()).unwrap();
+        says == "yes"
+    }
 
     #[test]
     fn only_some_answers_mean_that_there_are_no_locks() {
         let (used, empty) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        // For computers of another kind. Not with `println!`: that would only show with `--nocapture`, and not in the log of the checks on GitHub.
-        let says = no_locks(used.path()).map_or("yes".into(), |says| format!("no ({says})"));
-        writeln!(io::stdout(), "locks of the system in {}: {says}", used.path().display()).unwrap();
-        let written = with_data_dir(used.path(), || change(0, "{}", &BTreeMap::new())).is_ok();
+        if !has_locks(used.path()) {
+            return;
+        }
+        with_data_dir(used.path(), || change(0, "{}", &BTreeMap::new())).unwrap();
         let all_say = |dir: &Path, asks: What, code: i32| {
             let says = move |what, path: &Path| match what == asks && path.ends_with("sync.locks") {
                 true => Err(io::Error::from_raw_os_error(code)),
@@ -506,6 +553,7 @@ mod tests {
             for code in none {
                 assert_eq!(all_say(dir, What::Lock, code), [const { Err(Trouble::NoLocks) }; 4], "{code}");
             }
+            assert_eq!(with_data_dir(dir, crate::ledger::is_there), Ok(dir == used.path()));
         }
         assert!(now() == before && !before.1, "nothing is made or changed there");
         // It is in the log, once.
@@ -515,8 +563,7 @@ mod tests {
         for (asks, codes) in [(What::Lock, &others[..]), (What::Write, &[none[0], others[0]])] {
             for code in codes {
                 let said = all_say(used.path(), asks, *code);
-                // Unless there are really none.
-                assert!(!said.contains(&Err(Trouble::NoLocks)) || asks == What::Write && !written, "{asks:?} {code}: {said:?}");
+                assert!(!said.contains(&Err(Trouble::NoLocks)), "{asks:?} {code}: {said:?}");
             }
         }
     }
@@ -524,6 +571,9 @@ mod tests {
     #[test]
     fn nobody_opens_it_in_another_way_while_a_thread_has_it_open() {
         let tmp = tempfile::tempdir().unwrap();
+        if !has_locks(tmp.path()) {
+            return;
+        }
         let desk = Desk::at(tmp.path().to_path_buf()).unwrap_or_else(|e| panic!("{e:?}"));
         std::thread::scope(|threads| {
             let other = desk.with(OpenFlags::SQLITE_OPEN_CREATE, |_| {
@@ -533,6 +583,17 @@ mod tests {
                 Ok(other)
             });
             assert!(other.unwrap_or_else(|e| panic!("{e:?}")).join().unwrap().is_ok());
+        });
+        // But it isn't taken yet when a test may let another device go on, in this same thread.
+        let is_free = |_, _: &Path| {
+            let (tell, told) = mpsc::channel();
+            std::thread::spawn(move || drop((OPEN.read(), tell.send(()))));
+            assert!(told.recv_timeout(Duration::from_secs(10)).is_ok(), "that one would wait for ever");
+            Ok(())
+        };
+        moment::watch(is_free, || {
+            assert!(desk.whole().is_ok());
+            desk.why_not_opened(OpenFlags::empty(), rusqlite::Error::InvalidQuery);
         });
     }
 }
