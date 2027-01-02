@@ -299,7 +299,8 @@ pub(crate) fn taken_over(game: &GameEntry) -> Result<()> {
 ///
 /// - Only where they are gone for sure ([`snapshot::are_gone`]), and while the game is
 ///   `closed`: what it does to its saves while it runs is up to who plays it.
-/// - Saves that are here again just as they were (a memory card) never were gone.
+/// - Saves that are here again just as they were (a memory card) never were gone
+///   ([`are_back`]).
 /// - Where some of them are missing, the others are played on as ever. What is saved in
 ///   the place of those ([`Watched::missing`]) begins anew as well, whenever it is found.
 ///
@@ -363,12 +364,11 @@ fn what_is_gone(game: &GameEntry, was: &GameState, local: &LocalState, closed: i
     if local.is_empty() {
         let is_new = !was.anew && snapshot::are_gone(game, local) && closed();
         let nothing = || Some(EMPTY_HASH.to_string());
-        return is_new.then(|| (Some(true), Some(Watched { since: since(), before: nothing(), missing: Vec::new(), after: nothing(), slept: false })));
+        return is_new.then(|| (Some(true), Some(Watched { since: Utc::now(), before: nothing(), missing: Vec::new(), after: nothing(), slept: false })));
     }
     if was.anew {
-        let is_as_synced = was.last_synced_hash.as_ref() == Some(&local.hash);
         let goes_on = seen.filter(|w| w.after.is_none()).map(|w| Watched { before: Some(local.hash.clone()), ..w.clone() });
-        return (were_gone(was) && is_as_synced && closed()).then_some((Some(false), goes_on));
+        return (were_gone(was) && are_back(was, local) && closed()).then_some((Some(false), goes_on));
     }
     if !local.unread.is_empty() {
         return None;
@@ -393,6 +393,16 @@ fn what_is_gone(game: &GameEntry, was: &GameState, local: &LocalState, closed: i
 /// was here when somebody looked last.
 fn were_gone(st: &GameState) -> bool {
     st.anew && st.watched.as_ref().is_some_and(|w| w.before.as_deref() == Some(EMPTY_HASH))
+}
+
+/// Whether the saves here are those that were gone ([`were_gone`]), and none is missing
+/// still: what this device synced last, or progress that nobody had seen yet, as all of them
+/// are older than when they were seen to be gone. What is played from nothing is newer. A
+/// memory card may keep times to two seconds only.
+fn are_back(st: &GameState, local: &LocalState) -> bool {
+    let gone_at = st.watched.as_ref().map_or(0, |w| w.since.timestamp()) - 2;
+    let are_older = || local.unread.is_empty() && local.files.iter().all(|f| (1..gone_at).contains(&f.mtime));
+    local.unseen.is_empty() && (st.last_synced_hash.as_ref() == Some(&local.hash) || are_older())
 }
 
 /// Whether there are other saves now in the place of the files `found`, which were missing

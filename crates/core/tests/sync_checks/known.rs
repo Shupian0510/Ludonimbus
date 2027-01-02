@@ -46,7 +46,8 @@ enum Change {
     /// goes wrong. One that leaves its saves to Steam goes to sync for that.
     Before(Act),
     /// Who does this looks at the page right after, and so Ludonimbus sees what became of the
-    /// saves there.
+    /// saves there. Who takes them away quits the game first, as nobody looks while it runs,
+    /// and doesn't do so in the middle of a step.
     Seen(Act),
     /// Nothing like this happens in the middle of a step. `None`: it doesn't
     /// come to what the row says any more, so the row explains nothing.
@@ -351,11 +352,18 @@ impl Row {
                 }
                 Change::Seen(this) => {
                     for n in (0..at).rev() {
-                        if let Step::Do { who, act, .. } = &story.steps[n] {
-                            if alike(act, this) {
-                                story.steps.insert(n + 1, Step::plain(*who, Act::Look));
+                        let Step::Do { who, act, trouble } = &story.steps[n] else { continue };
+                        let (who, before, step) = match trouble {
+                            Some((_, Trouble::Meanwhile(other, gone))) if alike(gone, this) => {
+                                open.retain(|&o| o != n);
+                                (*other, Some(Step::plain(*who, act.clone())), Step::plain(*other, gone.clone()))
                             }
-                        }
+                            _ if alike(act, this) => (*who, None, story.steps[n].clone()),
+                            _ => continue,
+                        };
+                        let quits = matches!(this, Act::Delete | Act::CardOut).then(|| Step::plain(who, Act::Exit));
+                        let seen = [step, Step::plain(who, Act::Look)];
+                        story.steps.splice(n..=n, before.into_iter().chain(quits).chain(seen));
                     }
                 }
                 Change::Before(act) => {

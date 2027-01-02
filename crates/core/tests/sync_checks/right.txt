@@ -698,6 +698,17 @@ Bob: Pc sky
   Bob puts the card back
   Bob launches
 
+#398 卡上有还没传过的进度，卡拿掉以后看到过，插回来没有变：照常传上去，不说成从头玩过
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann plays a2
+  Ann takes the card out
+  Ann looks
+  Ann puts the card back
+  Ann looks
+  Ann exits
+
 #398 存档没了，断网从头玩出来的和原来那份一模一样：什么也没少，直接跟上别的设备
 Ann: Pc sky
 Bob: Pc sky

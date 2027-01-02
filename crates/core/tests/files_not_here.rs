@@ -1639,7 +1639,15 @@ fn what_is_saved_where_saves_were_gone_is_asked_about() {
     const ALL: [&str; 2] = ["save", "profile"];
     let move_all =
         |b: &Device, from: &str, to: &str| ALL.iter().for_each(|f| fs::rename(b.game.join(format!("{from}{f}")), b.game.join(format!("{to}{f}"))).unwrap());
-    let (out, back) = (|b: &Device| move_all(b, "", "card "), |b: &Device| move_all(b, "card ", ""));
+    // On a memory card that is taken out an hour after it was written to.
+    let out = |b: &Device| {
+        let then = std::time::SystemTime::now() - Duration::from_secs(3600);
+        for file in ALL.iter().flat_map(|f| fs::read_dir(b.game.join(f)).unwrap()) {
+            fs::File::options().write(true).open(file.unwrap().path()).unwrap().set_modified(then).unwrap();
+        }
+        move_all(b, "", "card ");
+    };
+    let back = |b: &Device| move_all(b, "card ", "");
     let new = |b: &Device| b.write("save/slot1.sav", "level 1");
     let offline = |b: &Device, f: &dyn Fn()| {
         b.store.down(true);
@@ -1648,7 +1656,7 @@ fn what_is_saved_where_saves_were_gone_is_asked_about() {
     };
     // What happens on B, and whether its user is asked after playing.
     type Row<'a> = (&'a str, bool, &'a dyn Fn(&Device));
-    let rows: [Row; 20] = [
+    let rows: [Row; 22] = [
         ("a page is open", true, &|b| {
             out(b);
             b.status();
@@ -1726,6 +1734,20 @@ fn what_is_saved_where_saves_were_gone_is_asked_about() {
             back(b);
             assert_eq!(b.status(), Status::Synced);
             b.write("save/slot1.sav", "a2");
+        }),
+        ("they come back with what nobody saw before", false, &|b| {
+            b.write("save/slot1.sav", "a2");
+            out(b);
+            b.status();
+            back(b);
+            assert_eq!(b.status(), Status::LocalChanged);
+        }),
+        ("only one of two folders comes back", true, &|b| {
+            out(b);
+            b.status();
+            fs::rename(b.game.join("card save"), b.game.join("save")).unwrap();
+            b.status();
+            b.write("profile/user.dat", "new");
         }),
         ("one of two folders comes back as it was", false, &|b| {
             fs::rename(b.game.join("profile"), b.game.join("card")).unwrap();

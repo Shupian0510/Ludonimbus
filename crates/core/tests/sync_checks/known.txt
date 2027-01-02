@@ -696,6 +696,30 @@ Ann: Pc sky
   Ann exits; at swap lines/<game>.base.json: the program ends
 * Ann restores a1; at remove b.sav.lnold #2: the program ends
 
+// 下面两段不会换掉存档，是多问一次，原因也说得不对：存档已经回来了，可是接着玩之前没有一次看到过。
+#398 存档卡拿掉时看到过，插回来以后没有一次看到过就接着玩：多问一次，说成存档没了以后从头玩过
+breaks: Question
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann takes the card out
+  Ann looks
+  Ann puts the card back
++ Ann looks
+  Ann plays a2
+  Ann exits
+
+#398 存档没了，启动时取回来了，还没记下程序就结束，接着玩：也一样
+breaks: Question
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann deletes its saves
+  Ann launches; at lock state.lock #2: the program ends
++ Ann looks
+  Ann plays a2
+  Ann exits
+
 #398 看到过存档没了，从头玩之前又用过 1.1.1：它改写这台的记录时丢了那个记号，也挡不住
 breaks: Anew
 Ann: Pc sky

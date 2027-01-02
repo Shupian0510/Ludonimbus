@@ -776,6 +776,11 @@ impl Device {
                         put(&card, &saves);
                     }
                     (Act::CardOut, false) => {
+                        // An hour after it was written to.
+                        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+                        for file in fs::read_dir(&saves).into_iter().flatten().flatten().filter(|e| e.path().is_file()) {
+                            fs::File::options().write(true).open(file.path())?.set_modified(then)?;
+                        }
                         put(&saves, &card);
                         put(&under, &saves);
                     }
