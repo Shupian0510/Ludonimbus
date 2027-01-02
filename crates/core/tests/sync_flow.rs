@@ -1,13 +1,19 @@
 //! End-to-end sync scenarios with two simulated devices sharing a local-folder
-//! "cloud". Runs as one test because the data directory is chosen through an
-//! environment variable.
+//! "cloud". One test at a time ([`HOME`]), because the data directory is
+//! chosen through an environment variable.
 
+use chrono::{Duration, Utc};
+use ludonimbus_core::cloud::v2::{self, Manifest};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status};
 use ludonimbus_core::{games, state};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+/// Held by the test that runs: the data directory is the process's.
+static HOME: Mutex<()> = Mutex::new(());
 
 struct Device {
     home: PathBuf,
@@ -70,6 +76,7 @@ fn status() -> Status {
 
 #[test]
 fn two_devices_full_flow() {
+    let _home = HOME.lock().unwrap_or_else(PoisonError::into_inner);
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let cloud = root.join("cloud");
@@ -215,8 +222,12 @@ fn two_devices_full_flow() {
     let devices = ctx.cloud().unwrap().list_devices().unwrap();
     let of_a = devices.iter().find(|d| d.name == "PC-A").and_then(|d| d.installs.first()).and_then(|i| i.synced.clone()).expect("PC-A says where it is");
     assert!(list.iter().any(|s| s.id == of_a && !s.locked), "{list:#?}");
-    let autos = list.iter().filter(|s| !s.locked && s.id != of_a).count();
-    assert_eq!(autos, 2, "the newest two automatic versions stay: {list:#?}");
+    // Besides the newest two automatic versions stay those given up today:
+    // what restoring the first version replaced (7), with the version made
+    // then, which says so, and A's saves in the conflict (5).
+    let autos: Vec<(&str, Trigger)> = list.iter().filter(|s| !s.locked && s.id != of_a).map(|s| (s.device_name.as_str(), s.trigger)).collect();
+    let given_up = [("PC-B", Trigger::AutoExit), ("PC-A", Trigger::ConflictKeep), ("PC-A", Trigger::Restore)];
+    assert_eq!(autos, [&given_up[..], &[("PC-B", Trigger::AutoExit); 2]].concat(), "{list:#?}");
     assert!(list.last().is_some_and(|s| s.head && !s.locked));
 
     // A is still at the version it uploaded offline, which B kept: it pulls
@@ -225,4 +236,68 @@ fn two_devices_full_flow() {
     assert_eq!(status(), Status::CloudNewer);
     assert!(matches!(run(Trigger::PreLaunch), Outcome::Pulled { .. }));
     assert_eq!(read_save(&game_a2, "slot1.sav"), "v6");
+}
+
+/// The versions beside the history, oldest first.
+fn beside(ctx: &Ctx) -> Vec<String> {
+    ctx.cloud().unwrap().list_snapshots("test-game").unwrap().into_iter().filter(|s| s.side).map(|s| s.id).collect()
+}
+
+/// As if version `id` had been made `days` ago. What a device remembers of
+/// the line, and the line's index, would still say when it was.
+fn age(dev: &Device, id: &str, days: i64) {
+    const LINE: &str = "games/test-game/saves/main";
+    let ctx = Ctx::load().unwrap();
+    let files = ctx.cloud().unwrap().files();
+    let path = v2::manifest_path(LINE, id);
+    let mut m: Manifest = serde_json::from_slice(&files.read(&path).unwrap().unwrap()).unwrap();
+    m.created_at = Utc::now() - Duration::days(days);
+    files.write(&path, &serde_json::to_vec(&m).unwrap()).unwrap();
+    files.remove(&v2::index_path(LINE)).unwrap();
+    fs::remove_dir_all(dev.home.join("lines")).unwrap();
+}
+
+/// A conflict was left open for two days before the user picks the cloud's
+/// saves: the ones here are beside the history already, and two of the 30
+/// days that one stays are over. They are kept once more, for 30 days from
+/// now on.
+#[test]
+fn saves_put_aside_a_while_ago_are_kept_anew_when_given_up() {
+    let _home = HOME.lock().unwrap_or_else(PoisonError::into_inner);
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cloud = root.join("cloud");
+    fs::create_dir_all(&cloud).unwrap();
+    let (game_a, game_b) = (root.join("pc-a"), root.join("pc-b"));
+    let a = setup_device(root, "PC-A", &cloud, &game_a);
+    write_save(&game_a, "slot1.sav", "v1");
+    assert!(matches!(run(Trigger::AutoExit), Outcome::Uploaded { .. }));
+    let _b = setup_device(root, "PC-B", &cloud, &game_b);
+    assert!(matches!(run(Trigger::PreLaunch), Outcome::Pulled { .. }));
+    write_save(&game_b, "slot1.sav", "from-b");
+    let Outcome::Uploaded { id: of_b } = run(Trigger::AutoExit) else { panic!("B uploads") };
+
+    a.activate();
+    write_save(&game_a, "slot1.sav", "from-a");
+    assert!(matches!(run(Trigger::AutoExit), Outcome::Conflict { .. }));
+    let [before] = &beside(&Ctx::load().unwrap())[..] else { panic!("A's saves are put aside once") };
+    age(&a, before, 2);
+
+    let ctx = Ctx::load().unwrap();
+    let game = ctx.game("test-game").unwrap();
+    assert!(matches!(sync::sync(&ctx, &game, Resolution::UseCloud(None), Trigger::Manual).unwrap(), Outcome::Pulled { .. }));
+    assert_eq!(read_save(&game_a, "slot1.sav"), "from-b");
+    let list = ctx.cloud().unwrap().list_snapshots("test-game").unwrap();
+    let [old, new] = &beside(&ctx)[..] else { panic!("one from two days ago and one from now: {list:#?}") };
+    assert_eq!(old, before);
+    let new_one = list.iter().find(|s| &s.id == new).unwrap();
+    assert!(new_one.trigger == Trigger::PreRestore && Utc::now() - new_one.created_at < Duration::hours(1), "{new_one:#?}");
+
+    // Either can be restored.
+    for id in [old, new] {
+        sync::restore(&ctx, &game, id).unwrap();
+        assert_eq!(read_save(&game_a, "slot1.sav"), "from-a");
+        sync::restore(&ctx, &game, &of_b).unwrap();
+        assert_eq!(read_save(&game_a, "slot1.sav"), "from-b");
+    }
 }

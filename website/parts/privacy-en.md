@@ -87,7 +87,7 @@ The Baidu Netdisk entry in Ludonimbus's Settings explains both steps under "How 
 **Deleting data.**
 
 - Deleting a save from a game's Saves tab ("More → Delete") moves it to Recently deleted, where you can put it back for **30 days**; after that it is deleted for good. You can also delete it for good from Recently deleted yourself.
-- Automatic cleanup deletes older automatic history according to your retention settings. Backups, the newest save and the save each device last synced are never cleaned up automatically.
+- Automatic cleanup deletes older automatic history according to your retention settings. Backups, the newest save and the save each device last synced are never cleaned up automatically; a save you didn't choose, or one replaced by restoring, stays for at least 30 days.
 - To delete everything Ludonimbus stored in Baidu Netdisk, delete the folder 我的应用数据/Ludonimbus. Revoking access does not delete these files by itself.
 - All of these deletions happen only inside 我的应用数据/Ludonimbus.
 

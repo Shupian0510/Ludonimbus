@@ -7,8 +7,9 @@
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use ludonimbus_core::cloud::line::{self, LineCache, LineView};
 use ludonimbus_core::cloud::memory::Memory;
-use ludonimbus_core::cloud::retention::{plan, DeviceBase, Plan, Policy, Reason};
-use ludonimbus_core::cloud::v2::{self, FileRef, IndexEntry, Manifest, Pin};
+use ludonimbus_core::cloud::retention::{plan, put_aside_before, DeviceBase, Plan, Policy, Reason};
+use ludonimbus_core::cloud::store::Store;
+use ludonimbus_core::cloud::v2::{self, FileRef, IndexEntry, Manifest, Origin, Pin};
 use ludonimbus_core::config::Retention;
 use ludonimbus_core::vv::Vv;
 use serde_json::json;
@@ -25,7 +26,8 @@ fn id(n: u64) -> String {
     format!("01JTEST{n:019}")
 }
 
-/// The moment every plan here is made: 2026-11-26 22:00 UTC.
+/// The moment every plan here is made, unless it says otherwise:
+/// 2026-11-26 22:00 UTC.
 fn now() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 11, 26, 22, 0, 0).unwrap()
 }
@@ -33,6 +35,11 @@ fn now() -> DateTime<Utc> {
 /// `days` days and `hours` hours before [`now`].
 fn ago(days: i64, hours: i64) -> DateTime<Utc> {
     now() - Duration::days(days) - Duration::hours(hours)
+}
+
+/// Day `day` of a story told day by day, at `hour`.
+fn on(day: i64, hour: i64) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 8, 1, 0, 0, 0).unwrap() + Duration::days(day) + Duration::hours(hour)
 }
 
 fn on_the_side(trigger: &str) -> bool {
@@ -46,13 +53,18 @@ struct Line {
     next: u64,
     /// The vector of the newest snapshot of the history.
     last: Vv,
+    /// What the next snapshot goes on from: the one [`Line::add`] made last,
+    /// unless a test says otherwise.
+    parent: Option<String>,
+    /// What the next one restored is a copy of, when that isn't `parent`.
+    origin: Option<String>,
     /// The folder the 0.6 snapshots are in.
     legacy_dir: &'static str,
 }
 
 impl Line {
     fn new() -> Self {
-        Line { store: Memory::new(), next: 1, last: Vv::new(), legacy_dir: DIR }
+        Line { store: Memory::new(), next: 1, last: Vv::new(), parent: None, origin: None, legacy_dir: DIR }
     }
 
     /// A line whose 0.6 snapshots are still where 0.6 wrote them: the
@@ -66,12 +78,19 @@ impl Line {
     fn put(&mut self, device: &str, platform: &str, at: DateTime<Utc>, trigger: &str, vv: Vv) -> String {
         let n = self.next;
         self.next += 1;
+        // The program always says which one it restored.
+        let origin = match trigger {
+            "restore" => self.origin.take().or(self.parent.clone()),
+            _ => None,
+        };
         let m = Manifest {
             v: 2,
             id: id(n),
             game: "stardew-7k3f".into(),
             line: "main".into(),
             vv,
+            parent: self.parent.clone(),
+            origin: origin.map(|snapshot| Origin { snapshot, how: "restore".into(), ..Default::default() }),
             device_id: device.into(),
             device_name: device.to_uppercase(),
             platform: platform.into(),
@@ -91,7 +110,9 @@ impl Line {
     /// A snapshot made on `device` from the newest one.
     fn add(&mut self, device: &str, platform: &str, at: DateTime<Utc>, trigger: &str) -> String {
         self.last = Vv::next([&self.last], device, 0);
-        self.put(device, platform, at, trigger, self.last.clone())
+        let id = self.put(device, platform, at, trigger, self.last.clone());
+        self.parent = Some(id.clone());
+        id
     }
 
     /// A snapshot kept beside the history: the saves from before a restore,
@@ -145,17 +166,30 @@ impl Line {
             line::load_all(&self.store, &[DIR, self.legacy_dir], &mut cache).unwrap()
         }
     }
+
+    /// The clean-up at `at`: what the plan lets go is gone from the line.
+    fn clean(&self, policy: &Policy, at: DateTime<Utc>) -> Plan {
+        let p = decide_at(&self.view(), &[], policy, at);
+        for id in &p.delete {
+            self.store.remove(&v2::manifest_path(DIR, id)).unwrap();
+        }
+        p
+    }
 }
 
 fn base(device: &str, snapshot: &str, seen_at: DateTime<Utc>) -> DeviceBase {
     DeviceBase { device_id: device.into(), snapshot: snapshot.into(), seen_at }
 }
 
-/// The plan for `view`, after checking what holds for every plan: each
-/// snapshot is in exactly one of the two lists, and `delete` is oldest
-/// first.
 fn decide(view: &LineView, bases: &[DeviceBase], policy: &Policy) -> Plan {
-    let p = plan(view, bases, policy, now());
+    decide_at(view, bases, policy, now())
+}
+
+/// The plan for `view` at `at`, after checking what holds for every plan:
+/// each snapshot is in exactly one of the two lists, and `delete` is oldest
+/// first.
+fn decide_at(view: &LineView, bases: &[DeviceBase], policy: &Policy, at: DateTime<Utc>) -> Plan {
+    let p = plan(view, bases, policy, at);
 
     let all: BTreeSet<&str> = view.snapshots.iter().map(|s| s.id.as_str()).collect();
     let delete: BTreeSet<&str> = p.delete.iter().map(String::as_str).collect();
@@ -396,13 +430,149 @@ fn both_sides_of_a_fork_stay_until_it_is_settled() {
     assert_eq!(kept(&decide(&view, &[], &NO_AUTOMATIC)), BTreeSet::from([a_head.clone(), b_side.clone()]));
 
     // The user picks A's side. The new version contains both, and B's side
-    // is an automatic snapshot like any other again.
+    // stays for another 30 days, with the two that say it was given up.
     let settled = l.put("d-a", "steam", now(), "sync-now", Vv::next([&l.last, &b_vv], "d-a", 0));
     let view = l.view();
     assert_eq!(view.head().unwrap().id, settled);
     let p = decide(&view, &[], &Policy::default());
-    assert!(p.delete.contains(&b_side));
-    assert_eq!(kept(&decide(&view, &[], &NO_AUTOMATIC)), BTreeSet::from([settled]));
+    assert_eq!(why(&p, &b_side), [Reason::GivenUp]);
+    assert_eq!(kept(&decide(&view, &[], &NO_AUTOMATIC)), BTreeSet::from([settled.clone(), a_head, b_side.clone()]));
+    let later = |days| decide_at(&view, &[], &Policy::default(), now() + Duration::days(days));
+    assert_eq!(why(&later(29), &b_side), [Reason::GivenUp]);
+    // Then it is an automatic snapshot like any other again.
+    assert!(later(30).delete.contains(&b_side));
+    assert_eq!(kept(&decide_at(&view, &[], &NO_AUTOMATIC, now() + Duration::days(30))), BTreeSet::from([settled]));
+}
+
+/// Something the user does on day 10 of the story below. Returns the
+/// snapshot it gives up. Before it, the line is at the last session of day 9.
+type GivesUp = fn(&mut Line) -> String;
+
+/// Two devices played on from the same version; the user goes on with B's.
+fn picks_the_other_side(l: &mut Line) -> String {
+    let (common, common_vv) = (l.parent.clone(), l.last.clone());
+    let lost = l.add("d-a", "steam", on(10, 8), "auto-exit");
+    let lost_vv = l.last.clone();
+    (l.parent, l.last) = (common, common_vv);
+    l.add("d-b", "steam", on(10, 9), "auto-exit");
+    l.last.join(&lost_vv);
+    l.add("d-b", "steam", on(10, 10), "sync-now");
+    lost
+}
+
+fn restores_an_old_one(l: &mut Line) -> String {
+    let old = l.parent.clone();
+    let lost = l.add("d-a", "steam", on(10, 9), "auto-exit");
+    l.parent = old;
+    l.add("d-a", "steam", on(10, 10), "restore");
+    lost
+}
+
+/// B's progress took the place of the saves on A, which went beside the
+/// history; the user takes that back.
+fn undoes_a_choice(l: &mut Line) -> String {
+    let before = l.side("d-a", "steam", on(10, 8), "pre-restore");
+    let lost = l.add("d-b", "steam", on(10, 9), "auto-exit");
+    l.parent = Some(before);
+    l.add("d-a", "steam", on(10, 10), "restore");
+    lost
+}
+
+/// The Switch takes an old one back: what it went on from is the newest.
+fn takes_back_to_the_switch(l: &mut Line) -> String {
+    let old = l.parent.clone();
+    let lost = l.add("d-a", "steam", on(10, 9), "auto-exit");
+    l.origin = old;
+    l.add("d-c", "console:switch", on(10, 10), "restore");
+    lost
+}
+
+/// Saves of another line take the place of the newest here.
+fn copies_from_elsewhere(l: &mut Line) -> String {
+    let lost = l.add("d-a", "steam", on(10, 9), "auto-exit");
+    l.origin = Some(id(999_999));
+    l.add("d-a", "steam", on(10, 10), "restore");
+    lost
+}
+
+#[test]
+fn what_was_not_chosen_stays_30_days() {
+    let ways: [(&str, GivesUp); 5] = [
+        ("picks the other side", picks_the_other_side),
+        ("restores an old one", restores_an_old_one),
+        ("undoes a choice", undoes_a_choice),
+        ("takes an old one back to the Switch", takes_back_to_the_switch),
+        ("copies saves from elsewhere", copies_from_elsewhere),
+    ];
+    let as_few_as_can_be = Policy { keep_recent: 1, keep_daily_days: 0, device_days: 90 };
+    for (way, gives_up) in ways {
+        for policy in [Policy::default(), as_few_as_can_be] {
+            let mut l = Line::new();
+            let mut lost = String::new();
+            for day in 0..=41 {
+                if day == 10 {
+                    lost = gives_up(&mut l);
+                    // Played on the same day: the one given up is not the
+                    // last of its day.
+                    l.add("d-a", "steam", on(day, 11), "auto-exit");
+                } else {
+                    for hour in [9, 12, 15, 18, 21] {
+                        l.add("d-a", "steam", on(day, hour), "auto-exit");
+                    }
+                }
+                let p = l.clean(&policy, on(day, 22));
+                let for_it = p.keep.values().filter(|why| why.contains(&Reason::GivenUp)).count();
+                match day {
+                    0..=9 => assert_eq!(for_it, 0, "{way}, {policy:?}: day {day}"),
+                    10..=39 => {
+                        assert!(p.keep.contains_key(&lost), "{way}, {policy:?}: gone on day {day}");
+                        assert!(for_it <= 3, "{way}, {policy:?}: {for_it} stay for it on day {day}");
+                    }
+                    _ => {}
+                }
+                if day == 39 {
+                    assert_eq!(why(&p, &lost), [Reason::GivenUp], "{way}, {policy:?}");
+                }
+            }
+            assert!(l.view().get(&lost).is_none(), "{way}, {policy:?}: still there on day 41");
+        }
+    }
+
+    // A conflict nobody settles: the device puts its saves aside after every
+    // session, and the last of them is enough.
+    let mut l = Line::new();
+    l.add("d-a", "steam", ago(4, 0), "auto-exit");
+    let of_b = Vv::next([&l.last], "d-b", 0);
+    l.put("d-b", "steam", ago(3, 12), "auto-exit", of_b);
+    let aside = [3, 2, 1].map(|day| l.side("d-a", "steam", ago(day, 0), "conflict-keep"));
+    let p = decide(&l.view(), &[], &Policy::default());
+    assert_eq!(aside.each_ref().map(|id| why(&p, id).contains(&Reason::GivenUp)), [false, false, true]);
+
+    // What was put aside a while ago doesn't do for saves given up now.
+    let mut l = Line::new();
+    let played = l.add("d-a", "steam", ago(2, 1), "auto-exit");
+    let before = l.side("d-a", "steam", ago(2, 0), "conflict-keep");
+    let just_now = l.side("d-a", "steam", now(), "conflict-keep");
+    let view = l.view();
+    let answer = |id: &str| put_aside_before(view.get(id).unwrap(), now());
+    assert_eq!((answer(&before), answer(&just_now), answer(&played)), (true, false, false));
+}
+
+#[test]
+fn what_was_only_played_on_was_not_given_up() {
+    let mut l = Line::new();
+    // Five sessions a day, each uploaded twice while it was played. Those
+    // are let go early: nothing left says the session before went on.
+    for day in 0..60 {
+        for hour in [1, 5, 9, 13, 17] {
+            l.add("d-a", "steam", on(day, hour), "playing");
+            l.add("d-a", "steam", on(day, hour + 1), "playing");
+            l.add("d-a", "steam", on(day, hour + 2), "auto-exit");
+        }
+        let p = l.clean(&Policy::default(), on(day, 22));
+        let given_up: Vec<&String> = p.keep.iter().filter(|(_, why)| why.contains(&Reason::GivenUp)).map(|(id, _)| id).collect();
+        assert!(given_up.is_empty(), "day {day}: {given_up:?}");
+    }
 }
 
 #[test]
@@ -565,7 +735,8 @@ fn snapshots_on_the_side_are_automatic_ones_and_manual_backups_stay() {
     assert_eq!(why(&p, &lost_conflict), [Reason::Recent]);
     assert_eq!(p.delete, [played, before_restore, restored]);
     assert_eq!(kept(&p), kept_by_0_6(&view, None, &Retention { keep_recent: 2, keep_daily_days: 0 }));
-    // Nothing keeps a snapshot just for being on the side.
+    // Nothing keeps a snapshot for being on the side once its 30 days are
+    // over.
     let p = decide(&view, &[], &NO_AUTOMATIC);
     assert_eq!(kept(&p), BTreeSet::from([manual.clone(), head]));
 
@@ -580,7 +751,7 @@ fn snapshots_on_the_side_are_automatic_ones_and_manual_backups_stay() {
     let before_restore = l.side("d-a", "steam", ago(10, 3), "pre-restore");
     let restored = l.add("d-a", "steam", ago(9, 0), "restore");
     let p = decide(&l.view(), &[], &Policy { keep_recent: 0, keep_daily_days: 30, device_days: 90 });
-    assert_eq!(why(&p, &before_restore), [Reason::Daily]);
+    assert_eq!(why(&p, &before_restore), [Reason::Daily, Reason::GivenUp]);
     assert_eq!(why(&p, &restored), [Reason::Head, Reason::PlatformLatest, Reason::Daily]);
     assert_eq!(p.delete, [played]);
 }
@@ -658,7 +829,7 @@ fn a_line_from_0_6_keeps_what_0_6_keeps() {
     assert_eq!(why(&p, &ids[80]), [Reason::Locked]);
     assert_eq!(why(&p, &ids[70]), [Reason::Locked]);
     assert!(why(&p, &ids[60]).is_empty());
-    assert_eq!(why(&p, &ids[3]), [Reason::Recent, Reason::Daily]);
+    assert_eq!(why(&p, &ids[3]), [Reason::Recent, Reason::Daily, Reason::GivenUp]);
     assert_eq!(why(&p, &ids[0]), [Reason::Head, Reason::PlatformLatest, Reason::DeviceBase, Reason::Recent, Reason::Daily]);
     // The last 30 days and the three the user asked for.
     assert_eq!(p.keep.len(), 33);

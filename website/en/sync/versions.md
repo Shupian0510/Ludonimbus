@@ -55,9 +55,12 @@ Automatic history is cleaned up by Settings → "General & sync" → "Automatic 
 
 - the last **20** stay;
 - plus one a day for **30** days;
+- a save you didn't choose, or one replaced by restoring, stays for at least **30** days from then on, whatever the first two numbers say;
 - backups stay for good. The newest save, the newest of each platform and the save each device last synced are never cleaned up either.
 
-Both numbers can be changed, see [Settings reference](../reference/settings.md).
+The first two numbers can be changed, see [Settings reference](../reference/settings.md).
+
+The 30 days for a save you didn't choose or replaced count once all your devices have 1.2.0: a device still on 1.1.1 cleans up by the old rules.
 
 ## Deleting and Recently deleted
 
