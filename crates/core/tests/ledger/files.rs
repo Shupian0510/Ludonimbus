@@ -5,7 +5,7 @@
 use ludonimbus_core::moment::{self, What};
 use rusqlite::ffi;
 use std::cell::{Cell, RefCell};
-use std::ffi::{c_char, c_int, c_void, CStr, OsStr};
+use std::ffi::{c_char, c_int, c_void, CStr};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::ptr;
@@ -26,14 +26,16 @@ pub enum Change<'a> {
         names: bool,
     },
     Remove,
-    /// The program does it itself: with its files in the queue, or with the
+    /// The program does it itself: with the file that it tries locks on, or the
     /// copy of a broken database.
     Own(What),
 }
 
 impl Change<'_> {
+    /// Not only what makes a file longer: some systems find out that the disk is
+    /// full when they flush it.
     pub fn needs_room(&self) -> bool {
-        matches!(self, Change::Make | Change::Write { grows: true, .. } | Change::Own(What::Write))
+        matches!(self, Change::Make | Change::Write { grows: true, .. } | Change::Size(_) | Change::Flush { .. } | Change::Own(What::Write))
     }
 }
 
@@ -63,7 +65,6 @@ thread_local! {
     static EACH: RefCell<Option<Each>> = const { RefCell::new(None) };
     /// What the system would have said, for SQLite to ask.
     static SAYS: Cell<i32> = const { Cell::new(0) };
-    static LOCKS: Cell<bool> = const { Cell::new(true) };
     static UNREADABLE: Cell<Unreadable> = const { Cell::new(Unreadable { from: 0, code: 0, times: 0, whole: true }) };
 }
 
@@ -79,20 +80,16 @@ pub struct Unreadable {
     pub whole: bool,
 }
 
-/// Runs `f`, and shows `each` the changes that this thread makes. `locks`:
-/// whether the system has any.
-pub fn watch<T>(locks: bool, each: impl FnMut(&Path, Change) -> Result<(), No> + 'static, f: impl FnOnce() -> T) -> T {
+/// Runs `f`, and shows `each` the changes that this thread makes.
+pub fn watch<T>(each: impl FnMut(&Path, Change) -> Result<(), No> + 'static, f: impl FnOnce() -> T) -> T {
     install();
     EACH.set(Some(Box::new(each)));
-    LOCKS.set(locks);
-    let own = move |what, path: &Path| match what {
-        What::Lock if !locks && path.extension() == Some(OsStr::new("guard")) => Err(no_such_locks()),
+    let own = |what, path: &Path| match what {
         What::Lock | What::Read => Ok(()),
         _ => before(path, Change::Own(what)).map_err(io::Error::from),
     };
     let done = moment::watch(own, f);
     EACH.set(None);
-    LOCKS.set(true);
     done
 }
 
@@ -116,11 +113,6 @@ pub fn unreadable<T>(what: Unreadable, f: impl FnOnce() -> T) -> T {
     done
 }
 
-/// "Not supported", as the system says it.
-pub fn no_such_locks() -> io::Error {
-    io::Error::from_raw_os_error(if cfg!(windows) { 50 } else { 95 })
-}
-
 fn before(path: &Path, change: Change) -> Result<(), No> {
     let done = EACH.with_borrow_mut(|each| each.as_mut().map_or(Ok(()), |each| each(path, change)));
     SAYS.set(done.err().map_or(0, |no| io::Error::from(no).raw_os_error().unwrap()));
@@ -135,8 +127,6 @@ struct Open {
     /// A journal that SQLite may just have made: it flushes the folder with
     /// it, the first time.
     names: bool,
-    /// It asks the system for locks.
-    locks: bool,
 }
 
 /// The function of the system for this open file, called.
@@ -192,10 +182,6 @@ unsafe extern "C" fn size(file: *mut ffi::sqlite3_file, to: *mut i64) -> c_int {
     system!(file, xFileSize, to)
 }
 unsafe extern "C" fn lock(file: *mut ffi::sqlite3_file, how: c_int) -> c_int {
-    if (*file.cast::<Open>()).locks && !LOCKS.get() {
-        SAYS.set(no_such_locks().raw_os_error().unwrap());
-        return ffi::SQLITE_IOERR_LOCK;
-    }
     system!(file, xLock, how)
 }
 unsafe extern "C" fn unlock(file: *mut ffi::sqlite3_file, how: c_int) -> c_int {
@@ -255,8 +241,7 @@ unsafe extern "C" fn open(vfs: *mut ffi::sqlite3_vfs, name: ffi::sqlite3_filenam
     let done = (*system_of(vfs)).xOpen.unwrap()(system_of(vfs), name, systems, flags, says);
     if !(*systems).pMethods.is_null() {
         let names = flags & ffi::SQLITE_OPEN_CREATE != 0 && flags & ffi::SQLITE_OPEN_MAIN_JOURNAL != 0;
-        let locks = CStr::from_ptr((*vfs).zName) == WATCHED;
-        file.cast::<Open>().write(Open { base: ffi::sqlite3_file { pMethods: &METHODS }, path: Box::into_raw(Box::new(path)), names, locks });
+        file.cast::<Open>().write(Open { base: ffi::sqlite3_file { pMethods: &METHODS }, path: Box::into_raw(Box::new(path)), names });
     }
     done
 }
@@ -273,35 +258,26 @@ unsafe extern "C" fn last_error(vfs: *mut ffi::sqlite3_vfs, n: c_int, to: *mut c
     }
 }
 
-/// The one in front of the system's usual one.
-const WATCHED: &CStr = c"watched";
-
-/// In front of the usual ones, and of those that lock nothing.
+/// Puts ours in front of the system's.
 fn install() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         // SAFETY: as SQLite describes it for its VFS. Nothing here is ever freed.
         unsafe {
             assert_eq!(ffi::sqlite3_initialize(), ffi::SQLITE_OK);
-            let without_locks = if cfg!(windows) { c"win32-none" } else { c"unix-none" };
-            let usual = ffi::sqlite3_vfs_find(ptr::null());
-            let none = ffi::sqlite3_vfs_find(without_locks.as_ptr());
-            assert!(!usual.is_null() && !none.is_null());
-            // Its name is asked for.
-            assert_eq!(ffi::sqlite3_vfs_unregister(none), ffi::SQLITE_OK);
-            for (systems, name, usual) in [(none, without_locks, 0), (usual, WATCHED, 1)] {
-                let ours = ffi::sqlite3_vfs {
-                    szOsFile: (*systems).szOsFile + size_of::<Open>() as c_int,
-                    pNext: ptr::null_mut(),
-                    zName: name.as_ptr(),
-                    pAppData: systems.cast(),
-                    xOpen: Some(open),
-                    xDelete: Some(delete),
-                    xGetLastError: Some(last_error),
-                    ..*systems
-                };
-                assert_eq!(ffi::sqlite3_vfs_register(Box::leak(Box::new(ours)), usual), ffi::SQLITE_OK);
-            }
+            let systems = ffi::sqlite3_vfs_find(ptr::null());
+            assert!(!systems.is_null());
+            let ours = ffi::sqlite3_vfs {
+                szOsFile: (*systems).szOsFile + size_of::<Open>() as c_int,
+                pNext: ptr::null_mut(),
+                zName: c"watched".as_ptr(),
+                pAppData: systems.cast(),
+                xOpen: Some(open),
+                xDelete: Some(delete),
+                xGetLastError: Some(last_error),
+                ..*systems
+            };
+            assert_eq!(ffi::sqlite3_vfs_register(Box::leak(Box::new(ours)), 1), ffi::SQLITE_OK);
         }
     });
 }

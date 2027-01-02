@@ -1,14 +1,15 @@
-//! The database: one file, one table, one row per game. Opened for one thing
-//! at a time and closed again.
+//! The database: one file, one table, one row per game and one of this
+//! device's own. Opened for one thing at a time and closed again.
 
-use super::queue::{No, Patience, Turn, PATIENCE};
-use super::{Row, Trouble};
+use super::{Book, Trouble};
+use crate::logger;
 use crate::moment::{self, What};
 use rusqlite::config::DbConfig;
 use rusqlite::{ffi, params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::{Once, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 /// SQLite keeps a journal next to it while it writes, `sync.db-journal`: what
@@ -18,20 +19,26 @@ const FILE: &str = "sync.db";
 /// Says in the file's header that it is this one: "LDNB".
 const APP: i32 = 0x4C44_4E42;
 
-/// How the table is laid out. A row's own content says which version it has.
-const FORMAT: i32 = 1;
+/// Says there how the table is laid out. Another layout gets another file (see
+/// the module's own rules). A row's own content says which version it has.
+const FORMAT: i32 = 0x0001_0001;
 
 /// SQLite has no checksum for what is in a row, so each has one here: `sum`.
 const TABLE: &str = "CREATE TABLE game(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, rev INTEGER NOT NULL, record TEXT NOT NULL, sum BLOB NOT NULL) STRICT";
 
-/// What opens a file without locks of SQLite's own.
-const NO_LOCKS: &str = if cfg!(windows) { "win32-none" } else { "unix-none" };
+/// The row with this name isn't a game's but this device's own. Every write
+/// changes it, so its number is that of the last one.
+const OWN: &str = "";
 
-/// The format as it is in the header: twice, so that a single wrong bit
-/// doesn't look like a newer version.
-fn stamp(format: i32) -> i32 {
-    format << 16 | format
-}
+/// How long others are waited for. After that they are busy, and nothing is
+/// broken.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Held by every thread of this program that has the database open with SQLite,
+/// together, and alone by one that opens the file in another way: on Linux,
+/// closing it then would let go of the locks that the others have on it
+/// (<https://sqlite.org/howtocorrupt.html>, 2.2).
+static OPEN: RwLock<()> = RwLock::new(());
 
 pub(super) fn path(dir: &Path) -> PathBuf {
     dir.join(FILE)
@@ -49,42 +56,32 @@ impl From<rusqlite::Error> for Fault {
     }
 }
 
-pub(super) fn broken(what: impl Into<String>) -> Fault {
-    Fault::Is(Trouble::Broken(what.into()))
-}
-
-impl From<No> for Trouble {
-    fn from(no: No) -> Trouble {
-        match no {
-            No::Busy => Trouble::Busy,
-            No::Unseen { file, computer, pid, since } => {
-                let since = since.map_or(String::new(), |at| chrono::DateTime::<chrono::Local>::from(at).format("%Y-%m-%d %H:%M:%S").to_string());
-                let why = crate::tr!(
-                    "{since}，「{computer}」上的一个程序（进程 {pid}）占用了它，从这里看不出那个程序还在不在运行。如果早就不在了，请先关掉每一个 Ludonimbus，再删除这个文件",
-                    "a program on {computer} (process {pid}) took it at {since}, and one can't tell from here whether it is still running. If it is long gone, close every Ludonimbus and then delete this file"
-                );
-                Trouble::Unreadable { file, why }
-            }
-            No::Trouble(file, e) => Trouble::of(&file, &e),
-        }
+impl From<Trouble> for Fault {
+    fn from(trouble: Trouble) -> Fault {
+        Fault::Is(trouble)
     }
 }
 
-/// This program's turn with the database.
+fn broken(what: impl Into<String>) -> Fault {
+    Fault::Is(Trouble::Broken(what.into()))
+}
+
+/// The data folder, and until when this program waits for others.
 pub(super) struct Desk {
     dir: PathBuf,
-    turn: Turn,
+    until: Instant,
 }
 
 impl Desk {
-    pub fn take(dir: &Path, writes: bool) -> Result<Desk, Trouble> {
-        // Tests end programs all the time. To go past what they leave too early does no harm, it only takes longer then.
-        let hasty = Patience { unsaid: Duration::from_millis(20), ..PATIENCE };
-        let turn = Turn::take(dir, if crate::paths::is_test_program() { hasty } else { PATIENCE })?;
-        match turn.can_write() || !writes {
-            true => Ok(Desk { dir: dir.to_path_buf(), turn }),
-            false => Err(Trouble::Full),
+    pub fn at(dir: PathBuf) -> Result<Desk, Trouble> {
+        // What is wrong with the folder shows when the database is opened.
+        let _ = std::fs::create_dir_all(&dir);
+        if let Some(says) = no_locks(&dir) {
+            static ONCE: Once = Once::new();
+            ONCE.call_once(|| logger::log("sync", format!("there are no locks in the data folder ({says}): the sync records are in state.json alone")));
+            return Err(Trouble::NoLocks);
         }
+        Ok(Desk { dir, until: Instant::now() + PATIENCE })
     }
 
     pub fn file(&self) -> PathBuf {
@@ -98,7 +95,7 @@ impl Desk {
         match moment::before(What::Read, &file).and_then(|()| std::fs::metadata(&file)) {
             Ok(_) => {}
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(Trouble::of(&file, &e)),
+            Err(e) => return Err(Trouble::unreadable(&file, e)),
         }
         self.with(OpenFlags::empty(), |db| {
             let all = db.transaction()?;
@@ -112,8 +109,6 @@ impl Desk {
         let file = self.file();
         moment::before(What::Write, &file).map_err(|e| Trouble::of(&file, &e))?;
         self.with(OpenFlags::SQLITE_OPEN_CREATE, |db| {
-            // Before anything is set: one that a newer version has made stays as it is.
-            is_laid_out(db)?;
             safely(db)?;
             let all = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if !is_laid_out(&all)? {
@@ -128,13 +123,15 @@ impl Desk {
     /// Opens the database for `f`, whatever is in it, and closes it.
     pub fn with<T>(&self, more: OpenFlags, f: impl FnOnce(&mut Connection) -> Result<T, Fault>) -> Result<T, Trouble> {
         let file = self.file();
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX | more;
-        let opened = match self.turn.no_locks {
-            true => Connection::open_with_flags_and_vfs(&file, flags, NO_LOCKS),
-            false => Connection::open_with_flags(&file, flags),
+        let open = OPEN.read().unwrap_or_else(PoisonError::into_inner);
+        let mut db = match Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX | more) {
+            Ok(db) => db,
+            Err(e) => {
+                drop(open);
+                return Err(self.why_not_opened(more, e));
+            }
         };
-        let mut db = opened.map_err(|e| self.why_not_opened(more, e))?;
-        let done = set_up(&db, self.turn.until).map_err(Fault::from).and_then(|()| f(&mut db));
+        let done = set_up(&db, self.until).map_err(Fault::from).and_then(|()| f(&mut db));
         done.map_err(|fault| match fault {
             Fault::Is(trouble) => trouble,
             // SAFETY: the connection is open, and only a number is asked for.
@@ -142,21 +139,26 @@ impl Desk {
         })
     }
 
-    /// SQLite only says that it can't. This program has no connection open, so
-    /// it may ask the system itself (see the module's own rules).
+    /// SQLite only says that it can't. So the system is asked itself.
     fn why_not_opened(&self, more: OpenFlags, e: rusqlite::Error) -> Trouble {
         let file = self.file();
         let mut how = std::fs::OpenOptions::new();
         how.read(true).write(true).create(more.contains(OpenFlags::SQLITE_OPEN_CREATE)).truncate(false);
+        let _alone = OPEN.write().unwrap_or_else(PoisonError::into_inner);
         match moment::before(What::Write, &file).and_then(|()| how.open(&file)) {
             Ok(_) => of_sqlite(&file, &e, 0),
             Err(says) => Trouble::of(&file, &says),
         }
     }
+
+    /// All that is in the file, whatever it is.
+    pub fn whole(&self) -> Result<Vec<u8>, Trouble> {
+        let _alone = OPEN.write().unwrap_or_else(PoisonError::into_inner);
+        moment::read(self.file()).map_err(|e| Trouble::unreadable(&self.file(), e))
+    }
 }
 
 fn set_up(db: &Connection, until: Instant) -> rusqlite::Result<()> {
-    // Only for somebody who goes past the queue: another program of the user's, say.
     db.busy_timeout(until.saturating_duration_since(Instant::now()))?;
     // As SQLite advises for a file that something may have changed: <https://sqlite.org/security.html>.
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
@@ -176,36 +178,51 @@ pub(super) fn safely(db: &Connection) -> rusqlite::Result<()> {
     }
 }
 
-/// Makes the table, in a database with nothing in it.
-pub(super) fn lay_out(db: &Connection) -> rusqlite::Result<()> {
-    db.execute_batch(&format!("{TABLE}; PRAGMA application_id={APP}; PRAGMA user_version={}", stamp(FORMAT)))
+/// Makes the table, in a database with nothing in it. The device's own row is
+/// always there, and says at first that nobody has written yet.
+pub(super) fn lay_out(db: &Connection) -> Result<(), Fault> {
+    db.execute_batch(&format!("{TABLE}; PRAGMA application_id={APP}; PRAGMA user_version={FORMAT}"))?;
+    put(db, OWN, 0, "", false)
 }
 
 /// Whether the table is there. `false`: the file has nothing in it. It has
 /// just been made, or its program was ended while it did that.
 fn is_laid_out(db: &Connection) -> Result<bool, Fault> {
     let number = |name| db.pragma_query_value(None, name, |r| r.get::<_, i32>(0));
-    // These two come first: SQLite can read them whatever else a newer version may have put there.
     match (number("application_id")?, number("user_version")?) {
-        (APP, version) if version == stamp(FORMAT) => Ok(true),
-        (APP, version) if version >> 16 > FORMAT && version == stamp(version >> 16) => Err(Fault::Is(Trouble::Newer)),
+        (APP, FORMAT) => Ok(true),
         // It has its first page as soon as somebody begins to write.
         (0, 0) if number("page_count")? <= 1 && number("schema_version")? == 0 => Ok(false),
-        (app, version) => Err(broken(format!("the header says {app:x}, {version:x}"))),
+        (app, format) => Err(broken(format!("the header says {app:x}, {format:x}"))),
     }
 }
 
 /// All that anything here can stumble over: the pages, those that are free
 /// too, the index, and every row. Else one is told that it is broken when it
-/// writes, and that nothing is wrong when it wants to mend it.
+/// writes, and that nothing is wrong when it is to be made anew.
 pub(super) fn check(db: &Connection) -> Result<(), Fault> {
     // First, as the other one calls it damage too when the disk doesn't answer.
-    every_row(db)?;
+    book(db)?;
     let said: String = db.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
     match said.as_str() {
         "ok" => Ok(()),
         _ => Err(broken(said)),
     }
+}
+
+/// A game's record, or what this device says of itself.
+pub(super) struct Row {
+    /// The number of the write that it is from.
+    pub rev: u64,
+    pub record: String,
+}
+
+pub(super) fn own(db: &Connection) -> Result<Row, Fault> {
+    row(db, OWN)?.ok_or_else(own_is_gone)
+}
+
+fn own_is_gone() -> Fault {
+    broken("the device's own row isn't there")
 }
 
 pub(super) fn row(db: &Connection, key: &str) -> Result<Option<Row>, Fault> {
@@ -222,28 +239,14 @@ pub(super) fn row(db: &Connection, key: &str) -> Result<Option<Row>, Fault> {
     sound(key, row).map(Some)
 }
 
-/// Every row of the table. An `ORDER BY` may follow.
-pub(super) const ROWS: &str = "SELECT rev, record, sum, key FROM game NOT INDEXED";
-
-pub(super) fn every_row(db: &Connection) -> Result<BTreeMap<String, Row>, Fault> {
-    every(db, ROWS, |row| {
-        let key: String = row.get(3)?;
-        sound(&key, row).map(|row| (key, row))
-    })
-}
-
-/// Only the numbers. Whether they are right isn't looked at.
-pub(super) fn every_rev(db: &Connection) -> Result<BTreeMap<String, u64>, Fault> {
-    every(db, "SELECT key, rev FROM game NOT INDEXED", |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))
-}
-
-fn every<T>(db: &Connection, select: &str, of: impl Fn(&rusqlite::Row) -> Result<(String, T), Fault>) -> Result<BTreeMap<String, T>, Fault> {
-    let mut found = db.prepare(select)?;
+/// Every row of the table.
+pub(super) fn book(db: &Connection) -> Result<Book, Fault> {
+    let mut found = db.prepare("SELECT rev, record, sum, key FROM game NOT INDEXED")?;
     let mut rows = found.query([])?;
     let mut all = BTreeMap::new();
     while let Some(row) = rows.next()? {
-        let (key, row) = of(row)?;
-        if all.insert(key.clone(), row).is_some() {
+        let key: String = row.get(3)?;
+        if all.insert(key.clone(), sound(&key, row)?).is_some() {
             return Err(broken(format!("{key} is there twice")));
         }
     }
@@ -255,15 +258,16 @@ fn every<T>(db: &Connection, select: &str, of: impl Fn(&rusqlite::Row) -> Result
             return Err(broken(format!("the index lacks {key}")));
         }
     }
-    match keys.next()? {
-        None => Ok(all),
-        Some(row) => Err(broken(format!("the table lacks {}", row.get::<_, String>(0)?))),
+    if let Some(row) = keys.next()? {
+        return Err(broken(format!("the table lacks {}", row.get::<_, String>(0)?)));
     }
+    let own = all.remove(OWN).ok_or_else(own_is_gone)?;
+    Ok(Book { last: own.rev, device: own.record, games: all.into_iter().map(|(key, row)| (key, row.record)).collect() })
 }
 
 /// What begins with `rev, record, sum`, when these belong together and to this
 /// game.
-pub(super) fn sound(key: &str, row: &rusqlite::Row) -> Result<Row, Fault> {
+fn sound(key: &str, row: &rusqlite::Row) -> Result<Row, Fault> {
     let (rev, record, sum): (i64, String, Vec<u8>) = (row.get(0)?, row.get(1)?, row.get(2)?);
     match sum == checksum(key, rev, &record) {
         true => Ok(Row { rev: rev as u64, record }),
@@ -271,17 +275,33 @@ pub(super) fn sound(key: &str, row: &rusqlite::Row) -> Result<Row, Fault> {
     }
 }
 
-/// Puts a row in, in place of the one that is there.
-pub(super) fn put(db: &Connection, key: &str, row: &Row, there: bool) -> Result<(), Fault> {
-    let rev = row.rev as i64;
-    let done = db.execute(
-        match there {
-            true => "UPDATE game SET rev=?2, record=?3, sum=?4 WHERE key=?1",
-            false => "INSERT INTO game(key, rev, record, sum) VALUES(?1, ?2, ?3, ?4)",
-        },
-        params![key, rev, row.record, checksum(key, rev, &row.record)],
-    )?;
-    match done {
+/// Writes the records of these games, or takes out their rows, and what the
+/// device says of itself.
+pub(super) fn enter<'a>(db: &Connection, rev: u64, device: &str, games: impl Iterator<Item = (&'a String, Option<&'a String>)>) -> Result<(), Fault> {
+    for (key, record) in games {
+        debug_assert!(key != OWN, "a game without a name");
+        let there = row(db, key)?.is_some();
+        match record {
+            Some(record) => put(db, key, rev, record, there)?,
+            None if there => one_row(key, db.execute("DELETE FROM game WHERE key=?1", [key])?)?,
+            None => {}
+        }
+    }
+    put(db, OWN, rev, device, true)
+}
+
+/// Puts a row in, or in place of the one that is there.
+fn put(db: &Connection, key: &str, rev: u64, record: &str, there: bool) -> Result<(), Fault> {
+    let rev = rev as i64;
+    let sql = match there {
+        true => "UPDATE game SET rev=?2, record=?3, sum=?4 WHERE key=?1",
+        false => "INSERT INTO game(key, rev, record, sum) VALUES(?1, ?2, ?3, ?4)",
+    };
+    one_row(key, db.execute(sql, params![key, rev, record, checksum(key, rev, record)])?)
+}
+
+fn one_row(key: &str, changed: usize) -> Result<(), Fault> {
+    match changed {
         1 => Ok(()),
         n => Err(broken(format!("{n} rows of {key}"))),
     }
@@ -299,15 +319,22 @@ fn checksum(key: &str, rev: i64, record: &str) -> [u8; 16] {
 ///
 /// Only content that can't be right counts as broken. On Linux a disk that
 /// fails to read is among that (SQLite says "malformed" about `EIO`): nothing
-/// is mended before the whole file could be read once more ([`super::mend`]).
+/// is made anew before the whole file could be read once more
+/// ([`super::start_over`]).
+///
+/// And the disk counts as full only when the change is surely not there: SQLite
+/// says so itself about what it writes, and all of that comes before the change
+/// counts. What it flushes or cuts off can come after that, and when there is no
+/// room for it, nobody knows.
 fn of_sqlite(file: &Path, e: &rusqlite::Error, system: i32) -> Trouble {
     use rusqlite::Error::{FromSqlConversionFailure, IntegralValueOutOfRange, InvalidColumnType, SqlInputError, SqliteFailure, Utf8Error};
     let code = match e {
         SqliteFailure(failure, _) | SqlInputError { error: failure, .. } => failure.extended_code.get(),
         // Not what was written there.
         FromSqlConversionFailure(..) | IntegralValueOutOfRange(..) | InvalidColumnType(..) | Utf8Error(..) => return Trouble::Broken(e.to_string()),
-        _ => return Trouble::Unreadable { file: file.to_path_buf(), why: e.to_string() },
+        _ => return Trouble::unreadable(file, e),
     };
+    let says = io::Error::from_raw_os_error(system);
     match code & 0xff {
         ffi::SQLITE_BUSY | ffi::SQLITE_LOCKED => Trouble::Busy,
         ffi::SQLITE_FULL => Trouble::Full,
@@ -320,91 +347,142 @@ fn of_sqlite(file: &Path, e: &rusqlite::Error, system: i32) -> Trouble {
         | ffi::SQLITE_MISMATCH
         | ffi::SQLITE_CONSTRAINT
         | ffi::SQLITE_TOOBIG => Trouble::Broken(e.to_string()),
-        ffi::SQLITE_IOERR | ffi::SQLITE_CANTOPEN if system != 0 => Trouble::of(file, &io::Error::from_raw_os_error(system)),
-        _ => Trouble::Unreadable { file: file.to_path_buf(), why: e.to_string() },
+        ffi::SQLITE_CANTOPEN if system != 0 => Trouble::of(file, &says),
+        ffi::SQLITE_IOERR if system != 0 => Trouble::unreadable(file, says),
+        _ => Trouble::unreadable(file, e),
+    }
+}
+
+/// What the system says where it has no locks of the kind that SQLite uses.
+/// `None`: it has, or this doesn't tell.
+///
+/// SQLite can't be asked: about some of these answers it says that the file is
+/// busy, as if another program had it (`sqliteErrorFromPosixError` about
+/// `ENOLCK`, `winLock` about nearly all). And they aren't tried on the database:
+/// letting go of one there would let go of SQLite's own (see [`OPEN`]). Nobody
+/// ever removes the file that is there for it.
+fn no_locks(dir: &Path) -> Option<io::Error> {
+    let at = dir.join("sync.locks");
+    let open = || std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&at);
+    let file = moment::before(What::Write, &at).and_then(|()| open()).ok()?;
+    let tried = moment::before(What::Lock, &at).and_then(|()| system::try_sqlites_lock(&file));
+    // Anything else, "no permission" and "too many open files" above all, says nothing about that.
+    tried.err().filter(|e| e.raw_os_error().is_some_and(|code| system::NO_SUCH_LOCKS.contains(&code)))
+}
+
+#[cfg(unix)]
+mod system {
+    use std::fs::File;
+    use std::io;
+    use std::os::fd::AsRawFd;
+
+    pub const NO_SUCH_LOCKS: [i32; 4] = [libc::ENOLCK, libc::ENOSYS, libc::EOPNOTSUPP, libc::EINVAL];
+
+    /// Takes a lock of the kind that SQLite uses, and lets go of it again. It
+    /// is another kind than `File::try_lock` has (`fcntl`, not `flock`), and a
+    /// place can have one without the other.
+    pub fn try_sqlites_lock(file: &File) -> io::Result<()> {
+        let set = |kind| {
+            // SAFETY: plain numbers, zero is a valid value of each.
+            let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+            lock.l_type = kind;
+            lock.l_len = 1;
+            // SAFETY: the file is open, and `lock` lives as long as the call.
+            match unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &lock) } {
+                0 => Ok(()),
+                _ => Err(io::Error::last_os_error()),
+            }
+        };
+        set(libc::F_WRLCK as _)?;
+        set(libc::F_UNLCK as _)
+    }
+}
+
+#[cfg(windows)]
+mod system {
+    use std::fs::{File, TryLockError};
+    use std::io;
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED};
+
+    pub const NO_SUCH_LOCKS: [i32; 2] = [ERROR_INVALID_FUNCTION as i32, ERROR_NOT_SUPPORTED as i32];
+
+    /// Takes a lock of the kind that SQLite uses, and lets go of it again. It is
+    /// the one that `File::try_lock` has, too.
+    pub fn try_sqlites_lock(file: &File) -> io::Result<()> {
+        match file.try_lock_shared() {
+            Ok(()) => file.unlock(),
+            Err(TryLockError::WouldBlock) => Ok(()),
+            Err(TryLockError::Error(e)) => Err(e),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rusqlite::types::Type;
-    use rusqlite::Error;
-
-    #[derive(Debug, PartialEq)]
-    enum Means {
-        Busy,
-        Full,
-        Broken,
-        Unreadable,
-    }
-
-    fn means(e: &Error, system: i32) -> Means {
-        match of_sqlite(Path::new("sync.db"), e, system) {
-            Trouble::Busy => Means::Busy,
-            Trouble::Full => Means::Full,
-            Trouble::Broken(_) => Means::Broken,
-            Trouble::Unreadable { file, why } if file == Path::new("sync.db") && !why.is_empty() => Means::Unreadable,
-            other => panic!("{other:?}"),
-        }
-    }
+    use crate::ledger::{book, change, one, start_over};
+    use crate::paths::with_data_dir;
+    use std::io::Write;
 
     #[test]
-    fn only_content_that_cannot_be_right_is_broken() {
-        #[cfg(not(windows))]
-        let [not_allowed, disk_fails, no_room] = [libc::EACCES, libc::EIO, libc::ENOSPC];
-        #[cfg(windows)]
-        let [not_allowed, disk_fails, no_room] = {
-            use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_CRC, ERROR_DISK_FULL};
-            [ERROR_ACCESS_DENIED, ERROR_CRC, ERROR_DISK_FULL].map(|code| code as i32)
+    fn only_some_answers_mean_that_there_are_no_locks() {
+        let (used, empty) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        // For computers of another kind. Not with `println!`: that would only show with `--nocapture`, and not in the log of the checks on GitHub.
+        let says = no_locks(used.path()).map_or("yes".into(), |says| format!("no ({says})"));
+        writeln!(io::stdout(), "locks of the system in {}: {says}", used.path().display()).unwrap();
+        let written = with_data_dir(used.path(), || change(0, "{}", &BTreeMap::new())).is_ok();
+        let all_say = |dir: &Path, asks: What, code: i32| {
+            let says = move |what, path: &Path| match what == asks && path.ends_with("sync.locks") {
+                true => Err(io::Error::from_raw_os_error(code)),
+                false => Ok(()),
+            };
+            let all = || {
+                let changed = change(0, "{}", &BTreeMap::from([("a".into(), Some("{}".into()))]));
+                [book().map(drop), one("a").map(drop), changed.map(drop), start_over(0, "{}", &BTreeMap::new()).map(drop)]
+            };
+            with_data_dir(dir, || moment::watch(says, all))
         };
-        let says = |code| Error::SqliteFailure(ffi::Error::new(code), None);
-        for (codes, system, expected) in [
-            (&[ffi::SQLITE_BUSY, ffi::SQLITE_BUSY_SNAPSHOT, ffi::SQLITE_LOCKED][..], 0, Means::Busy),
-            (&[ffi::SQLITE_FULL], 0, Means::Full),
-            (&[ffi::SQLITE_IOERR_WRITE, ffi::SQLITE_IOERR_FSYNC, ffi::SQLITE_CANTOPEN], no_room, Means::Full),
-            (&[ffi::SQLITE_CORRUPT, ffi::SQLITE_CORRUPT_INDEX, ffi::SQLITE_NOTADB, ffi::SQLITE_FORMAT, ffi::SQLITE_ERROR], 0, Means::Broken),
-            (&[ffi::SQLITE_MISMATCH, ffi::SQLITE_CONSTRAINT_UNIQUE, ffi::SQLITE_TOOBIG], 0, Means::Broken),
-            (&[ffi::SQLITE_IOERR_SHORT_READ], 0, Means::Broken),
-            (&[ffi::SQLITE_IOERR_READ, ffi::SQLITE_IOERR_WRITE, ffi::SQLITE_CANTOPEN], disk_fails, Means::Unreadable),
-            (&[ffi::SQLITE_IOERR_READ, ffi::SQLITE_CANTOPEN], not_allowed, Means::Unreadable),
-            (&[ffi::SQLITE_IOERR_READ, ffi::SQLITE_CANTOPEN, ffi::SQLITE_READONLY, ffi::SQLITE_PERM, ffi::SQLITE_NOMEM], 0, Means::Unreadable),
-            (&[ffi::SQLITE_MISUSE, ffi::SQLITE_AUTH, ffi::SQLITE_PROTOCOL, ffi::SQLITE_INTERRUPT], 0, Means::Unreadable),
-        ] {
-            for code in codes {
-                assert_eq!(means(&says(*code), system), expected, "{code}, {system}");
+        // "Invalid function" and "not supported"; "too many open files", "denied", "in use", "locked", "disk full".
+        #[cfg(windows)]
+        let (none, others) = ([1, 50], [4, 5, 32, 33, 112]);
+        #[cfg(unix)]
+        let (none, others) =
+            ([libc::ENOLCK, libc::ENOSYS, libc::EOPNOTSUPP, libc::EINVAL], [libc::EACCES, libc::EPERM, libc::EMFILE, libc::ENOSPC, libc::EIO, libc::EAGAIN]);
+        assert_eq!(none, system::NO_SUCH_LOCKS);
+
+        let now = || (std::fs::read(path(used.path())).ok(), path(empty.path()).exists());
+        let before = now();
+        for dir in [used.path(), empty.path()] {
+            for code in none {
+                assert_eq!(all_say(dir, What::Lock, code), [const { Err(Trouble::NoLocks) }; 4], "{code}");
             }
         }
-        // What it has read isn't what was written there; or this program has asked for the wrong thing.
-        let not_text = String::from_utf8(vec![0xff]).unwrap_err().utf8_error();
-        for e in [Error::InvalidColumnType(0, "rev".into(), Type::Text), Error::IntegralValueOutOfRange(0, -1), Error::Utf8Error(0, not_text)] {
-            assert_eq!(means(&e, 0), Means::Broken, "{e}");
+        assert!(now() == before && !before.1, "nothing is made or changed there");
+        // It is in the log, once.
+        let log = |dir: &Path| std::fs::read_to_string(dir.join("logs/sync.log")).unwrap_or_default();
+        assert_eq!((log(used.path()) + &log(empty.path())).matches("no locks").count(), 1);
+
+        for (asks, codes) in [(What::Lock, &others[..]), (What::Write, &[none[0], others[0]])] {
+            for code in codes {
+                let said = all_say(used.path(), asks, *code);
+                // Unless there are really none.
+                assert!(!said.contains(&Err(Trouble::NoLocks)) || asks == What::Write && !written, "{asks:?} {code}: {said:?}");
+            }
         }
-        assert_eq!(means(&Error::InvalidColumnIndex(9), 0), Means::Unreadable);
     }
 
     #[test]
-    fn a_row_takes_the_place_of_one_that_is_there() {
-        let db = Connection::open_in_memory().unwrap();
-        lay_out(&db).unwrap();
-        let row = Row { rev: 1, record: "one".into() };
-        assert!(matches!(put(&db, "a", &row, true), Err(Fault::Is(Trouble::Broken(_)))));
-        assert!(put(&db, "a", &row, false).is_ok());
-        assert!(matches!(put(&db, "a", &row, false), Err(Fault::Sqlite(_))));
-    }
-
-    #[test]
-    fn what_belongs_to_what_is_in_the_checksum() {
-        let number = |bytes| i64::from_le_bytes(bytes);
-        assert_ne!(checksum("a", number(*b"bcdefghi"), "j"), checksum("ab", number(*b"cdefghij"), ""));
-    }
-
-    #[test]
-    fn it_waits_for_sqlite_only_as_long_as_is_left() {
+    fn nobody_opens_it_in_another_way_while_a_thread_has_it_open() {
         let tmp = tempfile::tempdir().unwrap();
-        let Ok(mut desk) = Desk::take(tmp.path(), true) else { panic!() };
-        desk.turn.until = Instant::now() + Duration::from_secs(3);
-        let waits = desk.with(OpenFlags::SQLITE_OPEN_CREATE, |db| Ok(db.pragma_query_value(None, "busy_timeout", |r| r.get::<_, i64>(0))?));
-        assert!((1..=3000).contains(&waits.unwrap()));
+        let desk = Desk::at(tmp.path().to_path_buf()).unwrap_or_else(|e| panic!("{e:?}"));
+        std::thread::scope(|threads| {
+            let other = desk.with(OpenFlags::SQLITE_OPEN_CREATE, |_| {
+                let other = threads.spawn(|| desk.whole());
+                std::thread::sleep(Duration::from_millis(100));
+                assert!(!other.is_finished());
+                Ok(other)
+            });
+            assert!(other.unwrap_or_else(|e| panic!("{e:?}")).join().unwrap().is_ok());
+        });
     }
 }

@@ -136,29 +136,28 @@ fn noted<T>(events: &Rc<RefCell<Vec<Event>>>, ends: usize, does: impl FnOnce() -
             Change::Size(size) => Did::Size(size),
             Change::Flush { names } => Did::Flush { names },
             Change::Remove => Did::Remove,
-            // Its files in the queue have tests of their own; nobody reads the copy of a broken database.
+            // Nobody reads these: the file that it tries locks on, the copy of a broken database.
             Change::Own(_) => return Ok(()),
         };
         events.borrow_mut().push(Event::Change(path.file_name().unwrap().to_str().unwrap().into(), did));
         Ok(())
     };
-    files::watch(true, each, does)
+    files::watch(each, does)
 }
 
-/// One program mends it when it is broken, then one after the other writes;
-/// some are ended while they do. Says what has to be there from the beginning,
-/// and what happened.
-fn story(dir: &Path, rng: &mut StdRng, known: Option<&BTreeMap<String, u64>>, writes: usize) -> (Numbers, Vec<Event>) {
+/// One program makes it anew when it is broken, then one after the other
+/// writes; some are ended while they do. Says what has to be there from the
+/// beginning, and what happened.
+fn story(dir: &Path, rng: &mut StdRng, broken: Option<&Book>, writes: usize) -> (Numbers, Vec<Event>) {
     let events = Rc::new(RefCell::new(Vec::new()));
     let may = |may: &[Numbers]| events.borrow_mut().push(Event::May(may.to_vec()));
     std::env::set_var("LUDONIMBUS_HOME", dir);
-    let first = known.map_or(Numbers::new(), |known| noted(&events, usize::MAX, || mended(known)).unwrap());
+    let first = broken.map_or(Numbers::new(), |with| noted(&events, usize::MAX, || starts_over(with)).unwrap());
     may(std::slice::from_ref(&first));
     for _ in 0..writes {
-        let there = numbers(&noted(&events, usize::MAX, ledger::read_all).unwrap());
+        let there = noted(&events, usize::MAX, there).unwrap();
         let key = key(rng.gen_range(0..8));
-        let mut then = there.clone();
-        *then.entry(key.clone()).or_default() += 1;
+        let then = with_next(&there, &key);
         may(&[there, then.clone()]);
         let ends = if rng.gen_bool(0.3) { rng.gen_range(1..40) } else { usize::MAX };
         if noted(&events, ends, || play(&key)).is_ok() {
@@ -168,14 +167,14 @@ fn story(dir: &Path, rng: &mut StdRng, known: Option<&BTreeMap<String, u64>>, wr
     (first, Rc::into_inner(events).unwrap().into_inner())
 }
 
-fn cut(name: &str, start: &Files, known: Option<&BTreeMap<String, u64>>, writes: usize) {
+fn cut(name: &str, start: &Files, broken: Option<&Book>, writes: usize) {
     let tmp = tempfile::tempdir().unwrap();
     let mut rng = StdRng::seed_from_u64(7);
     put_files(tmp.path(), start);
-    let (first, events) = story(tmp.path(), &mut rng, known, writes);
+    let (first, events) = story(tmp.path(), &mut rng, broken, writes);
     let image = tempfile::tempdir().unwrap();
     for any in [false, true] {
-        let (mut disk, mut may, mut broken) = (Disk::with(start), vec![first.clone()], known);
+        let (mut disk, mut may, mut broken) = (Disk::with(start), vec![first.clone()], broken);
         let mut cuts: Vec<usize> = (0..times(300 / every(1))).map(|_| rng.gen_range(0..=events.len())).collect();
         cuts.sort_unstable();
         let mut cuts = cuts.into_iter().peekable();
@@ -184,9 +183,9 @@ fn cut(name: &str, start: &Files, known: Option<&BTreeMap<String, u64>>, writes:
             while cuts.next_if_eq(&n).is_some() {
                 put_files(image.path(), &disk.clone().after_a_cut(&mut rng, any));
                 with_data_dir(image.path(), || {
-                    let found = match (ledger::read_all(), broken) {
-                        (Err(Trouble::Broken(_)), Some(known)) => mended(known),
-                        (found, _) => found.map(|all| numbers(&all)),
+                    let found = match (there(), broken) {
+                        (Err(Trouble::Broken(_)), Some(with)) => starts_over(with),
+                        (found, _) => found,
                     };
                     let found = found.unwrap_or_else(|e| panic!("{name}, {n} of {}: {e:?}", events.len()));
                     assert!(may.contains(&found), "{name}, {n} of {}: there is {found:?}, and not one of {may:?}", events.len());
@@ -196,7 +195,7 @@ fn cut(name: &str, start: &Files, known: Option<&BTreeMap<String, u64>>, writes:
             }
             match events.get(n) {
                 Some(Event::Change(name, did)) => disk.change(name, did),
-                // Once it is mended, it stays so.
+                // Once it is made anew, it stays so.
                 Some(Event::May(numbers)) => (may, broken) = (numbers.clone(), None),
                 None => {}
             }
@@ -213,8 +212,8 @@ fn cut(name: &str, start: &Files, known: Option<&BTreeMap<String, u64>>, writes:
 fn what_was_written_is_there_after_a_power_cut() {
     alone("power::what_was_written_is_there_after_a_power_cut", || {
         cut("from the first record on", &Files::new(), None, 40);
-        let (files, known) = broken_one();
-        cut("a broken one is mended", &files, Some(&known), 0);
-        cut("a broken one is mended, then written", &files, Some(&known), 40);
+        let (files, book) = broken_one();
+        cut("a broken one is made anew", &files, Some(&book), 0);
+        cut("a broken one is made anew, then written", &files, Some(&book), 40);
     });
 }

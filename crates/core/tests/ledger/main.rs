@@ -1,19 +1,19 @@
 //! The sync records (`sync.db`) as other modules will use them. Whatever goes
-//! wrong, a record is there as it was last written; or whoever asks is told
-//! that it can't be had now, or is gone. An old or a wrong one never passes
-//! for the right one.
+//! wrong, the records are there as they were last written; or whoever asks is
+//! told that they can't be had now, or are broken. Wrong ones never pass for
+//! the right ones.
 //!
 //! - [`faults`]: a program is ended before each of its changes to a file, the
 //!   disk is full from there on, or that one change fails.
 //! - [`power`]: the power goes while it writes.
 //! - [`damage`]: the file is damaged, in many ways.
-//! - [`programs`]: several programs write, read and mend at the same time, and
-//!   are ended at any moment. Some find that the system has no locks.
+//! - [`programs`]: several programs write, read and make it anew at the same
+//!   time, and are ended at any moment.
 //!
 //! How often is a compromise: `LEDGER_TIMES=20` does everything twenty times
 //! as often. Files are slow on Windows, so there it is a fourth of it when
-//! nobody asks for more. How programs queue for the database is tested where
-//! that is written, in `src/ledger/queue.rs`.
+//! nobody asks for more. Where the system has no locks is tested beside that
+//! code, in `src/ledger/db.rs`.
 
 mod damage;
 mod faults;
@@ -21,15 +21,14 @@ mod files;
 mod power;
 mod programs;
 
-use ludonimbus_core::ledger::{self, Row, Trouble};
+use ludonimbus_core::ledger::{self, Book, Trouble};
 use ludonimbus_core::paths::with_data_dir;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
-/// The records of all games.
-type Records = BTreeMap<String, Row>;
-/// Which one of each game's is there ([`record`]).
+/// Which one of each game's records is there ([`record`]), and with an empty
+/// name which one of the device's own.
 type Numbers = BTreeMap<String, u64>;
 /// The files in a folder, by name.
 type Files = BTreeMap<String, Vec<u8>>;
@@ -74,52 +73,62 @@ fn record(key: &str, n: u64) -> String {
 }
 
 /// Which one this is, when it is one of this game's.
-fn number(key: &str, row: &Row) -> u64 {
-    let said: serde_json::Value = serde_json::from_str(&row.record).unwrap();
+fn number(key: &str, text: &str) -> u64 {
+    let said: serde_json::Value = serde_json::from_str(text).unwrap();
     let n = said["n"].as_u64().unwrap();
-    assert_eq!(row.record, record(key, n));
+    assert_eq!(text, record(key, n));
     n
 }
 
-/// Writes the next record of this game.
-fn play(key: &str) -> Result<Row, Trouble> {
-    let was = ledger::read(key)?;
-    let record = record(key, was.as_ref().map_or(1, |row| number(key, row) + 1));
-    let rev = ledger::write(key, was.map(|row| row.rev), 0, &record)?;
-    Ok(Row { rev, record })
+fn numbers(book: &Book) -> Numbers {
+    let games = book.games.iter().map(|(key, text)| (key.clone(), number(key, text)));
+    games.chain([(String::new(), number("", &book.device))]).collect()
 }
 
-fn numbers(records: &Records) -> Numbers {
-    records.iter().map(|(key, row)| (key.clone(), number(key, row))).collect()
+/// What is there. Nothing at all when nobody has written yet.
+fn there() -> Result<Numbers, Trouble> {
+    Ok(ledger::book()?.as_ref().map(numbers).unwrap_or_default())
 }
 
-fn revs(records: &Records) -> BTreeMap<String, u64> {
-    records.iter().map(|(key, row)| (key.clone(), row.rev)).collect()
+/// What is there once the next record of this game is written, and the next one
+/// of the device's own with it.
+fn with_next(there: &Numbers, key: &str) -> Numbers {
+    let mut then = there.clone();
+    for key in ["", key] {
+        *then.entry(key.into()).or_default() += 1;
+    }
+    then
 }
 
-/// Mends it, and says what is there then.
-fn mended(known: &BTreeMap<String, u64>) -> Result<Numbers, Trouble> {
-    let mended = ledger::mend(known)?;
-    assert!(mended.is_none_or(|mended| mended.copy.is_file()));
-    ledger::read_all().map(|all| numbers(&all))
+/// Writes these two, and says what is there then.
+fn play(key: &str) -> Result<Numbers, Trouble> {
+    let now = with_next(&there()?, key);
+    ledger::change(0, &record("", now[""]), &BTreeMap::from([(key.to_string(), Some(record(key, now[key])))]))?;
+    Ok(now)
+}
+
+/// Makes it anew with these, when it is broken. Says what is there then.
+fn starts_over(with: &Book) -> Result<Numbers, Trouble> {
+    ledger::start_over(with.last, &with.device, &with.games)?;
+    there()
 }
 
 /// Twelve games, some with short records and some with long ones.
-fn some_games() -> (Files, Records) {
+fn some_games() -> (Files, Book) {
     let tmp = tempfile::tempdir().unwrap();
     with_data_dir(tmp.path(), || {
         for n in 0..12 {
             (0..=n % 4).for_each(|_| drop(play(&key(n)).unwrap()));
         }
-        (files_in(tmp.path()), ledger::read_all().unwrap())
+        (files_in(tmp.path()), ledger::book().unwrap().unwrap())
     })
 }
 
-/// The same with an empty page in the middle, and what the old files know.
-fn broken_one() -> (Files, BTreeMap<String, u64>) {
-    let (mut files, records) = some_games();
+/// The same with an empty page in the middle, and what was there.
+fn broken_one() -> (Files, Book) {
+    let (mut files, book) = some_games();
     files.get_mut("sync.db").unwrap()[5 * 4096..6 * 4096].fill(0);
-    (files, revs(&records))
+    (files, book)
 }
 
 fn files_in(dir: &Path) -> Files {
@@ -150,67 +159,65 @@ fn a_record_is_there_as_it_was_written() {
     let dir = &tmp.path().join("用户 é %41#'&");
     with_data_dir(dir, || {
         // Nobody has written any yet. To ask doesn't make a database.
-        assert_eq!((ledger::read("a"), ledger::read_all(), ledger::revs()), (Ok(None), Ok(Records::new()), Ok(BTreeMap::new())));
+        assert_eq!((ledger::book(), ledger::one("a"), ledger::start_over(0, "", &BTreeMap::new())), (Ok(None), Ok(None), Ok(None)));
         assert!(!dir.join("sync.db").exists());
-        assert_eq!(ledger::mend(&BTreeMap::new()), Ok(None));
 
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-        let first = ledger::write("a", None, 0, "one").unwrap();
-        assert!((now..now + 60_000).contains(&first));
-        let row = |rev, record: &str| Row { rev, record: record.into() };
-        assert_eq!(ledger::read("a"), Ok(Some(row(first, "one"))));
-        assert_eq!(ledger::read("A"), Ok(None));
         // Whatever is in a name.
         let odd = "'; 游戏 \u{0} \"%_";
-        let other = ledger::write(odd, None, 0, "").unwrap();
-        let all = Records::from([("a".into(), row(first, "one")), (odd.into(), row(other, ""))]);
-        assert_eq!((ledger::read_all(), ledger::revs()), (Ok(all.clone()), Ok(revs(&all))));
+        let writes = |above, device: &str, games: &[(&str, Option<&str>)]| {
+            ledger::change(above, device, &games.iter().map(|(key, record)| (key.to_string(), record.map(String::from))).collect())
+        };
+        let is = |last, device: &str, games: &[(&str, &str)]| {
+            let games: BTreeMap<String, String> = games.iter().map(|(key, record)| (key.to_string(), record.to_string())).collect();
+            for key in ["a", "A", "b", odd] {
+                assert_eq!(ledger::one(key), Ok(Some((last, games.get(key).cloned()))));
+            }
+            assert_eq!(ledger::book(), Ok(Some(Book { last, device: device.into(), games })));
+        };
+        let first = writes(0, "here", &[("a", Some("one")), (odd, Some("")), ("b", None)]).unwrap();
+        assert!((now..now + 60_000).contains(&first));
+        is(first, "here", &[("a", "one"), (odd, "")]);
 
-        // The same again isn't written again.
-        let before = std::fs::read(dir.join("sync.db")).unwrap();
-        assert_eq!(ledger::write("a", Some(first), first, "one"), Ok(first));
-        assert!(std::fs::read(dir.join("sync.db")).unwrap() == before);
-        // The number grows with every write, also when the clock was put back since, and over the one in the old files.
+        // The number grows with every write, also when the clock was put back since, and over the one in the old file.
         let ahead = now + 86_400_000;
-        assert_eq!(ledger::write("a", Some(first), ahead, "one"), Ok(ahead + 1));
-        assert_eq!(ledger::write("a", Some(ahead + 1), 0, "two"), Ok(ahead + 2));
+        assert_eq!(writes(ahead, "here", &[]), Ok(ahead + 1));
+        assert_eq!(writes(0, "there", &[("a", Some("two")), (odd, None), ("b", Some("one"))]), Ok(ahead + 2));
+        is(ahead + 2, "there", &[("a", "two"), ("b", "one")]);
 
-        // It was made from one that isn't there any more.
-        for was in [None, Some(first), Some(ahead + 1), Some(ahead + 3)] {
-            assert_eq!(ledger::write("a", was, 0, "three"), Err(Trouble::Changed));
+        // Up to the last one there is. No two writes ever have the same.
+        let last = i64::MAX as u64;
+        assert_eq!(writes(last - 1, "last", &[]), Ok(last));
+        for above in [0, last, u64::MAX] {
+            assert!(matches!(writes(above, "more", &[("a", None)]), Err(Trouble::Unreadable { .. })));
         }
-        assert_eq!(ledger::write("b", Some(1), 0, "three"), Err(Trouble::Changed));
-        assert_eq!((ledger::read("a"), ledger::read("b")), (Ok(Some(row(ahead + 2, "two"))), Ok(None)));
-        // There is room for any number.
-        assert_eq!(ledger::write("b", None, u64::MAX - 1, "one"), Ok(u64::MAX));
-        assert_eq!(ledger::read("b"), Ok(Some(row(u64::MAX, "one"))));
-        assert_eq!(ledger::mend(&BTreeMap::new()), Ok(None));
-        // Only these stay, and `sync.lock.wait` once there were two turns within 20 ms.
-        let stays = |name: &&String| *name != "sync.lock.wait";
-        assert_eq!(files_in(dir).keys().filter(stays).collect::<Vec<_>>(), ["sync.db", "sync.db-journal", "sync.lock.guard"]);
+        is(last, "last", &[("a", "two"), ("b", "one")]);
+        assert_eq!(ledger::start_over(0, "", &BTreeMap::new()), Ok(None));
+        assert_eq!(files_in(dir).into_keys().collect::<Vec<_>>(), ["sync.db", "sync.db-journal", "sync.locks"]);
     });
 }
 
 /// A database as the first version leaves it. This has to pass for good:
 /// what is in the databases that users have can't be read any more when it
-/// doesn't. For a new format, another one like it goes beside it.
+/// doesn't. Another format gets another file, and another one of these.
 #[test]
 fn what_is_there_already_can_be_read() {
     let tmp = tempfile::tempdir().unwrap();
     let db = rusqlite::Connection::open(tmp.path().join("sync.db")).unwrap();
     db.execute_batch(
         r#"CREATE TABLE game(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, rev INTEGER NOT NULL, record TEXT NOT NULL, sum BLOB NOT NULL) STRICT;
-           INSERT INTO game VALUES(1, 'Hades', 1798000000000, '{"of":1}', x'6d4f1f59026f260b3e34402e043da50d');
-           INSERT INTO game VALUES(2, '游戏', 1798000000001, '', x'2eafb5cddaca3c72f570d477e0b00d3d');
+           INSERT INTO game VALUES(1, '', 1798000000001, '{"seen":1}', x'83710a2ae973c92ddabaf3a31a71eefd');
+           INSERT INTO game VALUES(2, 'Hades', 1798000000000, '{"of":1}', x'6d4f1f59026f260b3e34402e043da50d');
+           INSERT INTO game VALUES(3, '游戏', 1798000000001, '', x'2eafb5cddaca3c72f570d477e0b00d3d');
            PRAGMA application_id=1279544898;
            PRAGMA user_version=65537;"#,
     )
     .unwrap();
     drop(db);
     with_data_dir(tmp.path(), || {
-        let row = |rev, record: &str| Row { rev, record: record.into() };
-        let all = Records::from([("Hades".into(), row(1_798_000_000_000, r#"{"of":1}"#)), ("游戏".into(), row(1_798_000_000_001, ""))]);
-        assert_eq!((ledger::read_all(), ledger::mend(&revs(&all))), (Ok(all.clone()), Ok(None)));
-        ledger::write("Hades", Some(1_798_000_000_000), 0, "").unwrap();
+        let games = BTreeMap::from([("Hades".into(), r#"{"of":1}"#.into()), ("游戏".into(), String::new())]);
+        let book = Book { last: 1_798_000_000_001, device: r#"{"seen":1}"#.into(), games };
+        assert_eq!((ledger::book(), ledger::start_over(0, "", &BTreeMap::new())), (Ok(Some(book)), Ok(None)));
+        ledger::change(0, "", &BTreeMap::from([("Hades".into(), None)])).unwrap();
     });
 }

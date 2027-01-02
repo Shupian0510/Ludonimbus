@@ -1,13 +1,11 @@
 //! Several programs at the same records, each a process of its own: they
-//! write, read and mend at the same time, and any of them is ended at any
-//! moment. All of them tell what they do in one file, line by line, and in
-//! the end that must add up.
+//! write, read and make them anew at the same time, and any of them is ended
+//! at any moment. All of them tell what they do in one file, line by line, and
+//! in the end that must add up.
 
 use super::*;
-use ludonimbus_core::moment::{self, What};
+use ludonimbus_core::lockfile::FileLock;
 use rand::{thread_rng, Rng};
-use rusqlite::{Connection, TransactionBehavior};
-use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -16,26 +14,15 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Whether the system says to a program that it has locks.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-enum Locks {
-    Has,
-    HasNone,
-    /// Now this, now that, for each kind by itself.
-    Either,
-}
-
 #[derive(serde::Serialize, serde::Deserialize)]
 enum Does {
     /// Writes the next record of one game after the other, until it is ended.
     Writes,
     /// Reads them all, again and again.
     Lists,
-    /// Has its turn with the records, and keeps it.
-    Stays,
-    /// Reads them all, mends them when they are broken, and writes the next
-    /// record of each of these games.
-    Mends { mine: Vec<usize>, known: BTreeMap<String, u64>, last: Numbers },
+    /// Makes them anew with these, when they are broken: as soon as there is a
+    /// file that says so, together with the others.
+    StartsOver { last: u64, device: String, games: BTreeMap<String, String> },
 }
 
 /// What everybody says, in the order in which it happened.
@@ -56,81 +43,67 @@ impl Told {
     }
 }
 
+/// As `state.rs` has it. One that is ended at the wrong moment leaves a file
+/// that doesn't say whose it is, and that counts for 30 seconds.
+fn state_lock() -> FileLock {
+    let path = ludonimbus_core::paths::data_dir().join("state.lock");
+    (0..5).find_map(|_| FileLock::acquire(&path, Duration::from_secs(10)).ok()).expect("nobody gets the lock")
+}
+
 /// One of the programs. On its own it does nothing.
 #[test]
 fn one_of_them() {
     let Ok(does) = std::env::var("LEDGER_DOES") else { return };
-    let (who, locks, does): (usize, Locks, Does) = serde_json::from_str(&does).unwrap();
+    let (who, does): (usize, Does) = serde_json::from_str(&does).unwrap();
     // It doesn't outlive the one that started it.
     std::thread::spawn(|| {
         let _ = std::io::stdin().read(&mut [0]);
         std::process::exit(0);
     });
-    let told = Told::new(ludonimbus_core::paths::data_dir().parent().unwrap(), who);
-    let (says, stays, inside) = (told.clone(), matches!(does, Does::Stays), Cell::new(false));
-    let each = move |what, path: &Path| {
-        let name = path.file_name().unwrap().to_string_lossy();
-        if name.starts_with("sync.db") != inside.get() && !name.ends_with("guard") {
-            inside.set(!inside.get());
-            says.say(if inside.get() { "in" } else { "out" });
-            if stays {
-                loop {
-                    std::thread::park();
-                }
-            }
-        }
-        match what == What::Lock && (locks == Locks::HasNone || locks == Locks::Either && thread_rng().gen_ratio(1, 3)) {
-            true => Err(files::no_such_locks()),
-            false => Ok(()),
-        }
-    };
-    moment::watch(each, || match does {
+    let dir = ludonimbus_core::paths::data_dir();
+    let dir = dir.parent().unwrap();
+    let told = Told::new(dir, who);
+    match does {
         Does::Writes => loop {
-            writes_next(&told, &key(thread_rng().gen_range(0..GAMES)), None).unwrap();
+            let _lock = state_lock();
+            writes_next(&told, &key(thread_rng().gen_range(0..GAMES))).unwrap();
         },
         Does::Lists => loop {
             told.say("asks");
-            let all = ledger::read_all().unwrap();
-            told.say(&format!("sees {}", serde_json::to_string(&numbers(&all)).unwrap()));
-            let revs = ledger::revs().unwrap();
-            assert!(all.iter().all(|(key, row)| revs[key] >= row.rev));
+            let all = there().unwrap();
+            told.say(&format!("sees {}", serde_json::to_string(&all).unwrap()));
+            is_from_one_moment(&all);
         },
-        Does::Stays => drop(ledger::read_all()),
-        Does::Mends { mine, known, last } => {
-            if let Err(trouble) = ledger::read_all() {
-                assert!(matches!(trouble, Trouble::Broken(_)), "{trouble:?}");
-                if ledger::mend(&known).unwrap().is_some() {
-                    told.say("mended");
-                }
+        Does::StartsOver { last, device, games } => {
+            while !dir.join("go").exists() {
+                std::thread::sleep(Duration::from_millis(1));
             }
-            for key in mine.into_iter().map(key) {
-                writes_next(&told, &key, Some((known[&key], last[&key]))).unwrap();
-            }
+            let _lock = state_lock();
+            let said = ledger::start_over(last, &device, &games).unwrap();
+            told.say(&said.map_or("leaves it".into(), |rev| format!("made it anew {rev}")));
         }
-    })
+    }
 }
 
 const GAMES: usize = 5;
 
-/// Writes the next record of this game. `known`: which one the old files have,
-/// when its record can be gone.
-fn writes_next(told: &Told, key: &str, known: Option<(u64, u64)>) -> Result<(), Trouble> {
-    loop {
-        told.say("asks");
-        let was = ledger::read(key)?;
-        let n = was.as_ref().map_or(known.map_or(0, |(_, last)| last), |row| number(key, row));
-        told.say(&format!("sees {}", serde_json::to_string(&Numbers::from([(key.to_string(), n)])).unwrap()));
-        told.say(&format!("tries {key} {}", n + 1));
-        let start = Instant::now();
-        match ledger::write(key, was.map(|row| row.rev), known.map_or(0, |(rev, _)| rev), &record(key, n + 1)) {
-            Ok(rev) => {
-                told.say(&format!("did {key} {} {rev} {}", n + 1, start.elapsed().as_millis()));
-                return Ok(());
-            }
-            Err(Trouble::Changed) => told.say("didn't"),
-            Err(e) => return Err(e),
-        }
-    }
+/// Writes the next record of this game, and of the device.
+fn writes_next(told: &Told, key: &str) -> Result<(), Trouble> {
+    told.say("asks");
+    let was = ledger::one(key)?.and_then(|(_, text)| text).map_or(0, |text| number(key, &text));
+    told.say(&format!("sees {}", serde_json::to_string(&Numbers::from([(key.to_string(), was)])).unwrap()));
+    let all = ledger::book()?.map_or(0, |book| number("", &book.device));
+    told.say(&format!("tries {key} {}", was + 1));
+    let start = Instant::now();
+    let rev = ledger::change(0, &record("", all + 1), &BTreeMap::from([(key.to_string(), Some(record(key, was + 1)))]))?;
+    told.say(&format!("did {key} {} {rev} {}", was + 1, start.elapsed().as_millis()));
+    Ok(())
+}
+
+/// Every write makes the next record of one game and of the device.
+fn is_from_one_moment(all: &Numbers) {
+    let games: u64 = all.iter().filter(|(key, _)| !key.is_empty()).map(|(_, n)| n).sum();
+    assert_eq!(all.get("").copied().unwrap_or(0), games, "{all:?}");
 }
 
 /// The programs that are at work in a folder, `data` in this one.
@@ -147,11 +120,11 @@ impl Programs<'_> {
         Programs { dir, all: Vec::new(), started: 0, told: Told::new(dir, 0) }
     }
 
-    fn start(&mut self, does: &Does, locks: Locks) {
+    fn start(&mut self, does: &Does) {
         self.started += 1;
         let child = Command::new(std::env::current_exe().unwrap())
             .args(["programs::one_of_them", "--exact", "--nocapture"])
-            .env("LEDGER_DOES", serde_json::to_string(&(self.started, locks, does)).unwrap())
+            .env("LEDGER_DOES", serde_json::to_string(&(self.started, does)).unwrap())
             .env("LUDONIMBUS_HOME", self.dir.join("data"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -160,29 +133,15 @@ impl Programs<'_> {
         self.all.push((self.started, child.unwrap()));
     }
 
-    /// Ends the `n`-th of them, wherever it is. Not when it has ended by
-    /// itself: nothing may do that but what it was told to.
-    fn end(&mut self, n: usize, may_be_done: bool) {
+    /// Ends the `n`-th of them, wherever it is. None ends by itself.
+    fn end(&mut self, n: usize) {
         let (who, mut child) = self.all.swap_remove(n);
         let done = child.try_wait().unwrap();
-        if done.is_none() {
-            // Before it is, as others may go on at once.
-            self.told.say(&format!("ends {who}"));
-            child.kill().unwrap();
-        }
+        // Before it is, as others may go on at once.
+        self.told.say(&format!("ends {who}"));
+        let _ = child.kill();
         let ended = child.wait_with_output().unwrap();
-        assert!(
-            done.is_none() || may_be_done && ended.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&ended.stdout),
-            String::from_utf8_lossy(&ended.stderr)
-        );
-    }
-
-    fn end_all(&mut self) {
-        while !self.all.is_empty() {
-            self.end(0, false);
-        }
+        assert!(done.is_none(), "{}{}", String::from_utf8_lossy(&ended.stdout), String::from_utf8_lossy(&ended.stderr));
     }
 
     fn wait_for_all(&mut self) {
@@ -193,10 +152,6 @@ impl Programs<'_> {
             assert!(ended.status.success(), "{}{}", String::from_utf8_lossy(&ended.stdout), String::from_utf8_lossy(&ended.stderr));
         }
     }
-
-    fn data<T>(&self, f: impl FnOnce() -> T) -> T {
-        with_data_dir(&self.dir.join("data"), f)
-    }
 }
 
 impl Drop for Programs<'_> {
@@ -205,38 +160,20 @@ impl Drop for Programs<'_> {
     }
 }
 
-/// What they told, added up.
-#[derive(Default)]
-struct Sum {
-    /// The records that somebody has written, and their `rev`.
-    did: BTreeMap<(String, u64), u64>,
-    /// The programs that were ended in the middle of it.
-    inside: usize,
-    mended: usize,
-    /// Which write took longest, in milliseconds.
-    slowest: u64,
-}
-
-/// Adds it up. `first`: the records that were there before; `now`: those that
-/// are there at the end.
-fn sum(dir: &Path, first: &Numbers, now: &Numbers) -> Sum {
+/// What they told, added up: how many records they have written, how many
+/// programs were ended while they wrote one, and which write took longest, in
+/// milliseconds. `now`: what is there at the end.
+fn sum(dir: &Path, now: &Numbers) -> (usize, usize, u64) {
     let told = std::fs::read_to_string(dir.join("told")).unwrap();
-    let mut sum = Sum::default();
-    // Whose turn it is; who has been ended, or will be at once; the newest record that is there for sure, and the same when somebody began to read;
+    // The records that somebody has written, and their number; the newest one that is there for sure, and the same when somebody began to read;
     // what somebody is just writing.
-    let (mut inside, mut ended, mut newest, mut asked) = (None, BTreeSet::new(), first.clone(), BTreeMap::new());
+    let (mut did, mut newest, mut asked, mut slowest) = (BTreeMap::new(), Numbers::new(), BTreeMap::new(), 0);
     let mut tries: BTreeMap<&str, (String, u64)> = BTreeMap::new();
+    let mut ended = BTreeSet::new();
     for (n, line) in told.lines().enumerate() {
         let (who, what) = line.split_once(' ').unwrap();
         let before = || told.lines().take(n + 1).skip(n.saturating_sub(30)).collect::<Vec<_>>().join("\n");
         match what.split(' ').collect::<Vec<_>>()[..] {
-            ["in"] => {
-                if let Some(other) = inside.replace(who) {
-                    assert!(ended.contains(other), "two at once:\n{}", before());
-                    sum.inside += 1;
-                }
-            }
-            ["out"] => assert_eq!(inside.take(), Some(who), "{}", before()),
             ["ends", other] => drop(ended.insert(other)),
             ["asks"] => drop(asked.insert(who, newest.clone())),
             ["sees", all] => {
@@ -245,249 +182,137 @@ fn sum(dir: &Path, first: &Numbers, now: &Numbers) -> Sum {
                 assert_eq!(old, None, "an old one:\n{}", before());
             }
             ["tries", key, n] => drop(tries.insert(who, (key.to_string(), n.parse().unwrap()))),
-            ["didn't"] => drop(tries.remove(who)),
             ["did", key, n, rev, took] => {
                 let it = tries.remove(who).unwrap();
                 assert_eq!((it.0.as_str(), it.1.to_string().as_str()), (key, n));
-                newest.entry(it.0.clone()).and_modify(|newest| *newest = it.1.max(*newest)).or_insert(it.1);
-                sum.slowest = sum.slowest.max(took.parse().unwrap());
-                assert_eq!(sum.did.insert(it, rev.parse().unwrap()), None, "written twice:\n{}", before());
+                newest.insert(it.0.clone(), it.1);
+                slowest = slowest.max(took.parse().unwrap());
+                assert_eq!(did.insert(it, rev.parse::<u64>().unwrap()), None, "written twice:\n{}", before());
             }
-            ["mended"] => sum.mended += 1,
             _ => panic!("{line}"),
         }
     }
     // Somebody has written each of them, up to the last one. Who was ended meanwhile couldn't say so any more.
     assert!(tries.keys().all(|who| ended.contains(who)));
+    let inside = tries.len();
     let perhaps: BTreeSet<_> = tries.into_values().collect();
-    for (key, last) in now {
-        let from = first.get(key).unwrap_or(&0);
-        let gone = (from + 1..=*last).map(|n| (key.clone(), n)).find(|it| !sum.did.contains_key(it) && !perhaps.contains(it));
+    for (key, last) in now.iter().filter(|(key, _)| !key.is_empty()) {
+        let gone = (1..=*last).map(|n| (key.clone(), n)).find(|it| !did.contains_key(it) && !perhaps.contains(it));
         assert_eq!(gone, None, "nobody has written it: {key}");
     }
-    let lost = sum.did.keys().find(|(key, n)| now.get(key).is_none_or(|last| last < n));
+    let lost = did.keys().find(|(key, n)| now.get(key).is_none_or(|last| last < n));
     assert_eq!(lost, None, "it isn't there any more");
     let mut last = ("", 0);
-    for ((key, _), rev) in &sum.did {
+    for ((key, _), rev) in &did {
         assert!(last.0 != key || last.1 < *rev, "{key}: {rev} after {}", last.1);
         last = (key, *rev);
     }
-    sum
+    (did.len(), inside, slowest)
 }
 
-/// So many programs write, and one more lists all records. One after the other
-/// is ended, and another takes its place.
-fn at_work(name: &str, programs: usize, ends: usize, locks: impl Fn(usize) -> Locks) {
+/// Four programs write, and one more lists all records. One after the other is
+/// ended, and another takes its place.
+#[test]
+fn nothing_is_lost_when_they_are_ended() {
+    let (programs, ends) = (4, times(60 / every(1)));
     let tmp = tempfile::tempdir().unwrap();
     let mut all = Programs::new(tmp.path());
     let mut told = File::open(tmp.path().join("told")).unwrap();
     let start = Instant::now();
-    (0..programs).for_each(|n| all.start(&Does::Writes, locks(n)));
-    all.start(&Does::Lists, locks(programs));
+    (0..programs).for_each(|_| all.start(&Does::Writes));
+    all.start(&Does::Lists);
     for ended in 0..ends {
-        // Not before the others have written something, however long that takes here: where one was ended, they go on.
+        // Not before the others have written something, however long that takes here: where one was ended, they go on. Then one by chance, or every
+        // other time the one that just begins to write.
         let (since, mut new) = (Instant::now(), String::new());
-        while !new.contains(" did ") {
-            assert!(since.elapsed() < Duration::from_secs(60), "nobody gets on after {ended} were ended:\n{new}");
-            std::thread::sleep(Duration::from_millis(1));
+        let writes = loop {
             told.read_to_string(&mut new).unwrap();
-        }
-        std::thread::sleep(Duration::from_micros(thread_rng().gen_range(0..40_000)));
+            let after = new.split_once(" did ").map(|(_, after)| after.lines().rev().find_map(|line| line.split_once(" tries ")?.0.parse::<usize>().ok()));
+            match after {
+                Some(who) if ended % 2 == 0 || who.is_some() => break who,
+                _ => std::thread::sleep(Duration::from_micros(200)),
+            }
+            assert!(since.elapsed() < Duration::from_secs(60), "nobody gets on after {ended} were ended:\n{new}");
+        };
+        std::thread::sleep(Duration::from_micros(thread_rng().gen_range(0..if ended % 2 == 0 { 40_000 } else { 5_000 })));
+        let writes = writes.filter(|_| ended % 2 == 1).and_then(|who| all.all.iter().position(|(it, _)| *it == who));
+        let n = writes.unwrap_or_else(|| thread_rng().gen_range(0..=programs));
+        all.end(n);
         // The last one stays the last.
-        let n = thread_rng().gen_range(0..=programs);
-        let does = if n == programs { Does::Lists } else { Does::Writes };
-        all.end(n, false);
-        all.start(&does, locks(n));
+        all.start(if n == programs { &Does::Lists } else { &Does::Writes });
         let last = all.all.len() - 1;
         all.all.swap(n, last);
     }
-    all.end_all();
-    let took = start.elapsed();
-    all.data(|| {
-        let there = ledger::read_all().unwrap();
-        assert_eq!(ledger::mend(&revs(&there)), Ok(None));
+    while !all.all.is_empty() {
+        all.end(0);
+    }
+    let took = start.elapsed().as_secs_f32();
+    with_data_dir(&tmp.path().join("data"), || {
+        let now = there().unwrap();
+        is_from_one_moment(&now);
+        assert_eq!(ledger::start_over(0, "", &BTreeMap::new()), Ok(None));
         play("another").unwrap();
-        let sum = sum(tmp.path(), &Numbers::new(), &numbers(&there));
+        let (did, inside, slowest) = sum(tmp.path(), &now);
         println!(
-            "{name}: {programs} programs and one that lists, ended {ends} times, {} times with the records open; {} written in {:.1} s, the slowest took {} ms",
-            sum.inside,
-            sum.did.len(),
-            took.as_secs_f32(),
-            sum.slowest
+            "{programs} programs and one that lists, ended {ends} times, {inside} times while it wrote; {did} written in {took:.1} s, the slowest took {slowest} ms"
         );
     });
 }
 
 #[test]
-fn nothing_is_lost_when_they_are_ended() {
-    let ends = times(15);
-    at_work("all have locks", 4, ends, |_| Locks::Has);
-    at_work("one has none", 4, ends, |n| if n == 0 { Locks::HasNone } else { Locks::Has });
-    at_work("nobody has any", 4, ends, |_| Locks::HasNone);
-    at_work("now they have some, now they have none", 8, ends, |_| Locks::Either);
-}
-
-#[test]
-fn several_mend_it_at_once() {
-    let (broken, known) = broken_one();
-    let last: Numbers = (0..12).map(|n| (key(n), n as u64 % 4 + 1)).collect();
-    let (mut both, mut ended) = (0, 0);
-    let rounds = times(16);
-    for round in 0..rounds {
+fn several_come_to_make_it_anew_and_one_does() {
+    let (broken, with) = broken_one();
+    for programs in [2, 4, 8].into_iter().cycle().take(times(12 / every(1))) {
         let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
         let mut all = Programs::new(tmp.path());
-        put_files(&tmp.path().join("data"), &broken);
-        let programs = if round % 4 == 3 { 8 } else { 4 };
-        for n in 0..programs {
-            let locks = [Locks::Has, Locks::Either, if n == 0 { Locks::HasNone } else { Locks::Has }, Locks::HasNone][round / 2 % 4];
-            all.start(&Does::Mends { mine: (0..12).filter(|game| game % programs == n).collect(), known: known.clone(), last: last.clone() }, locks);
-        }
-        let ends = round % 2 == 1;
-        if ends {
-            // The one that is there first, some time later: mostly it is just mending it then.
-            let told = || std::fs::read_to_string(tmp.path().join("told")).unwrap();
-            let first = loop {
-                match told().lines().find_map(|line| line.strip_suffix(" in")?.parse::<usize>().ok()) {
-                    Some(first) => break first,
-                    None => std::thread::sleep(Duration::from_micros(200)),
-                }
-            };
-            std::thread::sleep(Duration::from_micros(thread_rng().gen_range(0..20_000)));
-            all.end(all.all.iter().position(|(who, _)| *who == first).unwrap(), true);
-        }
+        put_files(&data, &broken);
+        let does = Does::StartsOver { last: with.last, device: with.device.clone(), games: with.games.clone() };
+        (0..programs).for_each(|_| all.start(&does));
+        std::fs::write(tmp.path().join("go"), b"").unwrap();
         all.wait_for_all();
-        all.data(|| {
-            let there = ledger::read_all().unwrap();
-            assert_eq!(ledger::mend(&revs(&there)), Ok(None));
-            let sum = sum(tmp.path(), &last, &numbers(&there));
-            both += usize::from(sum.did.len() == 12);
-            ended += sum.inside;
-            assert!(sum.mended == 1 || ends && sum.mended == 0, "{}", sum.mended);
-            assert!(ends || sum.did.len() == 12);
-            assert!(std::fs::read(tmp.path().join("data/sync.db.broken")).unwrap() == broken["sync.db"]);
-        });
+        let told = std::fs::read_to_string(tmp.path().join("told")).unwrap();
+        let revs: Vec<u64> = told.lines().filter_map(|line| line.split_once("anew ")?.1.parse().ok()).collect();
+        assert!(revs.len() == 1 && revs[0] > with.last && told.lines().count() == programs, "{told}");
+        assert_eq!(with_data_dir(&data, ledger::book), Ok(Some(Book { last: revs[0], ..with.clone() })));
+        assert!(std::fs::read(data.join("sync.db.broken")).unwrap() == broken["sync.db"]);
     }
-    println!("broken, and several programs mend it: {rounds} times, {both} times all wrote theirs, {ended} times one was ended in the middle of it");
-}
-
-#[test]
-fn one_that_keeps_its_turn_is_busy_and_not_broken() {
-    // Another program has it, or somebody has gone past the queue with a tool of their own: both for longer than anybody waits.
-    let (broken, known) = broken_one();
-    let (whole, _) = some_games();
-    let mut waits = Vec::new();
-    for (files, tool) in [(broken, false), (whole, true)] {
-        let known = known.clone();
-        waits.push(std::thread::spawn(move || {
-            let tmp = tempfile::tempdir().unwrap();
-            let data = tmp.path().join("data");
-            let mut all = Programs::new(tmp.path());
-            put_files(&data, &files);
-            let mut db = Connection::open(data.join("sync.db")).unwrap();
-            let has = if tool {
-                Some(db.transaction_with_behavior(TransactionBehavior::Exclusive).unwrap())
-            } else {
-                all.start(&Does::Stays, Locks::Has);
-                while std::fs::read_to_string(tmp.path().join("told")).unwrap().is_empty() {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                None
-            };
-            std::thread::scope(|threads| {
-                for asks in 0..5 {
-                    let (all, known) = (&all, &known);
-                    threads.spawn(move || {
-                        let start = Instant::now();
-                        let said = all.data(|| match asks {
-                            0 => ledger::read("game-1").map(drop),
-                            1 => ledger::read_all().map(drop),
-                            2 => ledger::revs().map(drop),
-                            3 => ledger::write("game-1", known.get("game-1").copied(), 0, "new").map(drop),
-                            _ => ledger::mend(known).map(drop),
-                        });
-                        assert_eq!(said, Err(Trouble::Busy), "{asks}");
-                        assert!((10..20).contains(&start.elapsed().as_secs()), "{asks}: {:?}", start.elapsed());
-                    });
-                }
-            });
-            drop(has);
-            drop(db);
-            assert!(std::fs::read(data.join("sync.db")).unwrap() == files["sync.db"]);
-            // It is gone, and nobody waits any more.
-            all.end_all();
-            let start = Instant::now();
-            all.data(|| {
-                assert_eq!(ledger::mend(&known).unwrap().is_some(), !tool);
-                play("game-1").unwrap();
-            });
-            assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
-        }));
-    }
-    waits.into_iter().for_each(|waits| waits.join().unwrap());
-}
-
-#[test]
-fn a_tool_is_waited_for_while_it_writes() {
-    let tmp = tempfile::tempdir().unwrap();
-    put_files(tmp.path(), &some_games().0);
-    let mut tool = Connection::open(tmp.path().join("sync.db")).unwrap();
-    let writes = tool.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
-    // What is there can be read until it is done.
-    let there = with_data_dir(tmp.path(), ledger::read_all).unwrap();
-    std::thread::scope(|threads| {
-        let waits = threads.spawn(|| with_data_dir(tmp.path(), || play("game-1")));
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(!waits.is_finished());
-        writes.commit().unwrap();
-        assert!(waits.join().unwrap().unwrap().rev > there["game-1"].rev);
-    });
 }
 
 #[test]
 fn what_is_read_is_all_from_one_moment() {
     let tmp = tempfile::tempdir().unwrap();
-    let db = tmp.path().join("sync.db");
     put_files(tmp.path(), &some_games().0);
-    let (without, with) = with_data_dir(tmp.path(), || {
-        let without = ledger::read_all().unwrap();
-        play("new").unwrap();
-        (without, ledger::read_all().unwrap())
-    });
-    // A tool takes that one out and puts it in, again and again.
-    let (puts, enough) = (damage::puts(&db, "new"), AtomicBool::new(false));
+    let without = with_data_dir(tmp.path(), ledger::book).unwrap().unwrap();
+    let mut with = Book { device: "with".into(), ..without.clone() };
+    with.games.insert("new".into(), record("new", 3));
+    // Another thread puts that one in and takes it out, again and again.
+    let enough = AtomicBool::new(false);
     std::thread::scope(|threads| {
         threads.spawn(|| {
-            let tool = Connection::open(&db).unwrap();
-            tool.execute_batch("PRAGMA synchronous=OFF").unwrap();
-            while !enough.load(Relaxed) {
-                for sql in ["DELETE FROM game WHERE key='new'", &puts] {
-                    tool.execute_batch(sql).unwrap();
-                    std::thread::sleep(Duration::from_micros(300));
+            with_data_dir(tmp.path(), || {
+                while !enough.load(Relaxed) {
+                    for is in [&with, &without] {
+                        ledger::change(0, &is.device, &BTreeMap::from([("new".into(), is.games.get("new").cloned())])).unwrap();
+                        std::thread::sleep(Duration::from_micros(300));
+                    }
+                }
+            })
+        });
+        let (mut seen, mut other, start) = ([0, 0], None, Instant::now());
+        with_data_dir(tmp.path(), || {
+            while other.is_none() && (seen.iter().sum::<usize>() < times(300) || seen.contains(&0) && start.elapsed() < Duration::from_secs(60)) {
+                let now = ledger::book();
+                let is = |it: &Book| matches!(&now, Ok(Some(now)) if (&now.device, &now.games) == (&it.device, &it.games));
+                match [&with, &without].into_iter().position(is) {
+                    Some(which) => seen[which] += 1,
+                    None => other = Some(now),
                 }
             }
         });
-        let seen = with_data_dir(tmp.path(), || Vec::from_iter((0..times(300)).map(|_| ledger::read_all())));
+        // Before anything else here can go wrong: the thread goes on until then.
         enough.store(true, Relaxed);
-        for (is, seen) in [(&with, &seen), (&without, &seen)] {
-            assert!(seen.iter().any(|seen| seen.as_ref() == Ok(is)));
-        }
-        let other = seen.iter().find(|seen| seen.as_ref() != Ok(&with) && seen.as_ref() != Ok(&without));
-        assert!(other.is_none(), "{other:?}");
-    });
-}
-
-#[test]
-fn a_tool_that_reads_keeps_it_from_being_mended() {
-    let (files, known) = broken_one();
-    let tmp = tempfile::tempdir().unwrap();
-    put_files(tmp.path(), &files);
-    let mut tool = Connection::open(tmp.path().join("sync.db")).unwrap();
-    let reads = tool.transaction().unwrap();
-    reads.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(())).unwrap();
-    with_data_dir(tmp.path(), || {
-        assert_eq!(ledger::mend(&known), Err(Trouble::Busy));
-        drop(reads);
-        assert!(matches!(ledger::read_all(), Err(Trouble::Broken(_))));
-        assert!(ledger::mend(&known).unwrap().is_some());
+        assert_eq!(other, None);
+        assert!(!seen.contains(&0), "{seen:?}");
     });
 }
