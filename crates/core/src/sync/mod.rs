@@ -505,7 +505,7 @@ pub(crate) fn must_wait(e: &anyhow::Error) -> bool {
 /// the device is at, noted in the same step.
 fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str, left_out: &[String]) {
     g.last_synced_id = Some(at.id.clone());
-    g.anew = false;
+    (g.anew, g.apart) = (false, false);
     g.last_synced_hash = Some(at.content_hash.clone());
     g.last_synced_vv = at.vv.clone();
     g.last_synced_by = at.by.clone();
@@ -527,7 +527,7 @@ fn note_synced(g: &mut GameState, at: &Base, device_name: &str, own_device: &str
 /// ([`GameState::anew`]), and what was seen until now says nothing of them. How far the
 /// device counted its own versions stays.
 fn begin_anew(g: &mut GameState) {
-    g.anew = true;
+    (g.anew, g.apart) = (true, false);
     g.watched = None;
     g.was_steams = false;
 }
@@ -611,7 +611,7 @@ fn local_of(local: &LocalState, st: &GameState) -> Local {
     // older version of it, unchanged ([`crate::versions`]).
     let behind = || {
         let same = st.behind.as_deref() == Some(snapshot::content_hash(&local.entries).as_str());
-        (same && !st.anew).then(|| decide::Base { content_hash: local.hash.clone(), ..Default::default() })
+        (same && !st.anew && !st.apart).then(|| decide::Base { content_hash: local.hash.clone(), ..Default::default() })
     };
     Local { content_hash: (!local.is_empty()).then(|| local.hash.clone()), base: st.base().or_else(behind), anew: st.anew, ..Local::default() }
 }

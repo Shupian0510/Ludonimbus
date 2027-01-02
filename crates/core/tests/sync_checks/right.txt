@@ -1655,3 +1655,68 @@ Cat: Steam sky
   Ann plays a4
   Ann exits
   Ann launches
+
+// 断网时排了两份，后一份接着前一份，联网后一起放到历史旁边。用户没有在这台从头玩过，问的时候不能这样说。
+#367 移除再添加以后断网玩了两次，联网时要问，也不能说成是用户选了从头玩
+Ann: Pc sky
+  Ann plays a1
+  Ann exits
+  Ann adds the game again
+  Ann goes offline
+  Ann exits
+  Ann plays a2
+  Ann exits
+  Ann comes online
+  Ann launches
+  Ann launches, keeps its own
+  Ann plays a3
+  Ann exits
+
+// 同一个原因：第一次同步以前断网玩了两次，第一份正好和别人传的一样。
+#367 第一次同步前断网玩了两次，头一份和云端的旧版本一样：要问，也不能说成是用户选了从头玩
+Ann: Pc sky
+Bob: Pc sky
+  Ann plays a1
+  Bob goes offline
+  Bob plays b2=a1
+  Bob exits
+  Bob plays b4
+  Bob exits
+  Ann launches
+  Ann plays a5
+  Bob comes online
+  Ann exits
+  Bob launches
+
+// 另一个原因：只排了一份，和旧版本一样，看不出接着哪一份。看不出来就说看不出来。
+#367 从 Steam 接管以后断网，手上又是旧的那份：联网时要问，也不能说成是用户选了从头玩
+Ann: Steam sky, synced
+Bob: Steam sky
+  Bob plays b1
+  Bob exits
+  Bob plays b2
+  Bob exits
+  Bob plays b3
+  Bob goes to sync
+  Bob goes offline
+  Bob brings b1 by hand
+  Bob exits
+  Bob comes online
+  Bob launches
+  Bob launches, keeps its own
+
+#367 旧的那份在接管以前就放到了历史旁边：接管以后也一样
+Ann: Steam sky, synced
+Bob: Steam sky
+  Bob plays b1
+  Bob exits
+  Bob plays b2
+  Bob exits
+  Bob goes offline
+  Bob brings b1 by hand
+  Bob exits
+  Bob comes online
+  Bob exits
+  Bob goes to sync
+  Bob launches
+  Bob launches, keeps its own

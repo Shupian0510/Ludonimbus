@@ -322,13 +322,15 @@ fn publish_each(
     };
     let (n, dir) = (waiting.len(), queue_dir(&key));
     let mut aside = Vec::new();
-    for (mut m, old) in waiting {
-        // Another process of this device uploaded it meanwhile and took it
-        // off the queue.
-        let sent = match dir.join(format!("{}.json", m.id)).is_file() {
-            true => publish_queued(cloud, line, &mut m, old, &dir, &mut here, may, &Cell::new(false), &mut aside),
-            false => Ok(()),
-        };
+    for (mut m, _) in waiting {
+        // As it is by now: one before it that went beside the history says where
+        // this one was made ([`mark_built_on`]). Or another process of this device
+        // uploaded it meanwhile and took it off the queue.
+        let sent = queued_one(&key, &m.id).and_then(|now| {
+            let Some((now, old)) = now else { return Ok(()) };
+            m = now;
+            publish_queued(cloud, line, &mut m, old, &dir, &mut here, may, &Cell::new(false), &mut aside)
+        });
         let done = match sent {
             Err(e) if here.lost(&e) => set_aside(line, &m, &e),
             other => other.and_then(|_| unqueue(&line.key, &m)),

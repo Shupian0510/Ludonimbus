@@ -157,6 +157,11 @@ pub struct GameState {
     /// as ever.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub anew: bool,
+    /// The saves here don't go on from that version either, and the user never said so: a
+    /// version made of them went beside the history, as nobody could tell what it went on
+    /// from. A question doesn't say then that they began anew.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub apart: bool,
     /// Steam Cloud kept the saves until Ludonimbus took them over, they
     /// weren't what was synced last then, and nothing was synced since: what
     /// was synced last says nothing about them, only what was seen
@@ -348,6 +353,8 @@ pub struct Synced {
     pub at: Option<DateTime<Utc>>,
     /// [`GameState::anew`].
     pub anew: bool,
+    /// [`GameState::apart`].
+    pub apart: bool,
 }
 
 impl GameState {
@@ -366,6 +373,7 @@ impl GameState {
             device: self.last_synced_device.clone(),
             at: self.last_sync_at,
             anew: self.anew,
+            apart: self.apart,
         }
     }
 
@@ -374,14 +382,15 @@ impl GameState {
         (self.last_synced_by, self.last_synced_knows) = Default::default();
         (self.last_synced_id, self.last_synced_hash, self.last_synced_vv) = (to.id, to.hash, to.vv);
         (self.last_synced_device, self.last_sync_at) = (to.device, to.at);
-        self.anew = to.anew;
+        (self.anew, self.apart) = (to.anew, to.apart);
     }
 
     /// What the saves here go on from, for all that is known: what this device synced
-    /// last, unless they began [anew](GameState::anew). Whoever decides what becomes of
-    /// them asks for this, and not for `last_synced_*`.
+    /// last, unless they began [anew](GameState::anew) or are [apart](GameState::apart)
+    /// from it. Whoever decides what becomes of them asks for this, and not for
+    /// `last_synced_*`.
     pub fn base(&self) -> Option<Base> {
-        if self.anew {
+        if self.anew || self.apart {
             return None;
         }
         Some(Base {

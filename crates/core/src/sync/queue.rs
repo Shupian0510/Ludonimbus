@@ -386,6 +386,13 @@ fn was_at(m: &Manifest) -> Synced {
     m.extra.get(WAS_AT).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
 }
 
+/// The same for a version made while the device was at `m`. `anew`: the user had begun
+/// the game anew ([`GameState::anew`]) after `m` was made.
+fn was_before(m: &Manifest, anew: bool) -> Synced {
+    let was = was_at(m);
+    Synced { anew: was.anew || anew, ..was }
+}
+
 /// What `m` knows, with the line at hand, as it may not have been when it was
 /// made: also what the version it went on from has in it by the line's own
 /// word, and all of this device's up to itself where it has the last of those
@@ -580,7 +587,7 @@ pub(super) fn mark_built_on(key: &str, m: &Manifest) -> Result<()> {
             if is_on_it {
                 next.extra.insert(NO_BASE.to_string(), true.into());
             }
-            next.extra.insert(WAS_AT.to_string(), serde_json::to_value(was_at(m))?);
+            next.extra.insert(WAS_AT.to_string(), serde_json::to_value(was_before(m, was_at(&next).anew))?);
             crate::util::atomic_write(&queue_dir(key).join(format!("{}.json", next.id)), &serde_json::to_vec(&next)?)?;
         }
     }
@@ -668,15 +675,17 @@ fn note_made(g: &mut GameState, m: &Manifest, left_out: &[String]) {
 }
 
 /// Version `m`, which this device is at, went beside the history for want of a base:
-/// it is at what it was at before ([`WAS_AT`]), and the saves here don't go on from that.
-/// One that was at none compares them with the line as on a first sync.
+/// it is at what it was at before ([`WAS_AT`]), and the saves here don't go on from that
+/// ([`GameState::apart`]), whether or not the user said so ([`GameState::anew`]). One that
+/// was at none compares them with the line as on a first sync.
 pub(super) fn back_from(g: &mut GameState, m: &Manifest) {
     let to = was_at(m);
     // What `m` took along from there isn't here either way.
     g.left_out = g.left_out.take().zip(to.id.clone()).map(|(l, of)| state::LeftOut { of, ..l });
     let begun = g.anew;
     g.set_synced(to);
-    g.anew |= begun || g.last_synced_id.is_some();
+    g.anew |= begun;
+    g.apart = !g.anew && g.last_synced_id.is_some();
     g.watched = None;
     g.was_steams = false;
 }
@@ -971,8 +980,10 @@ fn make_in(ctx: &Ctx, game: &GameEntry, place: &Place, view: &LineView, local: &
             None => shot.blind,
             Some(p) => queue.iter().any(|(m, _)| m.id == p && (m.is_side() || m.extra.contains_key(NO_BASE))),
         };
-    let beside = || queue.iter().find(|(m, _)| m.is_side() && Some(&m.id) == st.last_synced_id.as_ref());
-    let was_at = (!shot.side && (no_base || parent.is_none())).then(|| beside().map_or_else(|| st.synced(), |(m, _)| was_at(m)));
+    // One that goes beside the history, or is there, is none to be at.
+    let goes_beside = |m: &Manifest| m.is_side() || m.extra.contains_key(NO_BASE);
+    let beside = || queue.iter().find(|(m, _)| goes_beside(m) && Some(&m.id) == st.last_synced_id.as_ref());
+    let was_at = (!shot.side && (no_base || parent.is_none())).then(|| beside().map_or_else(|| st.synced(), |(m, _)| was_before(m, st.anew)));
     let view = &with_queue(view, place, &game.key, Some(game), device.0, &|| true)?;
     let vv = if shot.side { base_vv(st, view) } else { decide::next_vv(&bases, view, device.0, st.counter) };
     if !shot.side && parent.is_none() && st.base().is_some() {

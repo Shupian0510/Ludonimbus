@@ -18,7 +18,7 @@ use ludonimbus_core::played::Sitting;
 use ludonimbus_core::snapshot::{self, SnapshotSummary, Trigger};
 use ludonimbus_core::steam::{self, WrapperHealth};
 use ludonimbus_core::steamcloud::{self, Polled, State, SteamHands};
-use ludonimbus_core::sync::{self, Ctx, Kept, Outcome, Resolution, Seen, Skip, Status, Terms};
+use ludonimbus_core::sync::{self, Ctx, Kept, Outcome, Resolution, Seen, Skip, Status, Terms, WhoChanged};
 use ludonimbus_core::{catchup, paths, pause, state, vdf};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -529,6 +529,7 @@ fn games_installed_through_steam() {
     what_was_cleaned_up_since(&root.join("cleaned up"));
     what_was_given_up_for_a_version_of_1_1_1(&root.join("1.1.1"));
     what_steam_did_before_it_was_taken_over(&root.join("before it was taken over"));
+    an_older_one_is_back_without_the_cloud(&root.join("an older one is back"));
     taking_over(root, &runner);
     without_steam_cloud(root, &runner);
     batches(root);
@@ -2634,6 +2635,48 @@ fn what_steam_did_before_it_was_taken_over(root: &Path) {
                 assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Pulled { id, .. } if id == on));
             }
         }
+    }
+}
+
+/// An older version is back on K, put there by Steam or by hand, and the cloud can't say
+/// so: it goes beside the history once it can, before Ludonimbus takes the game over or
+/// after. Whose saves are to stay is asked then. Nobody knows what K's go on from, and
+/// the user never said that they begin anew, unless they do after that. K has synced what
+/// it has synced, also when more was played meanwhile.
+fn an_older_one_is_back_without_the_cloud(root: &Path) {
+    for (over_first, then) in [(true, "nothing"), (true, "played on"), (true, "begun anew"), (false, "nothing")] {
+        let case = format!("taken over first {over_first}, then {then}");
+        let store = Logged::default();
+        let (_s, k) = synced_and_kept(&root.join(&case), &store);
+        uploaded(k.play("k1"));
+        let k2 = uploaded(k.play("k2"));
+        let take_over = || {
+            k.steam.set_sync_state("synchronized");
+            k.steam.set_shared(GAME_OFF);
+            k.take_over(false).unwrap();
+        };
+        k.steam.save("slot1.sav", "k1");
+        if over_first {
+            take_over();
+        }
+        k.waits(Device::sync);
+        if then == "begun anew" {
+            sync::play_without(KEY).unwrap();
+        }
+        if then != "nothing" {
+            k.played(then);
+            k.waits(Device::sync);
+        }
+        if !over_first {
+            k.sync();
+            take_over();
+        }
+        let because = if then == "begun anew" { WhoChanged::Anew } else { WhoChanged::Unknown };
+        match k.sync() {
+            Outcome::Conflict { cloud, who_changed, .. } => assert_eq!((cloud.id, who_changed), (k2.clone(), because), "{case}"),
+            other => panic!("expected a question, got {other:?}: {case}"),
+        }
+        assert_eq!(state::game(KEY).last_synced_id, Some(k2), "{case}");
     }
 }
 

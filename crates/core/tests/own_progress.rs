@@ -665,6 +665,46 @@ fn its_own_version_went_beside() {
     }
 }
 
+/// Two such versions wait, the later made on the earlier, and go up at once. The device
+/// is where it was before the first of them then, and the user is told that they began
+/// anew only when they did, before the first or after it. Where the line counts none of
+/// its versions yet, they are newest next to the others.
+#[test]
+fn two_of_its_own_wait() {
+    for (begun, uploads) in [(Some("its own"), true), (Some("its own"), false), (Some("level 5"), true), (None, true)] {
+        let case = format!("begun anew before: {begun:?}, uploaded before: {uploads}");
+        let all = Devices::new();
+        let (a, c) = (all.at_level_91(), all.add("C"));
+        pulled(c.starts());
+        if uploads {
+            c.plays("level 92", Saw::All);
+            uploaded(c.exits());
+        }
+        if begun != Some("its own") {
+            c.is_removed_and_added();
+        }
+        let synced = state::game(KEY).last_synced_id;
+        c.pauses();
+        for text in ["its own", "level 5"] {
+            if begun == Some(text) {
+                c.has_no_saves();
+                c.begins_anew();
+            }
+            c.plays(text, Saw::All);
+            assert!(matches!(c.exits(), Outcome::Queued { .. }), "{case}");
+        }
+        c.goes_on();
+        let because = if begun.is_some() { WhoChanged::Anew } else { WhoChanged::Unknown };
+        assert_eq!((why(&c.exits()), c.saved().as_str()), (because, "level 5"), "{case}");
+        if uploads {
+            assert_eq!(state::game(KEY).last_synced_id, synced, "{case}");
+        }
+        c.is_asked_until_they_choose(because, &case);
+        uploaded(c.keeps_its_own());
+        c.is_settled(&a, &case);
+    }
+}
+
 /// The game leaves the library and is added again. What this device was at is forgotten
 /// then, and how its saves came to be. Whatever version they look like, unless that is
 /// the newest one nobody can tell whose are to stay.
