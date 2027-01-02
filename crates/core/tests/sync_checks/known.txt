@@ -196,6 +196,9 @@ Bob: Eden sky
   Ann plays a1
 * Ann exits; at put version: Bob launches
 
+// 用手放进以前的一份，或者云端没见过的一份，也是这样：玩完当场传也好，断网时排的那份传成以后再放也好，都不问。
+// 后一种 #401 以前会问，问的是排队的那份和别的设备恢复的那份，不是认出了放进来的：先选过再放，一样不问。
+// 这里的检查看不出这种：在它看来，是用户自己放的。
 #375 存档盘暂时不在时启动过一次，盘回来后旧存档会不问就传成最新，盖过别的设备的新进度
 breaks: GoneOver
 Ann: Pc sky
@@ -831,3 +834,29 @@ Cat: Steam sky
 * Bob sleeps
   Bob plays b3
   Bob exits
+
+// 治上一条和这一条，设备记录里要连还没有同步过的游戏也写上。现在只写同步过的（`install_of`），马上写也没有用。
+#待开 那台玩的时候断网、排着队，联网才传，也一样：不问就盖过恢复的那份。这一种 #401 以前会问
+breaks: GoneOver
+Ann: Steam sky, synced
+Bob: Steam sky, synced
+Cat: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob launches
+  Bob exits
+  Bob goes to backup
+  Bob launches
+* Cat pauses auto-sync
+  Cat launches
+  Cat plays c2
+  Cat exits
+* Bob sleeps
+  Bob goes offline
+  Bob plays b3
+  Bob exits
+  Ann brings c2 by hand
+  Ann exits
+  Ann restores a1
+  Bob comes online
+  Bob works in the background
