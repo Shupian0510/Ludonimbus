@@ -14,7 +14,7 @@
 | `hotfix/x.y.z` | 已发布版本的补丁，只修等不到下一个版本的严重问题 | 从 `main` 拉。PR，检查通过后合并，代码改动都要先审查 |
 | `feat/*` `fix/*` `ci/*` `docs/*` | 一件事一个分支 | 从 `dev` 拉；修 `release/*`、`hotfix/*` 的从那个分支拉；`rules/*` 和改已发布文档的 `docs/*` 从 `main` 拉 |
 
-`main`、`dev`、`release/*` 和 `hotfix/*` 都不能直接推送，也不能强制推送。后两种的分支规则还没加，先靠约定。什么时候拉 release、hotfix 分支，谁来定，见[分支与发版](docs/pm.md#分支与发版)。
+`main`、`dev`、`release/*` 和 `hotfix/*` 都不能直接推送，也不能强制推送。分支规则会拦下。什么时候拉 release、hotfix 分支，谁来定，见[分支与发版](docs/pm.md#分支与发版)。
 
 ## 一个改动怎么进来
 
@@ -77,7 +77,7 @@ How to build and test: [docs/development.md](docs/development.md). How releases 
 - `hotfix/x.y.z` is a patch of the released version, cut from `main`, for a serious problem that can't wait for the next version.
 - One branch per piece of work: `feat/*`, `fix/*`, `ci/*`, `docs/*` from `dev`, or from the `release/x.y` or `hotfix/x.y.z` it fixes; `rules/*` and documentation corrections from `main`.
 
-`main`, `dev`, `release/*` and `hotfix/*` take no direct or forced pushes; the last two have no ruleset yet, so that is by agreement for now. When release and hotfix branches are made and who decides: [branches and releases](docs/pm.md#分支与发版).
+`main`, `dev`, `release/*` and `hotfix/*` take no direct or forced pushes; rulesets enforce this. When release and hotfix branches are made and who decides: [branches and releases](docs/pm.md#分支与发版).
 
 **A change, step by step**
 

@@ -14,6 +14,8 @@ Ludonimbus is downloaded from [GitHub Releases](https://github.com/Shupian0510/L
 1. Download `Ludonimbus_x.y.z_x64-setup.exe` and run it. It installs for the current user and **does not need administrator rights**.
 2. Open Ludonimbus and follow the [Quick start](./quick-start.md). It starts with your computer by default and syncs from the tray.
 
+On Windows you can also run `winget install Shupian0510.Ludonimbus`. A new version reaches winget a day or two after its release.
+
 Besides Ludonimbus itself, the installer contains:
 
 - `ludonimbus-run.exe`: the small program Steam shortcuts start; it pulls before launch and uploads after exit.

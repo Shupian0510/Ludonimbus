@@ -17,7 +17,7 @@ feat/x ──PR──▶ dev ──拉出──▶ release/x.y ──发版 PR�
 - **`dev` 是下一个版本。** 所有新改动先进 `dev`；`dev` 上的版本号就是它要进的版本，`CHANGELOG.md` 里那一节随着改动一点点写满。每次合并后 CI 打一个开发版安装包。
 - **`release/x.y` 是正在测试的版本。** 维护者确认范围后从 `dev` 拉出，只收测试中发现的问题的修复、更新日志和文档。候选版从这里打，测完合进 `main` 发布。
 - **`hotfix/x.y.z` 是已发布版本的补丁。** 从 `main` 拉，只修等不到下一个版本的严重问题。什么问题值得发、谁决定、要审到什么程度，见[分支与发版](pm.md#分支与发版)。
-- 这四种分支都只通过 PR 修改，CI 的 `ok` 检查通过才能合并。`dev` 和 `main` 有分支规则强制这一点，`release/*` 和 `hotfix/*` 的规则还没加（见[仓库设置](#仓库设置)）。
+- 这四种分支都只通过 PR 修改，CI 的 `ok` 检查通过才能合并。分支规则强制这一点（见[仓库设置](#仓库设置)）。
 
 ## 三种构建
 
@@ -59,7 +59,8 @@ git switch release/1.2; git pull
 ./scripts/release.ps1
 #    维护者批准后合并，方式选 Create a merge commit（不要 squash，否则 dev 和 main 的历史会分叉）。合并后 release 分支自动删除
 
-# 6. 在 main 上打标签并推送，GitHub Actions 接手编译、签名和发布
+# 6. 先更新 winget 的 fork，见下面的「winget」一节。
+#    然后在 main 上打标签并推送，GitHub Actions 接手编译、签名和发布
 git switch main; git pull
 ./scripts/release.ps1 -Tag
 
@@ -88,13 +89,13 @@ Release 的说明是 CHANGELOG.md 的那一节，后面在 `---` 之后附上每
 
 ## 修已发布的版本
 
-用户手里的版本出了严重问题、等不到下一个版本时发补丁。什么问题值得发、谁决定、审查要求见[分支与发版](pm.md#分支与发版)。下面以 1.2.1 为例。
+用户手里的版本出了严重问题、等不到下一个版本时发补丁。什么问题值得发、谁决定、审查要求见[分支与发版](pm.md#分支与发版)。下面以 1.2.1 为例。只改文档站的外观或配置不走这里的版本号和标签步骤，见[文档站](#文档站)。
 
 1. 从 `main` 拉 `hotfix/1.2.1`（补丁号加一）：`git push origin origin/main:refs/heads/hotfix/1.2.1`。
 2. 第一个 PR 提到 hotfix 分支：`./scripts/bump-version.ps1 -Version 1.2.1` 升补丁号，删掉空的「- 」行，写好中英文更新日志。
 3. 修复从 hotfix 分支拉分支，只修这一个问题，PR 回 hotfix 分支（Squash and merge）。`dev` 上已经修好的，用 `git cherry-pick -x <提交>` 搬过来，搬不动再写最小的修复。
 4. `gh workflow run release.yml --ref hotfix/1.2.1` 打候选版，在真机上验证受影响的场景。
-5. 在 `hotfix/1.2.1` 上运行 `./scripts/release.ps1`，提 `hotfix/1.2.1 → main` 的 PR。维护者批准后 Squash and merge，然后在 `main` 上 `./scripts/release.ps1 -Tag`。
+5. 在 `hotfix/1.2.1` 上运行 `./scripts/release.ps1`，提 `hotfix/1.2.1 → main` 的 PR。维护者批准后 Squash and merge。先更新 winget 的 fork，见 [winget](#winget)，然后在 `main` 上 `./scripts/release.ps1 -Tag`。
 6. 把 `main` 合回 `dev`，有正在测试的 release 分支也合进去，让修复进后面的版本。各开一个临时分支做合并，PR 用 Create a merge commit。目标分支的版本号保持不变，更新日志两边的小节都留下，按版本从新到旧排。
 
 ## 只发规则（不发版）
@@ -130,7 +131,11 @@ CI 对进 main 的 `docs/*` 也检查合并结果相对基线的完整路径，�
 - `docs/` 和 `website/` 里的 `.md`；
 - `website/public/screenshots/` 和 `website/public/showcase/` 里的 `.png`、`.webp`。
 
-以点开头的文件和文件夹、链接、可执行文件和空差异都不接受。站点的配置、主题、脚本、依赖和图标是代码，随 `dev` 或 `hotfix/*` 交付，新增页面要改侧栏时也一样。`AGENTS.md`、`CLAUDE.md` 和 `LICENSE` 走 `dev`。新增素材类型先在 dev 更新[检查](../scripts/check-engineering.mjs)和[用例](../scripts/check-engineering.test.mjs)。检查只看路径、类型和模式，页面里的 `<script>` 和 Vue 代码由评审把关。
+以点开头的文件和文件夹、链接、可执行文件和空差异都不接受。站点的配置、主题、脚本、依赖和图标是代码，随 `dev` 或 `hotfix/*` 交付，新增页面要改侧栏时也一样。
+
+只改 `website/` 的外观、配置、脚本或依赖时，不升版本号、不打标签，也不给用户发新版应用。平时提到 `dev`，随下一次发版上线。等不到下次发版的，从 `main` 拉 `hotfix/site-…`（写改了什么，不用版本号），审查后 PR 到 `main`（这条分支推上去以后只能通过 PR 改，要补改就另开分支，PR 到它），维护者批准后 Squash and merge，几分钟后上线，再把 `main` 合回 `dev` 和正在测试的 release 分支。这条分支只能带 `website/` 里的改动，不运行 `bump-version.ps1` 和 `release.ps1`。应用本身的修复仍按「修已发布的版本」发补丁。
+
+`AGENTS.md`、`CLAUDE.md` 和 `LICENSE` 走 `dev`。新增素材类型先在 dev 更新[检查](../scripts/check-engineering.mjs)和[用例](../scripts/check-engineering.test.mjs)。检查只看路径、类型和模式，页面里的 `<script>` 和 Vue 代码由评审把关。
 
 ## winget
 
@@ -138,7 +143,7 @@ CI 对进 main 的 `docs/*` 也检查合并结果相对基线的完整路径，�
 
 - Release 发布后，`release.yml` 的 `winget` 任务用 [Komac](https://github.com/russellbanks/Komac) 从 fork `Shupian0510/winget-pkgs` 给 winget-pkgs 提一个更新 PR。微软的自动检查和审核通过后才会合并，通常要一两天，之后 `winget upgrade` 才能看到新版本。
 - 需要 `WINGET_TOKEN`（见下面的 Secrets）；没有配置时这个任务直接跳过。
-- Komac 只能更新已经在 winget-pkgs 里的包。第一个版本 0.4.0 是手动提交的（[microsoft/winget-pkgs#487408](https://github.com/microsoft/winget-pkgs/pull/487408)），它合并之前发新版，`winget` 任务会失败；Release 本身不受影响，合并后在 Actions 里重新运行这个任务即可。
+- 推标签之前，先把 fork `Shupian0510/winget-pkgs` 的默认分支更新到最新：在它的页面点 Sync fork，或者运行 `gh repo sync Shupian0510/winget-pkgs`。fork 落后太多时 Komac 建不了分支（`WINGET_TOKEN` 只有 `public_repo` 权限），`winget` 任务会失败。Release 本身不受影响，更新以后在 Actions 里重新运行这个任务。
 - 第一次向 winget-pkgs 提 PR 时，微软的 CLA 机器人会要求签贡献者协议，按它的提示在 PR 里回复一次，之后的 PR 不用再签。
 - 微软的检查没通过时（比如安装包被误报），PR 会被打上标签并等待处理，需要去 PR 里看一下。
 - Komac 的版本固定在 `release.yml` 的 `KOMAC_VERSION` / `KOMAC_SHA256`；升级时两个一起改，哈希取自该版本 Release 里的 `SHA256SUMS`。
@@ -197,12 +202,12 @@ Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workf
 
 ## 仓库设置
 
-**分支规则**（Settings → Rules → Rulesets，两条：`dev` 和 `main`）：
+**分支规则**（Settings → Rules → Rulesets，三条：`dev`、`main`，还有 `release/*` 和 `hotfix/*` 合用的一条）：
 
-- 必须通过 PR 修改；必须通过状态检查 `ok`；禁止强制推送；禁止删除分支。
+- 必须通过 PR 修改；必须通过状态检查 `ok`；禁止强制推送；`dev` 和 `main` 还禁止删除分支。
 - 需要的审批数是 0。有第二个维护者后改成 1，并加上 `CODEOWNERS`。
 - 没有绕过名单，仓库所有者也要走 PR。真有紧急情况，管理员可以在设置里临时停用规则，用完再打开。
-- `release/*` 和 `hotfix/*` 还没有规则（未决），加好之前这两种分支能被直接推送或强推，只能靠约定。要加的一条：必须通过 PR、必须通过 `ok`、禁止强制推送；不禁止删除，发版合并后要自动删分支。
+- `release/*` 和 `hotfix/*` 可以直接推一个新分支上去，之后只能通过 PR 修改。不禁止删除，发版合并后会自动删分支。
 
 **谁能做什么**：
 
@@ -237,14 +242,14 @@ Linux 下载包只有一份构建定义（[`linux-package.yml`](../.github/workf
 
 ## English summary
 
-- **Branches.** `main` is the released version: the README, the documentation site and the downloads follow it. `dev` is the next version: all new work lands there by pull request, and its version number is the release it goes into. `release/x.y` is the version under test, cut from `dev` once the maintainer agrees on its scope; it only takes fixes for what testing finds, changelog and documentation. `hotfix/x.y.z` is a patch of the released version, cut from `main`. All four change only by pull request with the `ok` check; rulesets enforce this on `main` and `dev`, while `release/*` and `hotfix/*` have none yet. When to ship a patch, who decides and how changes are reviewed: [branches and releases](pm.md#分支与发版).
+- **Branches.** `main` is the released version: the README, the documentation site and the downloads follow it. `dev` is the next version: all new work lands there by pull request, and its version number is the release it goes into. `release/x.y` is the version under test, cut from `dev` once the maintainer agrees on its scope; it only takes fixes for what testing finds, changelog and documentation. `hotfix/x.y.z` is a patch of the released version, cut from `main`. All four change only by pull request with the `ok` check, and rulesets enforce this. When to ship a patch, who decides and how changes are reviewed: [branches and releases](pm.md#分支与发版).
 - **Three kinds of builds.** A *development build* (`1.0.0-dev.N`) for every merge into `dev`, as a 30-day workflow artifact of the CI run. A *release candidate* (`1.0.0-rc.N`) when the Release workflow is run by hand on a release or hotfix branch: the same workflow as a release, without SignPath and without publishing, kept 14 days. A *release* (`1.0.0`) when a `v1.0.0` tag is pushed on `main`. Only releases are on the Releases page and offered by the auto-updater. `scripts/set-build-version.ps1` adds the suffix at build time; it is never committed.
-- **Releasing.** Push `release/x.y` from `dev` and raise `dev` to the next minor version right away (`./scripts/bump-version.ps1`, then remove its empty `- ` lines; no other pull request into `dev` until that one is in) → fixes go into `release/x.y` by pull request (squash) and are merged back into `dev` from time to time → `gh workflow run release.yml --ref release/x.y` for candidates → tidy the changelog section, then `./scripts/release.ps1` on `release/x.y` checks that the branch name and the version agree and opens the pull request `release/x.y → main`, merged with **Create a merge commit** once the maintainer approves → on `main`, `./scripts/release.ps1 -Tag` → merge `main` back into `dev`. Merges back always go through a temporary branch made from the target, because merging a pull request deletes its branch. Until the first release branch has shipped, CI and `release.ps1` still accept a release straight from `dev`, the way it was done before.
+- **Releasing.** Push `release/x.y` from `dev` and raise `dev` to the next minor version right away (`./scripts/bump-version.ps1`, then remove its empty `- ` lines; no other pull request into `dev` until that one is in) → fixes go into `release/x.y` by pull request (squash) and are merged back into `dev` from time to time → `gh workflow run release.yml --ref release/x.y` for candidates → tidy the changelog section, then `./scripts/release.ps1` on `release/x.y` checks that the branch name and the version agree and opens the pull request `release/x.y → main`, merged with **Create a merge commit** once the maintainer approves → sync the fork `Shupian0510/winget-pkgs` before pushing the tag, or the `winget` job can't create its branch → on `main`, `./scripts/release.ps1 -Tag` → merge `main` back into `dev`. Merges back always go through a temporary branch made from the target, because merging a pull request deletes its branch. Until the first release branch has shipped, CI and `release.ps1` still accept a release straight from `dev`, the way it was done before.
 - **Rules only.** Branch `rules/*` from `main` and target `main`. CI checks both paths of a rename, additions and deletions. Only ordinary rule files in `adapters/*.yaml`, `adapters/achievements/*.json`, `rules/games/*.yaml` and matching game fixtures are eligible. See the [file policy](../scripts/check-engineering.mjs) for fixture formats. Merging publishes the rules. Merge main back into dev and into a release branch under test. Changes requiring program support go through dev.
-- **Hotfix.** Push `hotfix/x.y.z` from `main`; its first pull request bumps the patch version and writes the changelog; fixes go in by pull request, cherry-picked from `dev` where they exist; test a candidate built from the branch; `./scripts/release.ps1` on it opens the pull request into `main`, squashed once the maintainer approves; tag, then merge `main` back into `dev` and into a release branch under test, keeping each target's own version.
-- **Documentation site.** Deployed from `main`. Documentation of new features goes into `dev` with the feature and goes live with the release; corrections for the released version go through `docs/*` into `main`. CI lets such a pull request carry only `README.md`, `README.zh-CN.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `rules/README.md`, Markdown in `docs/` and `website/`, and `.png` or `.webp` pictures in `website/public/screenshots/` and `website/public/showcase/`. The site's configuration, theme, scripts, packages and icons go through `dev` or `hotfix/*`.
+- **Hotfix.** Push `hotfix/x.y.z` from `main`; its first pull request bumps the patch version and writes the changelog; fixes go in by pull request, cherry-picked from `dev` where they exist; test a candidate built from the branch; `./scripts/release.ps1` on it opens the pull request into `main`, squashed once the maintainer approves; sync the fork `Shupian0510/winget-pkgs` before pushing the tag, or the `winget` job can't create its branch; tag, then merge `main` back into `dev` and into a release branch under test, keeping each target's own version.
+- **Documentation site.** Deployed from `main`. Documentation of new features goes into `dev` with the feature and goes live with the release; corrections for the released version go through `docs/*` into `main`. CI lets such a pull request carry only `README.md`, `README.zh-CN.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `rules/README.md`, Markdown in `docs/` and `website/`, and `.png` or `.webp` pictures in `website/public/screenshots/` and `website/public/showcase/`. The site's configuration, theme, scripts, packages and icons go through `dev` or `hotfix/*`. A change of only the site's look, configuration, scripts or packages needs no new app version: no version bump, no tag. It normally goes through `dev` and goes live with the next release. If it can't wait, branch `hotfix/site-…` from `main` with nothing but `website/`, open a reviewed pull request into `main` (once pushed, the branch itself changes only through pull requests into it), squash it once the maintainer approves, and merge `main` back into `dev` and into a release branch under test. Fixes of the app itself still ship as a patch.
 - **Checks.** `meta` and `ok` run for every change. The tests and builds are skipped only when none of the changed paths can end up in a program or package (`needsBuild` in the [checks](../scripts/check-engineering.mjs)). A pull request is compared with the commit it is merged onto, a push with the commit before it; with neither, everything runs. A pull request uses the workflow and scripts of its merge result, so a check changed on `dev` applies to the release pull request at once and to other pull requests into `main` after that release. Pushes to `release/*` and `hotfix/*` run no CI; every pull request into them was checked in full.
 - **Release contents.** Windows installer, its updater signature and `latest.json` (for ARM with two entries: `linux-aarch64-v2` is the AppImage, `linux-aarch64` what 1.1.1 and older update with, see `scripts/updater-linux.mjs`); one AppImage per architecture (x86_64, aarch64), which installs itself; `Ludonimbus-X.Y.Z-aarch64.in-app-update`, which nobody downloads by hand: 1.1.1 and older can't put an AppImage in place in DroidDeck, so on ARM they download this and it does (`core::old_update`); `Ludonimbus-decky.zip`. The release text is the CHANGELOG section followed, after a `---`, by each platform's download link and install guide (`scripts/release-downloads.mjs`, also used for the Discord posts). The Linux tarball stays a CI artifact (the Flatpak job uses it). Code signing through SignPath pauses the release twice for approval (see [code-signing.md](code-signing.md)).
-- **winget.** The package is `Shupian0510.Ludonimbus`. After each release, the `winget` job runs Komac (pinned version and SHA-256) to open an update pull request on microsoft/winget-pkgs. It needs the `WINGET_TOKEN` secret and is skipped without it.
+- **winget.** The package is `Shupian0510.Ludonimbus`. After each release, the `winget` job runs Komac (pinned version and SHA-256) to open an update pull request on microsoft/winget-pkgs. It needs the `WINGET_TOKEN` secret and is skipped without it. Sync the fork `Shupian0510/winget-pkgs` before pushing the tag (Sync fork on its page, or `gh repo sync Shupian0510/winget-pkgs`), or the job can't create its branch; the release itself isn't affected, and the job can be run again after syncing.
 - **Discord.** After each release, the `discord` job posts the version's notes with `scripts/discord-release.mjs`: English to `#updates`, Chinese to `#更新` (members see the channel of the language they picked in the server's onboarding). Each is one wide message with Discord formatting, cut with a link to the full notes past Discord's 2000 characters. It needs the `DISCORD_RELEASE_WEBHOOK` and `DISCORD_RELEASE_WEBHOOK_ZH` secrets (those channels' webhook URLs); a language without one is skipped, and the job without both. Preview a message with `node scripts/discord-release.mjs release.json --dry-run`. Don't also add a GitHub webhook for Discord in the repository settings, or every release is posted twice.
-- **Repository settings.** A ruleset on each of `main` and `dev` (pull request, `ok` check, no force push, no deletion, no bypass list; 0 approvals until there is a second maintainer). Still to add: one for `release/*` and `hotfix/*` (pull request, `ok` check, no force push, deletion allowed so merged branches are removed). Secrets are not available to pull requests from forks; tests don't need them.
+- **Repository settings.** Three rulesets: `main`, `dev`, and one shared by `release/*` and `hotfix/*` (pull request, `ok` check, no force push, no bypass list; 0 approvals until there is a second maintainer). `main` and `dev` can't be deleted either. A new `release/*` or `hotfix/*` branch can be pushed directly and changes only by pull request after that; deletion is allowed, so merged branches are removed automatically. Secrets are not available to pull requests from forks; tests don't need them.
