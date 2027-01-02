@@ -227,6 +227,47 @@ Ann: Eden sky
 * Ann takes the card out
   Ann works in the background
 
+// 睡过的那局，Steam 放进来的可能正是别人为了最新那份放弃过的，彻底删掉的又看不出来，所以只接着这台原来停在的那一份
+// （`queue::find_what_it_saw`）。下面两段其实什么也没放弃过，也要问。移除后再添加、归 Steam 的那台先放在历史旁边，到下次
+// 联网退出才问一次，这里的检查不算它错，在 steam_cloud.rs 里。
+#375 一台选「同步」、一台选「备份」，把进度带过去轮着玩：「备份」那台断网玩、中途睡过，联网以后每轮都问一次
+breaks: Question
+Ann: Steam sky, synced
+Bob: Steam sky
+  Bob plays b1
+  Bob exits
+  Ann launches
+  Ann plays a2
+  Ann exits
+  Bob brings a2 by hand
+  Bob launches
+* Bob sleeps
+  Bob goes offline
+  Bob plays b3
+  Bob exits
+  Bob comes online
+  Bob works in the background
+  Ann launches
+
+#375 从没同步过的那台断网连着玩两局，后一局睡过，联网以后也问
+breaks: Question
+Ann: Steam sky, synced
+Bob: Steam sky
+  Ann plays a1
+  Ann exits
+  Bob brings a1 by hand
+  Bob goes offline
+  Bob launches
+  Bob plays b2
+  Bob exits
+  Bob launches
+* Bob sleeps
+  Bob plays b3
+  Bob exits
+  Bob comes online
+  Bob works in the background
+  Ann launches
+
 #377 恢复或取回存档时程序被结束或断电，混合的、空的存档会不问就传成最新
 breaks: Mixed
 Ann: Pc sky
@@ -813,9 +854,9 @@ Cat: Steam sky, synced
   Ann works in the background
 
 // 归 Steam 的那台自己恢复过旧的一份，又睡过，也是这样。这里的检查看不出那种：在它看来，是用户自己在那台上接着玩的。
-// 只剩当场就传的：#401 以前也这样盖过去，要靠「设备记录马上写」的工单来治。记录里要连还没有同步过的游戏也写上，
-// 现在只写同步过的（`install_of`），马上写也没有用。排着队、联网才传的那种不靠设备记录，会问，在 right.txt 里。
-#待开 归 Steam 的设备玩到一半睡着，Steam 放进来的正是别的设备刚放弃的那份，带来它的那台又还没有写上设备记录：当成没有别的设备归 Steam 管，不问就盖过恢复的那份
+// 只剩当场就传的：#401 以前也这样盖过去，由 #433 来治：设备记录要马上写，还要连没有同步过的游戏也写上，现在只写
+// 同步过的（`install_of`），马上写也没有用。排着队、联网才传的那种不靠设备记录，会问，在 right.txt 里。
+#433 归 Steam 的设备玩到一半睡着，Steam 放进来的正是别的设备刚放弃的那份，带来它的那台又还没有写上设备记录：当成没有别的设备归 Steam 管，不问就盖过恢复的那份
 breaks: GoneOver
 Ann: Steam sky, synced
 Bob: Steam sky, synced

@@ -1784,3 +1784,24 @@ Cat: Steam sky
   Bob resumes auto-sync
   Bob works in the background
   Ann launches
+
+#375 只在归 Steam 的那台上玩，断网连着两局都睡过：联网以后接着传，不问
+Ann: Steam sky, synced
+Bob: Steam sky
+  Bob launches
+  Bob plays b1
+  Bob exits
+  Ann launches
+  Ann exits
+  Bob goes offline
+  Bob launches
+  Bob sleeps
+  Bob plays b2
+  Bob exits
+  Bob launches
+  Bob sleeps
+  Bob plays b3
+  Bob exits
+  Bob comes online
+  Bob works in the background
+  Ann launches

@@ -167,7 +167,7 @@ fn publish_queued(
         ahead_of_its_base(&key, &mut fit, &line.view, cloud.device_id())?;
         let went_up = state::game(&key).went_up();
         let brings = steam_brings(cloud, line);
-        let left = |m: &Manifest, chosen: bool| left_since(&key, here.game, m, chosen, &line.view, &brings);
+        let left = |m: &Manifest| left_since(&key, here.game, m, &line.view, &brings);
         settle_in_turn(&mut fit, aside, |m| settle_queued(m, &line.place, &line.view, cloud.device_id(), went_up, &left, &brings));
         let waits = as_it_waits(m, &fit);
         if waits != *m || from_06 {

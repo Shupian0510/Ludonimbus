@@ -395,6 +395,11 @@ impl Device {
         }
     }
 
+    /// Sends what waits, as the background does, and how many that were.
+    fn sends_what_waits(&self) -> usize {
+        sync::flush_pending(self.ctx().cloud().unwrap(), KEY).unwrap()
+    }
+
     /// A sync nobody chose, started by `trigger` (the launch wrapper's).
     fn sync_as(&self, trigger: Trigger) -> Outcome {
         let ctx = self.ctx();
@@ -3188,29 +3193,189 @@ fn played_in_turn() {
     }
 }
 
-/// S and K by turns. Steam brings K what was played on S, and K sleeps in the middle of
-/// every session and is offline as it ends. Nobody gave up anything, so nobody is asked.
+/// S and K by turns. Steam brings K what was played on S, and K is offline as its sessions
+/// end. Nobody is asked where K was awake. Where it slept nobody can tell whether Steam put in
+/// what somebody gave up for what was played on S: S is asked, once in every turn.
 #[test]
-fn nobody_is_asked_about_every_session_that_had_to_wait() {
+fn asked_once_a_turn_where_the_device_slept_and_was_offline() {
     let (_one, tmp, _) = bench();
-    let (s, k) = synced_and_kept(tmp.path(), &Logged::default());
-    uploaded(s.play("on S, before"));
-    k.steam.save("slot1.sav", "on S, before");
-    assert!(matches!(k.sync(), Outcome::UpToDate));
-    for turn in 1..=3 {
-        s.activate();
-        uploaded(s.play(&format!("on S, {turn}")));
+    for asleep in [0, 3600] {
+        println!("--- asleep for {asleep} s");
+        let (s, k) = synced_and_kept(&tmp.path().join(asleep.to_string()), &Logged::default());
+        uploaded(s.play("on S, before"));
+        k.steam.save("slot1.sav", "on S, before");
+        assert!(matches!(k.sync(), Outcome::UpToDate));
+        for turn in 1..=3 {
+            s.activate();
+            uploaded(s.play(&format!("on S, {turn}")));
+            k.activate();
+            k.steam.save("slot1.sav", &format!("on S, {turn}"));
+            for text in ["on K", "on K again"] {
+                k.waits(|k| {
+                    k.played_asleep_for(&format!("{text}, {turn}"), Duration::from_secs(asleep));
+                    k.sync()
+                });
+            }
+            assert!(matches!(k.sync(), Outcome::UpToDate));
+            let mut out = s.sync_as(Trigger::PreLaunch);
+            if asleep > 0 {
+                assert!(matches!(out, Outcome::Conflict { .. }), "{turn}: {out:?}");
+                assert_eq!(s.steam.read_save("slot1.sav").unwrap(), format!("on S, {turn}"));
+                out = s.sync_with(Resolution::UseCloud(None));
+            }
+            assert!(matches!(out, Outcome::Pulled { .. }), "{turn}: {out:?}");
+            assert_eq!(s.steam.read_save("slot1.sav").unwrap(), format!("on K again, {turn}"));
+        }
+    }
+}
+
+/// Steam brings K what was played on S (level 2), and into the session that K sleeps in just
+/// what the user of S gives up for that. What K leaves waits meanwhile. However little is
+/// left in the cloud of what was given up, S isn't gone over unasked.
+#[test]
+fn what_was_given_up_doesnt_come_back_with_what_waited() {
+    let (_one, tmp, _) = bench();
+    /// What is left of it.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Left {
+        Beside,
+        BesideUnreadable,
+        Deleted,
+        DeletedUnreadable,
+        Nothing,
+        /// 1.1.1 asked before the game started, and says that its own goes on from the other.
+        By111,
+    }
+    let all = [Left::Beside, Left::BesideUnreadable, Left::Deleted, Left::DeletedUnreadable, Left::Nothing, Left::By111];
+    let (broken, dir) = (b"{\"newer\": ", format!("games/{KEY}/saves/main"));
+    // `two`: K was awake in a session before that, which waits as well. `again`: the newest
+    // is K's own, and the game was removed there since and added again.
+    let mut wrong = Vec::new();
+    for (left, two, again) in all.into_iter().flat_map(|left| [(left, false, false), (left, true, false), (left, false, true)]) {
+        if left == Left::By111 && again {
+            continue;
+        }
+        println!("--- {left:?}, two wait {two}, added again {again}");
+        let (root, store) = (tmp.path().join(format!("{left:?} {two} {again}")), Logged::default());
+        let (s, k) = synced_and_kept(&root, &store);
+        let file = |id: &str| format!("{dir}/{id}.json");
+        let read = |id: &str| -> serde_json::Value { serde_json::from_slice(&store.inner.peek(&file(id)).unwrap()).unwrap() };
+        let write = |path: &str, text: &[u8]| {
+            store.inner.put(path, text);
+            store.inner.remove(&file("index")).unwrap();
+        };
+        uploaded(s.play("level 1"));
+        k.steam.save("slot1.sav", "level 1");
+        assert!(matches!(k.sync(), Outcome::UpToDate));
+        let newest = match left {
+            Left::By111 => {
+                let t = synced(&root, &store, "Third");
+                assert!(matches!(t.sync(), Outcome::Pulled { .. }));
+                let other = uploaded(t.play("level 3, on T"));
+                s.activate();
+                s.played("level 2");
+                assert!(matches!(s.sync(), Outcome::Conflict { .. }));
+                let own = uploaded(s.sync_with(Resolution::UseLocal(None)));
+                let (mut made, device) = (read(&own), s.cfg().device.id);
+                let count = made["vv"][&device].clone();
+                made.as_object_mut().unwrap().remove("info");
+                (made["parent"], made["vv"]) = (other.as_str().into(), read(&other)["vv"].clone());
+                made["vv"][&device] = count;
+                write(&file(&own), made.to_string().as_bytes());
+                for beside in s.versions().into_iter().filter(|v| v.side) {
+                    store.inner.remove(&file(&beside.id)).unwrap();
+                }
+                own
+            }
+            _ if again => {
+                let own = uploaded(k.play("level 2"));
+                assert!(matches!(s.sync(), Outcome::Pulled { .. }));
+                k.activate();
+                games::remove(KEY).unwrap();
+                k.add();
+                own
+            }
+            _ => {
+                s.activate();
+                uploaded(s.play("level 2"))
+            }
+        };
         k.activate();
-        k.steam.save("slot1.sav", &format!("on S, {turn}"));
-        for text in ["on K", "on K again"] {
-            k.waits(|k| {
-                k.played_asleep_for(&format!("{text}, {turn}"), Duration::from_secs(3600));
+        k.steam.save("slot1.sav", "level 2");
+        if two {
+            k.waits(|k| k.play("level 3, on K"));
+        }
+        k.waits(|k| {
+            k.played_asleep_for("level 4, on K", Duration::from_secs(3600));
+            k.sync()
+        });
+        if left != Left::By111 {
+            let before = s.versions();
+            s.steam.save("slot1.sav", "level 3, from Steam");
+            assert!(matches!(sync::restore(&s.ctx(), &s.entry(), &newest).unwrap(), Outcome::Pulled { .. }));
+            let given_up = s.versions().into_iter().find(|v| before.iter().all(|b| b.id != v.id)).unwrap();
+            assert!(given_up.side);
+            if [Left::Deleted, Left::DeletedUnreadable, Left::Nothing].contains(&left) {
+                sync::delete_snapshot(&s.ctx(), &s.entry(), &given_up.id).unwrap();
+            }
+            match left {
+                Left::BesideUnreadable => write(&file(&given_up.id), broken),
+                Left::DeletedUnreadable => store.inner.put(&v2::trash_path(&dir, &given_up.id), broken),
+                Left::Nothing => sync::purge_deleted(&s.ctx(), &s.entry(), &given_up.id).unwrap(),
+                Left::Beside | Left::Deleted | Left::By111 => {}
+            }
+        }
+        assert_eq!(k.sends_what_waits(), if two { 2 } else { 1 });
+        let out = s.sync_as(Trigger::PreLaunch);
+        // Of a device that had synced nothing it goes beside the history instead.
+        let right = if again { matches!(out, Outcome::UpToDate) } else { matches!(out, Outcome::Conflict { .. }) };
+        if !right || s.steam.read_save("slot1.sav").unwrap() != "level 2" {
+            wrong.push((left, two, again, out));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The game was removed on K, which leaves its saves to Steam, and added again. K sleeps in the
+/// next sessions and is offline as they end. Nobody can tell what they go on from: each goes
+/// beside the history and stays there, and nobody is asked. What K has is the newest once it
+/// ends a session online, and S is asked about that once.
+#[test]
+fn what_waited_since_the_game_was_added_again_stays_beside_the_history() {
+    let (_one, tmp, _) = bench();
+    for next in ["level 4", "level 5"] {
+        println!("--- {next} as it is online again");
+        let (s, k) = synced_and_kept(&tmp.path().join(next), &Logged::default());
+        uploaded(k.play("level 1"));
+        assert!(matches!(s.sync(), Outcome::Pulled { .. }));
+        k.activate();
+        games::remove(KEY).unwrap();
+        k.add();
+        let waited = ["level 2", "level 3", "level 4"].map(|level| {
+            let id = k.waits(|k| {
+                k.played_asleep_for(level, Duration::from_secs(3600));
                 k.sync()
             });
+            assert_eq!(k.sends_what_waits(), 1);
+            assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::UpToDate), "{level}");
+            assert_eq!(s.steam.read_save("slot1.sav").unwrap(), "level 1");
+            (id, level)
+        });
+
+        k.activate();
+        let newest = uploaded(k.play(next));
+        assert_eq!(head(&s).id, newest);
+        assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Conflict { .. }));
+        assert!(matches!(s.sync_with(Resolution::UseCloud(None)), Outcome::Pulled { .. }));
+        assert_eq!(s.steam.read_save("slot1.sav").unwrap(), next);
+        assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::UpToDate));
+
+        // None of them is lost.
+        for (id, level) in &waited {
+            assert!(s.versions().iter().any(|v| v.id == *id && v.side), "{level}");
+            sync::restore(&s.ctx(), &s.entry(), id).unwrap();
+            assert_eq!(s.steam.read_save("slot1.sav").unwrap(), *level);
         }
-        assert!(matches!(k.sync(), Outcome::UpToDate));
-        assert!(matches!(s.sync_as(Trigger::PreLaunch), Outcome::Pulled { .. }), "{turn}");
-        assert_eq!(s.steam.read_save("slot1.sav").unwrap(), format!("on K again, {turn}"));
     }
 }
 
