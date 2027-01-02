@@ -490,10 +490,16 @@ pub(crate) fn kept_whole(game: &GameEntry) -> Option<Vec<LocalFile>> {
 /// likely is what is here) and those in `also`. What isn't kept yet is
 /// fetched, once. Returns whether there is more at hand than before: the
 /// saves have to be scanned again.
+///
+/// One that can't be fetched while nobody can tell whether its pack is gone
+/// is left for the next time: until then there is one less to compare with.
+/// After the first sync there is no next time, so that is an error then.
 pub(crate) fn seed(cloud: &Cloud, game: &GameEntry, place: &Place, view: &LineView, also: &[String]) -> Result<bool> {
     let Some(way) = Way::of(game)? else { return Ok(false) };
     let note = Note::read(&dir_of(&game.key), &way);
-    let want: Vec<String> = match (state::game(&game.key).last_synced_id, &note) {
+    let at = state::game(&game.key).last_synced_id;
+    let once = at.is_some();
+    let want: Vec<String> = match (at, &note) {
         (Some(_), Some(_)) => return Ok(false),
         (Some(id), None) if view.get(&id).is_some() => vec![id],
         _ => {
@@ -515,7 +521,7 @@ pub(crate) fn seed(cloud: &Cloud, game: &GameEntry, place: &Place, view: &LineVi
     if note.as_ref().is_some_and(|n| want.iter().all(|id| n.has(id))) {
         return Ok(false);
     }
-    put_first(cloud, game, &way, note, (place, view), &want)?;
+    put_first(cloud, game, &way, note, (place, view), &want, once)?;
     Ok(true)
 }
 
@@ -527,18 +533,25 @@ pub(crate) fn onto(cloud: &Cloud, game: &GameEntry, place: &Place, view: &LineVi
     if note.as_ref().and_then(|n| n.versions.first()).is_some_and(|v| v.id.as_deref() == Some(id)) {
         return Ok(false);
     }
-    put_first(cloud, game, &way, note, (place, view), &[id.to_string()])?;
+    put_first(cloud, game, &way, note, (place, view), &[id.to_string()], true)?;
     Ok(true)
 }
 
-fn put_first(cloud: &Cloud, game: &GameEntry, way: &Way, note: Option<Note>, (place, view): (&Place, &LineView), ids: &[String]) -> Result<()> {
+/// `needed`: each of `ids` has to be at hand, or that it is gone known.
+fn put_first(cloud: &Cloud, game: &GameEntry, way: &Way, note: Option<Note>, (place, view): (&Place, &LineView), ids: &[String], needed: bool) -> Result<()> {
     let dir = dir_of(&game.key);
     let mut versions: Vec<Version> = Vec::new();
     for id in ids {
         let kept = note.as_ref().and_then(|n| n.versions.iter().find(|v| v.id.as_deref() == Some(id)));
         versions.push(match kept {
             Some(v) => v.clone(),
-            None => fetch(cloud, game, place, view, id, &dir)?,
+            None => match fetch(cloud, game, place, view, id, &dir) {
+                Err(e) if !needed && packs::missing_pack(&e).is_some() => {
+                    log(format!("{}: compares its saves without {id} for now: {e:#}", game.key));
+                    continue;
+                }
+                fetched => fetched?,
+            },
         });
     }
     // A sync that ended meanwhile knows better what the saves here are.
@@ -561,7 +574,8 @@ fn put_first(cloud: &Cloud, game: &GameEntry, way: &Way, note: Option<Note>, (pl
 }
 
 /// The files of the version `id` of the line that this version holds. One
-/// that misses a pack has none to compare with.
+/// that misses a pack has none to compare with, and that is noted for good:
+/// it has to be certain.
 fn fetch(cloud: &Cloud, game: &GameEntry, place: &Place, view: &LineView, id: &str, dir: &Path) -> Result<Version> {
     let manifest = saves::manifest(cloud.files(), place, view, id)?;
     let held = crate::join::held(game, &SnapshotMeta::of(&manifest, &game.key, None).files);
@@ -570,7 +584,7 @@ fn fetch(cloud: &Cloud, game: &GameEntry, place: &Place, view: &LineView, id: &s
     let got = (|| -> Result<Vec<FileEntry>> {
         let files = work.join("files");
         if !only.is_empty() {
-            saves::fetch(cloud.files(), place, view, &manifest, Some(&only), &files, &work.join("packs"))?;
+            cloud.fetch(cloud.files(), place, view, &manifest, Some(&only), &files, &work.join("packs"))?;
         }
         let mut out = Vec::with_capacity(held.len());
         for f in held {
@@ -588,7 +602,7 @@ fn fetch(cloud: &Cloud, game: &GameEntry, place: &Place, view: &LineView, id: &s
             log(format!("{}: compares its saves with {id} ({} file(s) fetched)", game.key, only.len()));
             files
         }
-        Err(e) if packs::missing_pack(&e).is_some() => {
+        Err(e) if packs::gone_pack(&e).is_some() => {
             log(format!("{}: {id} can't be fetched to compare with: {e:#}", game.key));
             Vec::new()
         }

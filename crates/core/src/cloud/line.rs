@@ -292,7 +292,7 @@ pub fn load_all(store: &dyn Store, dirs: &[&str], cache: &mut LineCache) -> Resu
         entry.incomplete = store.read(&v2::mark_path(dirs[*place], id))?.map(|bytes| {
             // A mark that can't be understood still holds its snapshot back.
             let mark: Mark = serde_json::from_slice(&bytes).unwrap_or_default();
-            MarkRef { missing: mark.missing, since: mark.since, tag: tag.clone() }
+            MarkRef { missing: mark.missing, since: mark.since, tag: tag.clone(), unsure: None }
         });
     }
 

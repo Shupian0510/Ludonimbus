@@ -142,10 +142,12 @@ fn files_that_are_not_records_are_skipped_and_reported() {
     let hades = create(&store, "Hades", &["steam:1145360"], "pc", "d-a", 0);
     let good = serde_json::to_vec(&hades).unwrap();
 
-    // Not named like a record: never read.
+    // Not named like a record: never read. Hidden files belong to other
+    // programs.
     store.put("library/notes.txt", b"hello");
     store.put("library/hades.json.lntmp", &good);
     store.put("library/.json", &good);
+    store.put("library/.hades.json", b"half a");
     store.put("library/trash/old.json", &good);
     // Named like one, but damaged, not a record, or about another game.
     store.put("library/broken.json", b"{ \"id\": \"broken\", \"na");
@@ -156,7 +158,11 @@ fn files_that_are_not_records_are_skipped_and_reported() {
     let (library, c) = refresh(&store, &mut cache);
     assert_eq!(requests(c), (1, 4), "the record and the three files named like one");
     assert_eq!(ids_of(&library), [hades.id.as_str()]);
-    assert_eq!(library.skipped, [".json", "broken.json", "copy-of-hades.json", "hades.json.lntmp", "index.json", "notes.txt"]);
+    assert_eq!(library.skipped, [".hades.json", ".json", "broken.json", "copy-of-hades.json", "hades.json.lntmp", "index.json", "notes.txt"]);
+    // One of them may be a card, whatever it says; one is what a program that
+    // syncs the folder makes of a card two devices wrote.
+    assert_eq!(library.unreadable, ["broken"]);
+    assert_eq!(library.copies, std::slice::from_ref(&hades));
 
     // They are reported every time and fetched once.
     let (again, c) = refresh(&store, &mut cache);
@@ -168,7 +174,7 @@ fn files_that_are_not_records_are_skipped_and_reported() {
     // A newer build may understand what this one couldn't: it looks again.
     restored.app_version = "0.0.1".into();
     let (again, c) = refresh(&store, &mut restored);
-    assert_eq!(requests(c), (1, 3));
+    assert_eq!(requests(c), (1, 2));
     assert_eq!(again, library);
 
     // Repaired: one read, and it is a card.
@@ -215,6 +221,8 @@ fn a_record_whose_places_lead_elsewhere_is_left_out() {
     let (library, _) = refresh(&store, &mut cache);
     assert_eq!(ids_of(&library), [hades.id.as_str()]);
     assert_eq!(library.skipped, ["abs.json", "also.json", "back.json", "drive.json", "out.json", "two.json", "up.json"]);
+    // They are cards all the same: what they would say isn't known.
+    assert_eq!(library.unreadable, ["abs", "also", "back", "drive", "out", "two", "up"]);
     // Read on its own, it is an error for that game.
     assert!(library::read(&store, "out").is_err());
     assert!(library::read(&store, &hades.id).unwrap().is_some());

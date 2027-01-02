@@ -11,7 +11,9 @@
 //!
 //! - **Load** ([`load`]): one listing of `library/`, then one read per
 //!   record whose tag differs from the [`LibraryCache`]. Files that are not
-//!   records are skipped and reported, never an error.
+//!   records are skipped and reported, never an error. Which of them may be
+//!   a card all the same is told apart ([`Library::unreadable`]): nothing is
+//!   deleted on the word of the others then ([`super::whereabouts`]).
 //! - **Live view** ([`live`], [`resolve`], [`resolve_line`]): a record with
 //!   `mergedInto` is not a card; following it gives the record that
 //!   replaced it.
@@ -63,7 +65,8 @@ pub const NAME_PREFIX: &str = "name:";
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryCache {
-    /// File name in `library/` to the record it held when its tag was this.
+    /// File name in `library/` to the record it held when its tag was this,
+    /// under a name that isn't the record's too ([`Library::copies`]).
     #[serde(default)]
     pub records: BTreeMap<String, CachedRecord>,
     /// File name to tag of files named like a record that can't be
@@ -71,7 +74,11 @@ pub struct LibraryCache {
     /// on every refresh.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unreadable: BTreeMap<String, String>,
-    /// The build that found them unreadable: a newer one looks again.
+    /// The same for files that are named like a record and are something
+    /// else.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub other: BTreeMap<String, String>,
+    /// The build that found them so: a newer one looks again.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub app_version: String,
 }
@@ -89,19 +96,29 @@ pub struct Library {
     /// Every record, sorted by id. The ones merged into another are here
     /// too; [`live`] leaves them out.
     pub records: Vec<GameRecord>,
-    /// Files in `library/` that are not a record this build understands.
+    /// Records in a file that isn't named after them: what a program that
+    /// syncs the folder makes of one that two devices wrote at once. They are
+    /// no cards, but what they say of a game's folders and lines may be so.
+    pub copies: Vec<GameRecord>,
+    /// The names of the files, without `.json`, that may be cards this build
+    /// can't understand: what they say isn't known.
+    pub unreadable: Vec<String>,
+    /// Files in `library/` that are not the record they are named after, for
+    /// whatever reason: the two above are among them.
     pub skipped: Vec<String>,
 }
 
-/// The game id a file in `library/` is named after.
+/// The game id a file in `library/` is named after. No card is hidden: those
+/// files are other programs' own.
 fn record_id(file: &str) -> Option<&str> {
-    file.strip_suffix(".json").filter(|id| !id.is_empty())
+    file.strip_suffix(".json").filter(|id| !id.is_empty() && !id.starts_with('.'))
 }
 
 /// Read every record, using and updating `cache`.
 pub fn load(store: &dyn Store, cache: &mut LibraryCache) -> Result<Library> {
     if cache.app_version != crate::APP_VERSION {
         cache.unreadable.clear();
+        cache.other.clear();
         cache.app_version = crate::APP_VERSION.to_string();
     }
 
@@ -120,54 +137,78 @@ pub fn load(store: &dyn Store, cache: &mut LibraryCache) -> Result<Library> {
     }
     cache.records.retain(|file, _| listed.contains_key(file));
     cache.unreadable.retain(|file, _| listed.contains_key(file));
+    cache.other.retain(|file, _| listed.contains_key(file));
 
     for (file, tag) in &listed {
         // A backend that can't tell whether a file changed gives no tag:
         // such a file is read every time.
-        let known = !tag.is_empty() && (cache.records.get(file).is_some_and(|c| c.tag == *tag) || cache.unreadable.get(file) == Some(tag));
-        if known {
+        let as_before = |seen: &BTreeMap<String, String>| seen.get(file) == Some(tag);
+        let known = cache.records.get(file).is_some_and(|c| c.tag == *tag) || as_before(&cache.unreadable) || as_before(&cache.other);
+        if known && !tag.is_empty() {
             continue;
         }
-        let id = record_id(file).unwrap_or_default();
-        let bytes = store.read(&v2::game_record_path(id))?;
+        let bytes = store.read(&v2::game_record_path(record_id(file).unwrap_or_default()))?;
         cache.records.remove(file);
         cache.unreadable.remove(file);
+        cache.other.remove(file);
         // `None`: deleted since the listing was made.
         let Some(bytes) = bytes else { continue };
         match serde_json::from_slice::<GameRecord>(&bytes) {
-            Ok(record) if record.id == id => {
+            Ok(record) => {
                 cache.records.insert(file.clone(), CachedRecord { tag: tag.clone(), record });
             }
-            _ => {
+            // Something whole that names no game says nothing about one.
+            Err(_) if serde_json::from_slice::<serde_json::Value>(&bytes).is_ok_and(|v| v.get("id").is_none()) => {
+                cache.other.insert(file.clone(), tag.clone());
+            }
+            Err(_) => {
                 cache.unreadable.insert(file.clone(), tag.clone());
             }
         }
     }
 
-    skipped.extend(cache.unreadable.keys().cloned());
-    // A record whose places in the cloud aren't plain ones is left out like
-    // one that can't be read: that game is unavailable, nothing else.
-    let mut records: Vec<GameRecord> = Vec::with_capacity(cache.records.len());
+    let mut library = Library { skipped, ..Default::default() };
+    library.skipped.extend(cache.unreadable.keys().chain(cache.other.keys()).cloned());
+    library.unreadable.extend(cache.unreadable.keys().filter_map(|file| record_id(file)).map(str::to_string));
     for (file, c) in &cache.records {
+        let id = record_id(file).unwrap_or_default();
         match c.record.check() {
-            Ok(()) => records.push(c.record.clone()),
-            Err(_) => skipped.push(file.clone()),
+            Ok(()) if c.record.id == id => {
+                library.records.push(c.record.clone());
+                continue;
+            }
+            Ok(()) => library.copies.push(c.record.clone()),
+            // A record whose places in the cloud aren't plain ones is left
+            // out like one that can't be read: that game is unavailable,
+            // nothing else.
+            Err(_) => library.unreadable.push(id.to_string()),
         }
+        library.skipped.push(file.clone());
     }
-    skipped.sort();
-    records.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(Library { records, skipped })
+    library.records.sort_by(|a, b| a.id.cmp(&b.id));
+    library.unreadable.sort();
+    library.skipped.sort();
+    Ok(library)
 }
 
 /// One record, straight from the cloud. `None` when there is none; a file
 /// that can't be understood is an error, so that [`save`] never replaces
 /// what this build can't read.
 pub fn read(store: &dyn Store, id: &str) -> Result<Option<GameRecord>> {
-    let Some(bytes) = store.read(&v2::game_record_path(id))? else { return Ok(None) };
-    match serde_json::from_slice::<GameRecord>(&bytes) {
-        Ok(record) if record.id == id => record.check().map(|_| Some(record)),
-        _ => Err(anyhow!(crate::tr!("云端的游戏记录 {id} 读不懂", "Can't understand the game record {id} in the cloud"))),
+    store.read(&v2::game_record_path(id))?.map(|bytes| understood(&bytes, id)).transpose()
+}
+
+/// The record of the game `id` out of its file.
+pub(super) fn understood(bytes: &[u8], id: &str) -> Result<GameRecord> {
+    match serde_json::from_slice::<GameRecord>(bytes) {
+        Ok(record) if record.id == id => record.check().map(|_| record),
+        _ => Err(anyhow!(not_understood(id))),
     }
+}
+
+/// What is wrong with the record `id` when this build can't read it.
+pub(super) fn not_understood(id: &str) -> String {
+    crate::tr!("云端的游戏记录 {id} 读不懂", "Can't understand the game record {id} in the cloud")
 }
 
 // ------------------------------------------------------------------ live view

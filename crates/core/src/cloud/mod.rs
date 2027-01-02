@@ -50,6 +50,7 @@ pub mod store;
 pub mod upgrade;
 pub mod v2;
 pub mod webdav;
+pub mod whereabouts;
 
 use crate::config::{self, AppConfig, CloudConfig, GameEntry};
 use crate::snapshot::{SnapshotMeta, SnapshotSummary};

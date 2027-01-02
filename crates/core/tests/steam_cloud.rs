@@ -1994,6 +1994,27 @@ fn steam_cloud_goes_on_again_when_the_hand_over_stops() {
     assert!(as_it_is() == before, "the game or Steam's file changed");
 }
 
+/// The saves as they are now go up after those that wait. One of these lacks a
+/// pack, and nobody can tell whether that is gone: the cloud was reached, and
+/// that is what the user hears.
+#[test]
+fn what_a_waiting_version_lacks_is_the_reason() {
+    let (_one, tmp, _) = bench();
+    let (d, _) = about_to_hand_over(tmp.path(), "N", Before::TwoWait, Way::File);
+    let waits = paths::pending_dir().join(KEY).join(format!("{}.json", queued()[0]));
+    let mut m: v2::Manifest = serde_json::from_slice(&fs::read(&waits).unwrap()).unwrap();
+    let gone = ulid::Ulid::new().to_string();
+    m.files[0].pack = Some(gone.clone());
+    // Nothing on this device holds the same, either.
+    m.files[0].hash = m.files[0].hash.chars().rev().collect();
+    fs::write(&waits, serde_json::to_vec(&m).unwrap()).unwrap();
+    d.store.inner.put("library/other.json", b"{");
+    let err = format!("{:#}", d.take_over(true).unwrap_err());
+    assert!(err.contains(&gone) && !err.contains("can't be reached"), "{err}");
+    assert_eq!(d.mode(), StoreMode::Backup);
+    assert!(state::game(KEY).pending.contains(&m.id));
+}
+
 /// The same when the game is called like a code that leaves Steam Cloud off
 /// until Steam is closed (`STEAM_RUNNING`), and changed meanwhile; or the
 /// wrapper program is missing in a folder called so. Only the code in front

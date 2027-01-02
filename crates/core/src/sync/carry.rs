@@ -16,14 +16,20 @@
 //!   missing here, and the game shows it ([`super::Status::SavesMissing`]).
 //!   They count again with every scan, and are never noted.
 //!
+//! The version they come from may miss a pack. Whether one of them is gone
+//! with it is asked where packs are judged ([`crate::cloud::whereabouts`]):
+//! no mark is proof of it ([`in_doubt`]).
+//!
 //! And a version another platform's newer game wrote may be one the game
 //! here can't load ([`too_new`]); a sync nobody chose leaves it in the cloud
 //! (`run`).
 
+use super::queue::queued_one;
 use super::{base_file, log, remember_base};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
-use crate::cloud::v2::{self, FileRef, IndexEntry, Manifest};
+use crate::cloud::v2::{self, FileRef, IndexEntry, Manifest, MarkRef};
+use crate::cloud::whereabouts::{Search, Taken};
 use crate::cloud::{packs, Cloud, OpenLine};
 use crate::config::GameEntry;
 use crate::snapshot::{self, LocalState};
@@ -59,6 +65,126 @@ fn carried_dir(key: &str) -> PathBuf {
     paths::data_dir().join("carried").join(key)
 }
 
+/// `f`, a file of version `id`, when it was fetched to be packed anew and is
+/// still on this device as the version has it.
+fn kept(key: &str, id: &str, f: &FileRef) -> Option<packs::LocalFile> {
+    let at = snapshot::resolve_in(&carried_dir(key).join(id), &f.path).ok()?;
+    packs::LocalFile::from_disk(f.path.clone(), at).ok().filter(|l| l.size == f.size && (f.hash.is_empty() || l.hash == f.hash))
+}
+
+/// Keep the files of version `id` that were fetched into `files`. Only the
+/// version at hand is kept.
+fn keep(key: &str, id: &str, files: &std::path::Path) -> Result<()> {
+    let _ = moment::remove_dir_all(carried_dir(key));
+    std::fs::create_dir_all(carried_dir(key))?;
+    moment::rename(files, carried_dir(key).join(id))?;
+    Ok(())
+}
+
+/// What a new version can't take over by reference from one that may miss a
+/// pack: files of it that are not here, by their paths in the line.
+#[derive(Default)]
+struct Doubted {
+    /// Their pack is gone, or was put back without them.
+    lost: Vec<String>,
+    /// Their pack is there, and can't be pointed into: packed anew
+    /// ([`carry`]).
+    anew: Vec<String>,
+}
+
+/// What became of `paths`, files of `from` that are not here, when `from` may
+/// miss a pack: it is marked (`mark`), or in the line no longer (nobody could
+/// make it whole and it was let go, or it was deleted; its mark is gone then).
+/// That alone says nothing about them. A mark may be about another pack,
+/// whoever wrote it may not have known every folder of the game, and the pack
+/// may be back. So each is looked for ([`Search`]):
+///
+/// - Its pack is gone, and so is the file.
+/// - Nobody can tell, or the look fails: it goes along by reference, as in a
+///   version made without a connection, and the new version waits until
+///   somebody can ([`saves::publish`]).
+/// - Its pack is there, and the mark names another: by reference, as from any
+///   other version.
+/// - Its pack is there, and the mark names it or is gone: it may have been put
+///   back without the file, which no listing shows. What it has is fetched
+///   once (`fetch`), kept on this device and packed anew.
+fn in_doubt(
+    cloud: &Cloud,
+    key: &str,
+    (place, view): (&Place, &LineView),
+    from: &Manifest,
+    mark: Option<&MarkRef>,
+    paths: &[String],
+    fetch: bool,
+) -> Result<Doubted> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut out = Doubted::default();
+    let named = lowercase(paths);
+    let mut by_pack: BTreeMap<String, Vec<&FileRef>> = BTreeMap::new();
+    for f in from.files.iter().filter(|f| named.contains(&f.path.to_lowercase())) {
+        by_pack.entry(f.pack.clone().unwrap_or_else(|| from.id.clone())).or_default().push(f);
+    }
+    // One this build can't read: `carry` says that it needs a newer one.
+    if by_pack.is_empty() || !from.unsupported().is_empty() {
+        return Ok(out);
+    }
+    let cards = cloud.cards(place);
+    let mut search = Search::new(cloud.files(), place, &cards);
+    // A version of 0.6 has its zip in one place only, where `take` looks.
+    let old = from.v < v2::LAYOUT;
+    let mut looked = || -> Result<(BTreeSet<String>, bool)> {
+        let missing = if old { BTreeSet::new() } else { search.missing(from, by_pack.keys().cloned().collect())? };
+        let gone = !missing.is_empty() && search.unsure(from)?.is_none();
+        Ok((missing, gone))
+    };
+    let failed = |what: &str, why: anyhow::Error| log(format!("{key}: looking {what}, which {} may miss, failed: {why:#}", from.id));
+    let (missing, gone) = match looked() {
+        Ok(known) => known,
+        Err(e) => {
+            if fetch {
+                failed("for the packs", e);
+            }
+            return Ok(out);
+        }
+    };
+    let paths_of = |files: &[&FileRef]| files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+    if gone {
+        out.lost.extend(missing.iter().flat_map(|pack| paths_of(&by_pack[pack])));
+    }
+    let doubted = |pack: &String| mark.is_none_or(|m| m.missing.is_empty() || m.missing.contains(pack));
+    by_pack.retain(|pack, _| !missing.contains(pack) && doubted(pack));
+    out.anew = by_pack.values().flat_map(|files| paths_of(files)).collect();
+    if !fetch || by_pack.values().flatten().all(|f| kept(key, &from.id, f).is_some()) {
+        return Ok(out);
+    }
+    let work = saves::Workspace::new(&paths::staging_dir())?;
+    let (into, zip) = (work.path().join("files"), work.path().join("pack.zip"));
+    let beside = || place.dirs.iter().find(|d| old && v2::legacy_key(d).is_some()).map(String::as_str);
+    let dir = place.dir_of(view, &from.id).or_else(beside).unwrap_or(place.dir());
+    for (pack, files) in &by_pack {
+        let why = match search.take(dir, from, pack, files, &into, &zip) {
+            Ok(Taken::From(_)) => continue,
+            Ok(Taken::Damaged(_, has)) => {
+                out.lost.extend(files.iter().filter(|f| !has.contains_key(&f.path)).map(|f| f.path.clone()));
+                continue;
+            }
+            Ok(Taken::Missing(gone)) if gone.is_certain() => {
+                out.lost.extend(paths_of(files));
+                continue;
+            }
+            Ok(Taken::Missing(unsure)) => unsure.into(),
+            Err(e) => e,
+        };
+        // It is listed, and nothing more is known.
+        failed(&format!("into {pack}"), why);
+        out.anew.retain(|p| !files.iter().any(|f| f.path == *p));
+    }
+    if into.is_dir() {
+        keep(key, &from.id, &into)?;
+    }
+    Ok(out)
+}
+
 /// The files of `from` (a version of the line) that this device doesn't
 /// hold, as a new version carries them over: by reference to the pack that
 /// holds each ([`FileRef::pack`]), and nothing of them uploaded. They are
@@ -69,53 +195,45 @@ fn carried_dir(key: &str) -> PathBuf {
 /// A version of the layout of 0.6 keeps its files in a zip beside its
 /// manifest, which no new version may point into (0.6 deletes those by its
 /// own rules). Its files are fetched once (`fetch`; one download) and kept on
-/// this device, and a new version packs them anew. Without them at hand they
-/// are named without a pack: enough to compare, and a version made of them
-/// can't be put together (the error says which file is missing) rather than
-/// leave them out.
+/// this device, and a new version packs them anew. So are those among
+/// `not_here` that `anew` names, which are kept already ([`in_doubt`]).
+/// Without them at hand they are named without a pack: enough to compare, and
+/// a version made of them can't be put together (the error says which file is
+/// missing) rather than leave them out.
 pub(super) fn carry(
     cloud: Option<&Cloud>,
     game: &GameEntry,
     line: Option<(&Place, &LineView)>,
     from: &Manifest,
     not_here: &[String],
+    anew: &[String],
     fetch: bool,
 ) -> Result<(Vec<FileRef>, Vec<packs::LocalFile>)> {
     let by_rule = crate::join::by_rule(game).is_some();
-    let named = lowercase(not_here);
+    let (named, anew) = (lowercase(not_here), lowercase(anew));
     let theirs: Vec<&FileRef> =
         from.files.iter().filter(|f| (by_rule && crate::bind::to_local(&game.bind, &f.path).is_none()) || named.contains(&f.path.to_lowercase())).collect();
     if theirs.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
-    if from.v >= v2::LAYOUT && from.unsupported().is_empty() {
-        let refs = theirs.into_iter().map(|f| FileRef { pack: Some(f.pack.clone().unwrap_or_else(|| from.id.clone())), ..f.clone() }).collect();
-        return Ok((refs, Vec::new()));
-    }
-    let dir = carried_dir(&game.key).join(&from.id);
-    let kept = |f: &FileRef| {
-        let at = snapshot::resolve_in(&dir, &f.path).ok()?;
-        packs::LocalFile::from_disk(f.path.clone(), at).ok().filter(|l| l.size == f.size && (f.hash.is_empty() || l.hash == f.hash))
-    };
+    let by_reference = from.v >= v2::LAYOUT && from.unsupported().is_empty();
+    let (there, theirs): (Vec<&FileRef>, Vec<&FileRef>) = theirs.into_iter().partition(|f| by_reference && !anew.contains(&f.path.to_lowercase()));
+    let mut refs: Vec<FileRef> = there.into_iter().map(|f| FileRef { pack: Some(f.pack.clone().unwrap_or_else(|| from.id.clone())), ..f.clone() }).collect();
+    let kept = |f: &FileRef| kept(&game.key, &from.id, f);
     let mut have: Vec<packs::LocalFile> = theirs.iter().filter_map(|f| kept(f)).collect();
-    if have.len() < theirs.len() && fetch {
+    if have.len() < theirs.len() && fetch && !by_reference {
         if let (Some(cloud), Some((place, view))) = (cloud, line.filter(|(_, v)| v.get(&from.id).is_some())) {
             let work = paths::staging_dir().join(format!("carry-{}", ulid::Ulid::new()));
             let only: Vec<String> = theirs.iter().map(|f| f.path.clone()).collect();
-            let got = saves::fetch(cloud.files(), place, view, from, Some(&only), &work.join("files"), &work.join("packs")).and_then(|_| {
-                // Only the version at hand is kept.
-                let _ = moment::remove_dir_all(carried_dir(&game.key));
-                std::fs::create_dir_all(carried_dir(&game.key))?;
-                moment::rename(work.join("files"), &dir)?;
-                Ok(())
-            });
+            let got = saves::fetch(cloud.files(), place, view, from, Some(&only), &work.join("files"), &work.join("packs"))
+                .and_then(|_| keep(&game.key, &from.id, &work.join("files")));
             let _ = moment::remove_dir_all(&work);
             got?;
             log(format!("{}: fetched {} file(s) this device doesn't hold from {} to carry over", game.key, theirs.len(), from.id));
             have = theirs.iter().filter_map(|f| kept(f)).collect();
         }
     }
-    let refs = theirs.into_iter().filter(|f| !have.iter().any(|h| h.path == f.path)).map(|f| FileRef { pack: None, ..f.clone() }).collect();
+    refs.extend(theirs.into_iter().filter(|f| !have.iter().any(|h| h.path == f.path)).map(|f| FileRef { pack: None, ..f.clone() }));
     Ok((refs, have))
 }
 
@@ -179,12 +297,13 @@ pub(super) fn may_have_moved(game: &GameEntry, local: &LocalState) -> bool {
 /// before; `left_out` are the files a restore left out here, `unseen` those
 /// the scan couldn't look for ([`unseen_of`]).
 ///
-/// Nothing but another platform's files is taken from a version that is
-/// marked as missing a pack: the others may be what is gone, this device
-/// can't put them back, and a version that names them could never be
-/// complete. The saves here then go on without them, without saying that
-/// they were deleted ([`LocalState::unread`]), and a device that has them
-/// brings them back with its next version.
+/// Of a version that is marked as missing a pack, or that left the line, some
+/// of them may be gone ([`in_doubt`]). This device can't put those back, and
+/// a version that names them could never be complete. The saves here then go
+/// on without them, without saying that they were deleted
+/// ([`LocalState::given_up`], [`LocalState::unread`]), and a device that has
+/// them brings them back with its next version. Another platform's files go
+/// along even so.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn carrying_from(
     cloud: Option<&Cloud>,
@@ -196,21 +315,34 @@ pub(super) fn carrying_from(
     fetch: bool,
     mut local: LocalState,
 ) -> Result<LocalState> {
-    let marked = line.is_some_and(|(_, view)| view.get(&from.id).is_some_and(IndexEntry::is_incomplete));
-    if marked && !(left_out.is_empty() && unseen.is_empty()) && fetch {
-        log(format!("{}: {} misses a pack; the {} file(s) of it that are not here are not taken over", game.key, from.id, left_out.len() + unseen.len()));
+    let mut not_here = [left_out, unseen].concat();
+    let Doubted { lost, anew } = match (cloud, line, line.and_then(|(_, view)| view.get(&from.id))) {
+        (Some(cloud), Some(line), Some(IndexEntry { incomplete: Some(mark), .. })) => in_doubt(cloud, &game.key, line, from, Some(mark), &not_here, fetch)?,
+        // One made here that waits isn't in the line yet.
+        (Some(cloud), Some(line), None) if queued_one(&game.key, &from.id)?.is_none() => in_doubt(cloud, &game.key, line, from, None, &not_here, fetch)?,
+        _ => Doubted::default(),
+    };
+    if !lost.is_empty() {
+        if fetch {
+            log(format!("{}: {} file(s) of {} that are not here are gone from the cloud, and not taken over", game.key, lost.len(), from.id));
+        }
+        let gone = lowercase(&lost);
+        not_here.retain(|p| !gone.contains(&p.to_lowercase()));
+        if unseen.iter().any(|p| gone.contains(&p.to_lowercase())) {
+            local.unread = snapshot::not_there(game, &local);
+        }
     }
-    if marked && !unseen.is_empty() {
-        local.unread = snapshot::not_there(game, &local);
-    }
-    let (left_out, unseen): (&[String], &[String]) = if marked { (&[], &[]) } else { (left_out, unseen) };
-    let (refs, files) = carry(cloud, game, line, from, &[left_out, unseen].concat(), fetch)?;
+    let (refs, files) = carry(cloud, game, line, from, &not_here, &anew, fetch)?;
     let taken = |among: &[String]| -> Vec<String> {
         let among = lowercase(among);
         refs.iter().map(|f| &f.path).chain(files.iter().map(|f| &f.path)).filter(|p| among.contains(&p.to_lowercase())).cloned().collect()
     };
     let (left_out, unseen) = (taken(left_out), taken(unseen));
-    Ok(LocalState { left_out, unseen, ..local.carrying(refs, files) })
+    let along = lowercase(&[left_out.as_slice(), unseen.as_slice()].concat());
+    let mut given_up = std::mem::take(&mut local.given_up);
+    given_up.extend(lost);
+    given_up.retain(|p| !along.contains(&p.to_lowercase()));
+    Ok(LocalState { left_out, unseen, given_up, ..local.carrying(refs, files) })
 }
 
 /// The saves of `game` on this device as the line compares them
@@ -307,7 +439,7 @@ pub fn carried_for(cloud: &Cloud, game: &GameEntry, line: &OpenLine, from: Optio
         return Ok((Vec::new(), Vec::new()));
     };
     let manifest = saves::manifest(cloud.files(), &line.place, view, id)?;
-    let (refs, files) = carry(Some(cloud), game, Some((&line.place, view)), &manifest, &[], true)?;
+    let (refs, files) = carry(Some(cloud), game, Some((&line.place, view)), &manifest, &[], &[], true)?;
     let mut content = Vec::with_capacity(files.len());
     for f in files {
         content.push((f.path.clone(), moment::read(&f.source)?));

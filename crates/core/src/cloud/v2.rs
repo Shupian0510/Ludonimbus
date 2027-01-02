@@ -131,6 +131,16 @@ pub fn manifest_path(line_dir: &str, id: &str) -> String {
     join(&[line_dir, &format!("{id}.json")])
 }
 
+/// The folder under `games/` that `line_dir` is in: the one the line was
+/// begun in, whichever card has it now.
+pub fn folder_of(line_dir: &str) -> Option<&str> {
+    let mut parts = line_dir.split('/');
+    match (parts.next(), parts.next()) {
+        (Some("games"), Some(folder)) if !folder.is_empty() => Some(folder),
+        _ => None,
+    }
+}
+
 pub fn pin_path(line_dir: &str, id: &str) -> String {
     join(&[line_dir, &format!("{id}{PIN_SUFFIX}")])
 }
@@ -654,6 +664,11 @@ pub struct MarkRef {
     pub since: Option<DateTime<Utc>>,
     #[serde(default)]
     pub tag: String,
+    /// There is no such mark: one sync does without the version, because its
+    /// pack wasn't found and nobody can tell whether it is gone
+    /// ([`super::whereabouts`]). Why, for the user. Never written anywhere.
+    #[serde(skip)]
+    pub unsure: Option<String>,
 }
 
 // ---------------------------------------------------------------------- index

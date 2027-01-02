@@ -13,10 +13,10 @@
 //! The data directory is chosen through an environment variable, so the
 //! tests take turns.
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use ludonimbus_core::cloud::memory::Memory;
 use ludonimbus_core::cloud::store::{Entry, Store};
-use ludonimbus_core::cloud::{v2, Cloud, Unavailable};
+use ludonimbus_core::cloud::{v2, Cloud, CloudGame, Unavailable};
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::snapshot::{Scanned, Trigger};
 use ludonimbus_core::state;
@@ -36,11 +36,14 @@ const KEY: &str = "tale";
 const BOTH: [&str; 2] = ["{install}/save/**", "{install}/profile/**"];
 const SAVE: [&str; 1] = ["{install}/save/**"];
 
-/// One cloud in memory for every device of a test. It can be out of reach.
+/// One cloud in memory for every device of a test. It can be out of reach,
+/// full, or not give one of its files.
 #[derive(Clone, Default)]
 struct Shared {
     inner: Arc<Memory>,
     down: Arc<AtomicBool>,
+    full: Arc<AtomicBool>,
+    refused: Arc<Mutex<Option<String>>>,
 }
 
 impl Shared {
@@ -60,6 +63,39 @@ impl Shared {
         for p in self.inner.paths().into_iter().filter(|p| p.ends_with(&format!("/{name}"))) {
             self.inner.remove(&p).unwrap();
         }
+    }
+
+    /// Another device marks `version` as missing `packs`.
+    fn mark(&self, version: &str, packs: &[&str]) {
+        let manifest = self.path_of(&format!("{version}.json"));
+        let missing = packs.iter().map(|p| p.to_string()).collect();
+        let mark = v2::Mark { missing, since: Some(chrono::Utc::now()), device_id: "another".into(), ..Default::default() };
+        self.inner.put(&manifest.replace(".json", v2::MARK_SUFFIX), &serde_json::to_vec(&mark).unwrap());
+    }
+
+    /// The pack of `version` was put back without `file`, by a device that
+    /// found it nowhere.
+    fn put_back_without(&self, version: &str, file: &str) {
+        let path = self.path_of(&format!("{version}.zip"));
+        let mut had = zip::ZipArchive::new(std::io::Cursor::new(self.inner.peek(&path).unwrap())).unwrap();
+        let mut has = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for i in 0..had.len() {
+            let entry = had.by_index_raw(i).unwrap();
+            if entry.name() != format!("files/{file}") {
+                has.raw_copy_file(entry).unwrap();
+            }
+        }
+        assert_eq!(has.finish().map(|z| self.inner.put(&path, z.get_ref())).ok(), Some(()));
+    }
+
+    /// The pack `version` says `file` is in, unless it is its own.
+    fn pack_of(&self, version: &str, file: &str) -> Option<String> {
+        let manifest: v2::Manifest = serde_json::from_slice(&self.inner.peek(&self.path_of(&format!("{version}.json"))).unwrap()).unwrap();
+        manifest.files.into_iter().find(|f| f.path == file).unwrap().pack
+    }
+
+    fn path_of(&self, name: &str) -> String {
+        self.inner.paths().into_iter().find(|p| p.ends_with(&format!("/{name}"))).unwrap()
     }
 
     /// The ids of the versions marked as missing a pack.
@@ -88,6 +124,9 @@ impl Store for Shared {
     }
     fn download(&self, path: &str, dest: &Path) -> Result<()> {
         self.pass()?;
+        if self.refused.lock().unwrap().as_ref().is_some_and(|name| path.ends_with(name.as_str())) {
+            bail!("HTTP 403 for {path}");
+        }
         self.inner.download(path, dest)
     }
     fn write(&self, path: &str, data: &[u8]) -> Result<()> {
@@ -96,6 +135,9 @@ impl Store for Shared {
     }
     fn upload(&self, path: &str, src: &Path) -> Result<()> {
         self.pass()?;
+        if self.full.load(Ordering::SeqCst) {
+            bail!("HTTP 507 for {path}");
+        }
         self.inner.upload(path, src)
     }
     fn remove(&self, path: &str) -> Result<()> {
@@ -528,6 +570,320 @@ fn nothing_is_taken_over_from_a_version_that_misses_a_pack() {
     assert_eq!(a.files_of(&third), [PROFILE, SLOT]);
     assert_eq!(pulled(b.sync()), third);
     assert_eq!(b.left_out(), [PROFILE]);
+}
+
+/// A mark on the version this device is at says that a pack is missing. It may
+/// be another one, or be there all the same (whoever wrote the mark didn't
+/// know every folder of the game, or it came back since). What a restore left
+/// out here goes along as long as its pack is there.
+#[test]
+fn a_mark_alone_keeps_no_file_from_going_along() {
+    let _turn = take_turn();
+    for trigger in [Trigger::PreLaunch, Trigger::AutoExit] {
+        for names in ["its pack", "another", "none"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let store = Shared::default();
+            let (a, b, first) = two_devices(tmp.path(), &store);
+            store.mark(
+                &first,
+                match names {
+                    "its pack" => vec![first.as_str()],
+                    "another" => vec!["01J00000000000000000000000"],
+                    _ => vec![],
+                }
+                .as_slice(),
+            );
+
+            b.write("save/slot1.sav", "b2");
+            let second = uploaded(b.try_sync(Resolution::Auto, trigger).unwrap());
+            assert_eq!(b.files_of(&second), [PROFILE, SLOT], "{trigger:?}, the mark names {names}");
+            assert_eq!(b.left_out(), [PROFILE]);
+            // Fetched and packed anew only where the mark is about its pack.
+            let borrowed = (names == "another").then(|| first.clone());
+            assert_eq!(store.pack_of(&second, PROFILE), borrowed, "{trigger:?}, the mark names {names}");
+            // A device new to the game gets both, and the other one keeps them.
+            let c = Device::new(tmp.path(), &store, "C", &BOTH);
+            assert_eq!(pulled(c.sync()), second);
+            assert_eq!(c.read("profile/user.dat").as_deref(), Some("p1"));
+            assert_eq!(pulled(a.sync()), second);
+            assert_eq!(a.read("profile/user.dat").as_deref(), Some("p1"));
+        }
+    }
+}
+
+/// The same for the files of a save folder that is gone here.
+#[test]
+fn a_mark_alone_gives_up_nothing_that_is_missing() {
+    let _turn = take_turn();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Shared::default();
+    let (a, b, first) = two_alike(tmp.path(), &store);
+    store.mark(&first, &[&first]);
+
+    b.remove("profile");
+    b.write("save/slot1.sav", "b2");
+    let second = uploaded(b.background());
+    assert_eq!(b.files_of(&second), [PROFILE, SLOT]);
+    assert_eq!(b.scanned_of(&second), ["install/save"]);
+    assert_eq!(b.status(), Status::SavesMissing);
+    assert_eq!(pulled(a.sync()), second);
+    // They are written back where the game keeps them.
+    assert_eq!(pulled(b.before_launch()), second);
+    assert_eq!(b.read("profile/user.dat").as_deref(), Some("p1"));
+}
+
+/// Nothing was played: the version this device is at is whole, files it has no
+/// place for included, and its mark goes.
+#[test]
+fn a_device_that_keeps_fewer_files_takes_a_wrong_mark_away() {
+    let _turn = take_turn();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Shared::default();
+    let (_a, b, first) = two_devices(tmp.path(), &store);
+    store.mark(&first, &[&first]);
+
+    assert!(matches!(b.try_sync(Resolution::Auto, Trigger::AutoExit).unwrap(), Outcome::UpToDate));
+    assert!(store.marks().is_empty());
+    assert_eq!(b.versions(), 1);
+    assert_eq!(b.status(), Status::Synced);
+}
+
+/// A pack that was put back without one of its files is there, and only its
+/// content says so. What it has goes along, and what it lacks doesn't: a
+/// version that names it could never be fetched. A second copy, a damaged one,
+/// takes nothing away from that.
+#[test]
+fn only_what_a_pack_lacks_is_given_up() {
+    const WORLD: &str = "install/profile/world.dat";
+    let _turn = take_turn();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Shared::default();
+    let a = Device::new(tmp.path(), &store, "A", &BOTH);
+    a.write("save/slot1.sav", "a1");
+    a.write("profile/user.dat", "p1");
+    a.write("profile/world.dat", "w1");
+    let first = uploaded(a.sync());
+    let b = Device::new(tmp.path(), &store, "B", &SAVE);
+    assert_eq!(pulled(b.sync()), first);
+    assert_eq!(b.left_out(), [PROFILE, WORLD]);
+    store.put_back_without(&first, PROFILE);
+    store.mark(&first, &[&first]);
+    let card = store.path_of("tale.json");
+    let mut record: v2::GameRecord = serde_json::from_slice(&store.inner.peek(&card).unwrap()).unwrap();
+    record.folders.push("tale-old".into());
+    store.inner.put(&card, &serde_json::to_vec(&record).unwrap());
+    store.inner.put(&v2::pack_path("tale-old", &first), b"half a pack");
+
+    b.write("save/slot1.sav", "b2");
+    let second = uploaded(b.try_sync(Resolution::Auto, Trigger::AutoExit).unwrap());
+    assert_eq!(b.files_of(&second), [WORLD, SLOT]);
+    assert_eq!(b.left_out(), [WORLD]);
+    let c = Device::new(tmp.path(), &store, "C", &BOTH);
+    assert_eq!(pulled(c.sync()), second);
+    assert_eq!(c.read("profile/world.dat").as_deref(), Some("w1"));
+    // A still has what is gone from the cloud, and brings it back.
+    assert_eq!(pulled(a.sync()), second);
+    assert_eq!(a.read("profile/user.dat").as_deref(), Some("p1"));
+    let third = uploaded(a.background());
+    assert_eq!(a.files_of(&third), [PROFILE, WORLD, SLOT]);
+}
+
+/// The file whose pack is gone has a place on this device by now, where it
+/// never was. A version made here is without it, and doesn't say that it was
+/// deleted: the other device may have the last copy.
+#[test]
+fn what_is_given_up_is_deleted_nowhere() {
+    let _turn = take_turn();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Shared::default();
+    let (a, b, first) = two_devices(tmp.path(), &store);
+    store.remove_all(&format!("{first}.zip"));
+    store.mark(&first, &[&first]);
+
+    b.set_saves(&BOTH);
+    b.write("save/slot1.sav", "b2");
+    let second = uploaded(b.try_sync(Resolution::Auto, Trigger::AutoExit).unwrap());
+    assert_eq!(b.files_of(&second), [SLOT]);
+    assert_eq!(b.looked_for(&second), Scanned { saves: vec!["install/profile".into(), "install/save".into()], exclude: vec![PROFILE.into()] });
+    assert_eq!(pulled(a.sync()), second);
+    assert_eq!(a.read("profile/user.dat").as_deref(), Some("p1"));
+    let third = uploaded(a.background());
+    assert_eq!(a.files_of(&third), [PROFILE, SLOT]);
+    assert_eq!(pulled(b.sync()), third);
+    assert_eq!(b.read("profile/user.dat").as_deref(), Some("p1"));
+}
+
+/// The version this device is at was let go: nobody could make it whole, or
+/// the user deleted it. Its mark went with it, so its pack is looked into. The
+/// file this device doesn't hold goes along when the pack has it; when it went
+/// with the version, the saves here go on without it.
+#[test]
+fn what_went_with_a_version_let_go_is_given_up() {
+    let _turn = take_turn();
+    for (its_pack, has_it) in [("is there", true), ("was put back without it", false), ("is gone", false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let (_a, b, first) = two_devices(tmp.path(), &store);
+        store.remove_all(&format!("{first}.json"));
+        match its_pack {
+            "is there" => {}
+            "is gone" => store.remove_all(&format!("{first}.zip")),
+            _ => store.put_back_without(&first, PROFILE),
+        }
+
+        b.write("save/slot1.sav", "b2");
+        let second = uploaded(b.try_sync(Resolution::Auto, Trigger::AutoExit).unwrap());
+        assert_eq!(b.files_of(&second), if has_it { vec![PROFILE, SLOT] } else { vec![SLOT] }, "its pack {its_pack}");
+        assert_eq!(b.left_out(), if has_it { vec![PROFILE] } else { vec![] });
+        let c = Device::new(tmp.path(), &store, "C", &BOTH);
+        assert_eq!(pulled(c.sync()), second);
+        assert_eq!(c.read("save/slot1.sav").as_deref(), Some("b2"));
+        assert_eq!(c.read("profile/user.dat").as_deref(), has_it.then_some("p1"));
+    }
+}
+
+/// The version this device is at still waits here: it isn't among those of the
+/// line, and nothing of it is gone for that.
+#[test]
+fn nothing_of_a_version_that_waits_here_is_given_up() {
+    let _turn = take_turn();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Shared::default();
+    let (_a, b, first) = two_devices(tmp.path(), &store);
+    // So the new version has the file in a pack of its own, not in the cloud
+    // yet.
+    store.mark(&first, &[&first]);
+    store.full.store(true, Ordering::SeqCst);
+    b.write("save/slot1.sav", "b2");
+    assert!(b.try_sync(Resolution::Auto, Trigger::AutoExit).is_err());
+    let second = b.at();
+    assert_ne!(second, first);
+    assert_eq!(b.status(), Status::Synced);
+    store.full.store(false, Ordering::SeqCst);
+    b.sync();
+    assert_eq!(b.at(), second);
+    assert_eq!(b.files_of(&second), [PROFILE, SLOT]);
+}
+
+/// The version this device is at is one of 0.6. Its files are in a zip beside
+/// its manifest, which no new version may point into: marked, in the line no
+/// longer, or neither, what this device has no place for is fetched from there
+/// and packed anew. Without the zip it is gone.
+#[test]
+fn a_doubtful_version_of_0_6_gives_what_its_zip_has() {
+    let _turn = take_turn();
+    for (there, deleted) in [(true, false), (false, false), (true, true), (false, true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let a = Device::new(tmp.path(), &store, "A", &BOTH);
+        a.write("save/slot1.sav", "a1");
+        a.write("profile/user.dat", "p1");
+        let game = a.ctx().game(KEY).unwrap();
+        let saves = ludonimbus_core::snapshot::local_state(&game).unwrap();
+        let (old, zip) = ludonimbus_core::snapshot::build(&game, &saves, Trigger::AutoExit, None, ("d-06", "Old PC"), "").unwrap();
+        store.inner.put(&format!("games/{KEY}/game.json"), &serde_json::to_vec(&CloudGame::from(&game)).unwrap());
+        let beside = |ext: &str| format!("{}/{}.{ext}", v2::legacy_dir(KEY), old.id);
+        store.inner.put(&beside("json"), &serde_json::to_vec(&old).unwrap());
+        store.inner.upload(&beside("zip"), &zip).unwrap();
+        let b = Device::new(tmp.path(), &store, "B", &SAVE);
+        assert_eq!(pulled(b.sync()), old.id);
+        assert_eq!(b.left_out(), [PROFILE]);
+
+        let mark = v2::Mark { missing: vec![old.id.clone()], since: Some(chrono::Utc::now()), device_id: "another".into(), ..Default::default() };
+        store.inner.put(&v2::mark_path(&v2::line_dir(KEY, "main"), &old.id), &serde_json::to_vec(&mark).unwrap());
+        if !there {
+            store.inner.remove(&beside("zip")).unwrap();
+        }
+        if deleted {
+            store.inner.remove(&beside("json")).unwrap();
+        }
+        b.write("save/slot1.sav", "b2");
+        let second = uploaded(b.try_sync(Resolution::Auto, Trigger::AutoExit).unwrap());
+        let c = Device::new(tmp.path(), &store, "C", &BOTH);
+        assert_eq!(pulled(c.sync()), second);
+        assert_eq!(c.read("save/slot1.sav").as_deref(), Some("b2"));
+        assert_eq!(c.read("profile/user.dat").as_deref(), there.then_some("p1"), "the zip is there: {there}, deleted: {deleted}");
+        assert_eq!(b.left_out(), if there { vec![PROFILE] } else { vec![] });
+    }
+}
+
+/// The pack a mark names is listed, and can't be fetched for now. What is in
+/// it isn't known to be gone: the file goes along by reference, and is there
+/// for everybody once the pack can be fetched again.
+#[test]
+fn a_pack_that_cannot_be_fetched_now_gives_nothing_up() {
+    let _turn = take_turn();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Shared::default();
+    let (_a, b, first) = two_devices(tmp.path(), &store);
+    store.mark(&first, &[&first]);
+
+    *store.refused.lock().unwrap() = Some(format!("{first}.zip"));
+    b.write("save/slot1.sav", "b2");
+    let second = uploaded(b.try_sync(Resolution::Auto, Trigger::AutoExit).unwrap());
+    assert_eq!(b.files_of(&second), [PROFILE, SLOT]);
+    assert_eq!(b.left_out(), [PROFILE]);
+    *store.refused.lock().unwrap() = None;
+    let c = Device::new(tmp.path(), &store, "C", &BOTH);
+    assert_eq!(pulled(c.sync()), second);
+    assert_eq!(c.read("profile/user.dat").as_deref(), Some("p1"));
+}
+
+/// The version this device is at can't give the file it doesn't hold any more,
+/// and the other device has made a newer one since. The user keeps the saves
+/// here: the file goes along from the newer one, as it is by now. When that is
+/// without it, this device still doesn't say that it was deleted.
+#[test]
+fn keeping_the_saves_here_takes_what_was_given_up_from_the_newest() {
+    let _turn = take_turn();
+    for newest_has_it in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Shared::default();
+        let (a, b, first) = two_devices(tmp.path(), &store);
+        a.write("save/slot1.sav", "a2");
+        match newest_has_it {
+            true => a.write("profile/user.dat", "p2"),
+            false => fs::remove_file(a.game.join("profile/user.dat")).unwrap(),
+        }
+        let second = uploaded(a.sync());
+        store.remove_all(&format!("{first}.zip"));
+        store.mark(&first, &[&first]);
+
+        // It has a place here by now, where it never was.
+        b.set_saves(&BOTH);
+        b.write("save/slot1.sav", "b2");
+        assert!(matches!(b.sync(), Outcome::Conflict { .. }));
+        let third = uploaded(b.keep());
+        assert_ne!(second, third);
+        let (files, without) = if newest_has_it { (vec![PROFILE, SLOT], vec![]) } else { (vec![SLOT], vec![PROFILE.to_string()]) };
+        assert_eq!(b.files_of(&third), files);
+        assert_eq!(b.looked_for(&third), Scanned { saves: vec!["install/profile".into(), "install/save".into()], exclude: without });
+        let c = Device::new(tmp.path(), &store, "C", &BOTH);
+        assert_eq!(pulled(c.sync()), third);
+        assert_eq!((c.read("save/slot1.sav").as_deref(), c.read("profile/user.dat").as_deref()), (Some("b2"), newest_has_it.then_some("p2")));
+    }
+}
+
+/// The user keeps the saves here while the line's newest version is marked:
+/// the file this device doesn't hold goes along all the same, and the device
+/// that changed it doesn't get an older one for it unasked.
+#[test]
+fn keeping_the_saves_here_goes_by_no_mark_either() {
+    let _turn = take_turn();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Shared::default();
+    let (a, b, _first) = two_devices(tmp.path(), &store);
+    a.write("save/slot1.sav", "a2");
+    a.write("profile/user.dat", "p2");
+    let second = uploaded(a.sync());
+    b.write("save/slot1.sav", "b2");
+    assert!(matches!(b.sync(), Outcome::Conflict { .. }));
+    store.mark(&second, &[&second]);
+
+    let third = uploaded(b.keep());
+    assert_eq!(b.files_of(&third), [PROFILE, SLOT]);
+    a.sync();
+    assert_eq!(a.read("profile/user.dat").as_deref(), Some("p2"));
 }
 
 const REPLAY: &str = "install/save/replays/r1.rep";

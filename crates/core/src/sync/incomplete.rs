@@ -13,6 +13,7 @@ use super::{base_file, log, remember_base};
 use crate::cloud::line::LineView;
 use crate::cloud::saves::{self, Place};
 use crate::cloud::v2::{self, FileRef, IndexEntry, Manifest};
+use crate::cloud::whereabouts::Search;
 use crate::cloud::{self, packs, Cloud, OpenLine};
 use crate::moment;
 use crate::snapshot::{self, LocalState, SnapshotMeta};
@@ -90,8 +91,8 @@ pub(super) fn note_missing(cloud: &Cloud, place: &Place, cache: &mut cloud::line
 /// here, the zips this device keeps and the game's other packs
 /// ([`saves::put_back`]); a version made whole loses its mark. One this
 /// device wrote and can't make whole is let go ([`saves::retire`]): its
-/// writer had its chance. No request at all while nothing in the line is
-/// marked. After playing only.
+/// writer had its chance. One of which nobody can tell keeps its mark. No
+/// request at all while nothing in the line is marked. After playing only.
 pub(super) fn repair_marked(cloud: &Cloud, line: &mut OpenLine, local: &LocalState) -> Result<()> {
     let me = cloud.device_id().to_string();
     let targets: Vec<IndexEntry> = line
@@ -104,17 +105,25 @@ pub(super) fn repair_marked(cloud: &Cloud, line: &mut OpenLine, local: &LocalSta
     if targets.is_empty() || cloud.access()? != v2::Access::ReadWrite {
         return Ok(());
     }
-    let others = other_lines_of(cloud, &line.place)?;
+    // The card each was made on is one of the game's.
+    let cards = cloud.cards(&line.place);
+    let mut made = Vec::with_capacity(targets.len());
+    for t in targets {
+        let Ok(manifest) = saves::manifest(cloud.files(), &line.place, &line.view, &t.id) else { continue };
+        cards.game_of(&manifest)?;
+        made.push((t, manifest));
+    }
+    let others = other_lines_of(cloud, &*cards.game()?, &line.place)?;
     let files = local.pack_files();
     let zips = repair_zips(&line.key);
     let mut changed = false;
-    for t in targets {
+    for (t, manifest) in made {
         let outcome = {
-            let Ok(manifest) = saves::manifest(cloud.files(), &line.place, &line.view, &t.id) else { continue };
             let mut lines: Vec<(&Place, &LineView)> = vec![(&line.place, &line.view)];
             lines.extend(others.iter().map(|(p, v)| (p, v)));
             let sources = saves::Sources { local: &files, zips: &zips };
-            saves::put_back(cloud.files(), &lines, &line.place, &manifest, None, sources, &paths::staging_dir(), &me, Utc::now())?
+            let mut search = Search::new(cloud.files(), &line.place, &cards);
+            saves::put_back(&mut search, &lines, &line.place, &manifest, sources, &paths::staging_dir(), &me, Utc::now())?
         };
         match outcome {
             saves::Repair::Complete | saves::Repair::Repaired(_) => {
@@ -129,6 +138,7 @@ pub(super) fn repair_marked(cloud: &Cloud, line: &mut OpenLine, local: &LocalSta
                 changed = true;
             }
             saves::Repair::Lost(_) => {}
+            saves::Repair::Unsure(why) => log(format!("{}: {} stays marked for now: {why}", line.key, t.id)),
         }
     }
     if changed {
@@ -216,7 +226,7 @@ pub fn export_unsent(key: &str, id: &str, dest: &Path) -> Result<usize> {
         }
         let held = packs::zip_contents(&zip);
         let refs: Vec<&FileRef> = held.iter().collect();
-        packs::unzip(&zip, &refs, work.path())?;
+        packs::unzip(&zip, &refs, work.path())??;
         have.extend(held);
     }
     let mut meta = SnapshotMeta::of(&manifest, key, None);

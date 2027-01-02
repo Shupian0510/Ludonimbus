@@ -43,6 +43,7 @@ use super::line::{LineCache, LineView};
 use super::saves::{self, Place};
 use super::store::{join, Store};
 use super::v2::{self, Access};
+use super::whereabouts::{Cards, Game};
 use super::{upgrade, AccountInfo, CloudGame, DeviceInfo};
 use crate::config::{self, AppConfig, GameEntry};
 use crate::snapshot::{SnapshotMeta, SnapshotSummary};
@@ -1255,6 +1256,58 @@ impl Cloud {
         Ok(true)
     }
 
+    /// Fetch files of a version ([`saves::fetch`]). `place` is the line the
+    /// version is on, which may be any line of any card; `store` is
+    /// [`Cloud::files`], or the caller's view of it. A pack that isn't where
+    /// `place` says is looked for wherever the cards say now
+    /// ([`Cloud::cards`]). No request more while they are there.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fetch(
+        &self,
+        store: &dyn Store,
+        place: &Place,
+        view: &LineView,
+        manifest: &v2::Manifest,
+        only: Option<&[String]>,
+        dest: &Path,
+        staging: &Path,
+    ) -> Result<()> {
+        saves::fetch_asking(store, place, view, manifest, only, dest, staging, &self.cards(place))
+    }
+
+    /// What the cards say of the game the line at `place` belongs to, for one
+    /// operation: whoever looks for a pack of the line asks this before it
+    /// counts as gone ([`super::whereabouts`]).
+    ///
+    /// What this device remembers of a line may be from before its card and
+    /// another became one: packs may be in the other's folders since. So the
+    /// cards are read again when something asks (one listing, and one read
+    /// for each that changed), and the folders the line's card has now are
+    /// remembered.
+    pub fn cards(&self, place: &Place) -> Cards<'_> {
+        let place = place.clone();
+        Cards::new(move |named| {
+            self.forget_library();
+            let library = self.library()?;
+            let game = Game::of(&self.store, &library, &place, named)?;
+            let on = library::live(&library.records).filter(|r| r.lines.iter().any(|l| library::reads(l, place.dir())));
+            let new: Vec<String> = on.flat_map(|r| &r.folders).filter(|f| !place.folders.contains(f)).cloned().collect();
+            if !new.is_empty() {
+                logger::log("cloud", format!("{}: its card has more folders now: {new:?}", place.dir()));
+                let _ = state::update(|s| {
+                    for line in s.games.values_mut().filter_map(|g| g.line.as_mut()).filter(|l| l.dir() == place.dir()) {
+                        for folder in &new {
+                            if !line.folders.contains(folder) {
+                                line.folders.push(folder.clone());
+                            }
+                        }
+                    }
+                });
+            }
+            Ok(game)
+        })
+    }
+
     /// The folders under `games/` of the game `key` is an install of: those
     /// of its record, where its playtime, achievements, screenshots and
     /// artwork are ([`super::gamedata`]). What [`Cloud::place`] costs.
@@ -1340,7 +1393,8 @@ impl Cloud {
         let meta = SnapshotMeta::of(&manifest, key, line.view.get(id));
         let work = paths::staging_dir().join(format!("download-{}", ulid::Ulid::new()));
         let files = work.join("files");
-        let result = saves::fetch(&self.store, &line.place, &line.view, &manifest, None, &files, &work.join("packs"))
+        let result = self
+            .fetch(&self.store, &line.place, &line.view, &manifest, None, &files, &work.join("packs"))
             .and_then(|_| crate::snapshot::zip_dir(&files, &meta, dest));
         let _ = moment::remove_dir_all(&work);
         result

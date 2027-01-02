@@ -18,37 +18,40 @@
 //! - [`upload`] builds the new packs as zips ([`build`]) and uploads them.
 //!   The caller then writes the manifest ([`super::line::write_manifest`]):
 //!   that is what makes the snapshot exist.
-//! - [`verify`], once the manifest is written, looks whether the packs it
-//!   refers to are still there ([`gone_since`]) and puts back what another
-//!   device cleaned up in between. [`super::saves::publish`] does the same
-//!   with what the other snapshots of the line take from such a pack.
+//! - [`to_look_for`] (pure), once the manifest is written, names the packs it
+//!   refers to that another device may have cleaned up in between:
+//!   [`super::saves::publish`] looks for them and puts back what is gone.
 //! - [`read`] fetches the packs a manifest needs (all files, or a chosen
 //!   subset), checks every file against the manifest and only then puts the
-//!   files into the destination. A pack that is gone is [`MissingPack`].
+//!   files into the destination.
 //! - [`unused`] (pure) names the packs no manifest refers to any more.
-//! - For a pack that is gone ([`super::saves::put_back`]): [`take`] gets
-//!   files out of another pack, [`zip_contents`] and [`unzip`] out of a zip
-//!   kept on this device, and [`rebuild`] uploads the pack again under its
-//!   own name.
+//! - For a pack that is gone ([`super::saves::put_back`]): [`zip_contents`]
+//!   and [`unzip`] get files out of a zip kept on this device, and
+//!   [`rebuild`] uploads the pack again under its own name.
+//!
+//! Which folder of the game has a pack, and whether it is gone when none
+//! does, is for [`super::whereabouts`] to say, and for nobody else.
 //!
 //! | operation | requests |
 //! |---|---|
 //! | [`upload`] | 1 upload per new pack |
-//! | [`verify`], a snapshot made just now with all its files in its own packs | none |
-//! | [`verify`], otherwise | 1 list, and 1 upload per pack put back |
 //! | [`read`] | 1 download per pack that holds a wanted file |
 //!
 //! Sizes and thresholds are the policy of whoever writes, not part of the
 //! format: a reader only needs to follow `in`.
 
-use super::store::{join, Entry, Store};
+use super::store::{Entry, Store};
 use super::v2::{self, Extra, FileRef, Manifest};
+use super::whereabouts::{Cards, Search, Taken};
 use crate::moment;
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use zip::result::ZipError;
+
+pub use super::whereabouts::{gone_pack, missing_pack, MissingPack};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -58,8 +61,8 @@ const MIB: u64 = 1024 * 1024;
 pub const GRACE_DAYS: i64 = 7;
 
 /// [`unused`] never names a pack younger than this, whatever grace period it
-/// is given. [`verify`] relies on it: the packs a device has just uploaded
-/// for a snapshot it has just made need no second look.
+/// is given. [`to_look_for`] relies on it: the packs a device has just
+/// uploaded for a snapshot it has just made need no second look.
 const FRESH_HOURS: i64 = 24;
 
 /// The manifest field (an extension, docs/archive/plan-v2.md section 3.9) that says
@@ -408,64 +411,20 @@ fn put(store: &dyn Store, folder: &str, manifest: &Manifest, pack: &str, local: 
     sent
 }
 
-/// Call after the manifest is written: make sure the packs it refers to are
-/// in the cloud. Another device may have cleaned one up between the moment
-/// it was planned to be used and the moment the manifest appeared. A pack
-/// that is gone is uploaded again under its own id, with the files this
-/// manifest takes from it (manifests never change, so the pack is what gets
-/// repaired). Returns the packs put back.
+/// The packs of `manifest`, which was written a moment ago, that may be gone:
+/// another device may have cleaned one up between the moment it was planned
+/// to be used and the moment the manifest appeared. A pack that is gone is
+/// uploaded again under its own id, with the files this manifest takes from
+/// it (manifests never change, so the pack is what gets repaired).
 ///
-/// `folders` are the game's folders; what is put back goes into the first.
-/// One listing normally. None for a snapshot made within the last day whose
-/// files are all in its own packs: those were uploaded a moment ago and no
-/// clean-up touches a pack that young.
-///
-/// A pack it borrows that is gone while `local` doesn't have every file the
-/// manifest takes from it, as the manifest has it, can't be put back: the
-/// content is nowhere any more. That is a [`MissingPack`], and nothing is
-/// uploaded. One of its own packs that `local` can't rebuild is an ordinary
-/// error: the caller still has it as a zip and can upload it again.
-pub fn verify(store: &dyn Store, folders: &[String], manifest: &Manifest, local: &[LocalFile], staging: &Path) -> Result<Vec<String>> {
-    let (missing, _) = gone_since(store, folders, manifest)?;
-    if missing.is_empty() {
-        return Ok(Vec::new());
-    }
-    let Some(home) = folders.first() else {
-        bail!(crate::tr!("这个游戏在云端没有文件夹", "This game has no folder in the cloud"));
-    };
-    let at_hand = |pack: &str| files_in(manifest, pack).iter().all(|f| has(local, f));
-    if let Some(gone) = missing.iter().find(|p| !is_own(p.as_str(), &manifest.id) && !at_hand(p.as_str())) {
-        return Err(MissingPack { pack: gone.clone() }.into());
-    }
-    for pack in &missing {
-        put(store, home, manifest, pack, local, staging)?;
-    }
-    Ok(missing.into_iter().collect())
-}
-
-/// The part of [`verify`] that looks: the packs of `manifest`, written a
-/// moment ago, that are in none of `folders`, and the packs the listings it
-/// made show (all of the game's when one is missing). One listing normally;
-/// none for a snapshot made within the last day whose files are all in its
-/// own packs.
-pub fn gone_since(store: &dyn Store, folders: &[String], manifest: &Manifest) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
-    // A snapshot that waited in the queue has an old id: its own packs look
-    // old to a clean-up from the moment they are uploaded, and are checked
-    // like the ones it borrows.
+/// None for a snapshot made within the last day whose files are all in its
+/// own packs: those were uploaded a moment ago and no clean-up touches a pack
+/// that young. One that waited in the queue has an old id: its own packs look
+/// old to a clean-up from the moment they are uploaded, and are looked for
+/// like the ones it borrows.
+pub fn to_look_for(manifest: &Manifest) -> BTreeSet<String> {
     let fresh = pack_time(&manifest.id).is_some_and(|made| Utc::now().signed_duration_since(made) < chrono::Duration::hours(FRESH_HOURS));
-    let wanted: BTreeSet<String> = manifest.packs().into_iter().filter(|p| !(fresh && is_own(p, &manifest.id))).collect();
-    if wanted.is_empty() {
-        return Ok(Default::default());
-    }
-    if folders.is_empty() {
-        bail!(crate::tr!("这个游戏在云端没有文件夹", "This game has no folder in the cloud"));
-    }
-    listed_absent(store, folders, wanted)
-}
-
-/// Whether `local` has a file with the path, size and hash of `f`.
-fn has(local: &[LocalFile], f: &FileRef) -> bool {
-    local.iter().any(|l| l.path == f.path && l.size == f.size && l.hash == f.hash)
+    manifest.packs().into_iter().filter(|p| !(fresh && is_own(p, &manifest.id))).collect()
 }
 
 /// The files `manifest` takes from `pack`.
@@ -483,58 +442,6 @@ pub fn rebuild(store: &dyn Store, folder: &str, about: &Manifest, pack: &str, fi
     let sent = store.upload(&v2::pack_path(folder, pack), &zip);
     let _ = moment::remove_file(&zip);
     sent
-}
-
-/// The packs among `wanted` that are in none of `folders` (the game's), and
-/// what the listings showed: one listing per folder, until all are found.
-fn listed_absent(store: &dyn Store, folders: &[String], mut wanted: BTreeSet<String>) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
-    let mut seen = BTreeSet::new();
-    for folder in folders {
-        if wanted.is_empty() {
-            break;
-        }
-        let present = present(store, folder)?;
-        wanted.retain(|p| !present.contains(p));
-        seen.extend(present);
-    }
-    Ok((wanted, seen))
-}
-
-/// The packs of `manifest` (of layout 2) that are in none of `folders`.
-pub fn absent(store: &dyn Store, folders: &[String], manifest: &Manifest) -> Result<BTreeSet<String>> {
-    Ok(listed_absent(store, folders, manifest.packs())?.0)
-}
-
-/// The packs in all of `folders`, one listing each.
-pub fn present_in(store: &dyn Store, folders: &[String]) -> Result<BTreeSet<String>> {
-    let mut out = BTreeSet::new();
-    for folder in folders {
-        out.extend(present(store, folder)?);
-    }
-    Ok(out)
-}
-
-/// Download `pack` of `manifest` (whose manifest is in `line_dir`) and
-/// unpack `files` of it into `into` (`<into>/<path>`), each checked against
-/// the size and hash `manifest` gives it. A pack that is gone is a
-/// [`MissingPack`].
-pub fn take(
-    store: &dyn Store,
-    folders: &[String],
-    line_dir: &str,
-    manifest: &Manifest,
-    pack: &str,
-    files: &[&FileRef],
-    into: &Path,
-    staging: &Path,
-) -> Result<()> {
-    for f in files {
-        check_path(&f.path)?;
-    }
-    let scratch = Scratch::new(staging)?;
-    let zip = scratch.0.join("pack.zip");
-    fetch(store, &places(folders, line_dir, manifest, pack)?, pack, &zip)?;
-    extract(&zip, pack, files, into)
 }
 
 /// What a zip on this device holds (a pack waiting to be uploaded, a copy
@@ -561,54 +468,25 @@ pub fn zip_contents(zip: &Path) -> Vec<FileRef> {
 }
 
 /// Unpack `files` (as [`zip_contents`] gave them) from a zip on this device
-/// into `into`, each checked.
-pub fn unzip(zip: &Path, files: &[&FileRef], into: &Path) -> Result<()> {
+/// into `into`, each checked. The inner error says what is wrong with the
+/// zip; the outer one is about this device, whose disk may be full.
+pub fn unzip(zip: &Path, files: &[&FileRef], into: &Path) -> Result<Result<()>> {
     for f in files {
         check_path(&f.path)?;
     }
     let name = zip.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    extract(zip, &name, files, into)
+    extract(zip, &name, files, into, &mut vec![false; files.len()])
 }
 
 /// Whether `manifest` takes files from packs other than its own (`<id>`,
 /// `<id>-2`, ...): a large save's snapshot built on an earlier one, or a
 /// version that carries another platform's files. Those packs may be gone
-/// by the time it is uploaded, and [`verify`] needs the save files to put
-/// them back.
+/// by the time it is uploaded, and putting them back takes the save files.
 pub fn borrows(manifest: &Manifest) -> bool {
     manifest.packs().iter().any(|p| !is_own(p, &manifest.id))
 }
 
-/// The ids of the packs in one folder of the game.
-fn present(store: &dyn Store, folder: &str) -> Result<BTreeSet<String>> {
-    let listing = store.list(&v2::packs_dir(folder))?;
-    Ok(listing.iter().filter(|e| !e.is_dir).filter_map(|e| e.name.strip_suffix(".zip")).map(str::to_string).collect())
-}
-
 // --------------------------------------------------------------------- read
-
-/// A pack a snapshot needs is not in the cloud. The snapshot is incomplete
-/// until a device that has the content puts the pack back
-/// ([`super::saves::put_back`]); it is marked so that no device tries to
-/// take it meanwhile ([`super::saves::mark`]), and the local saves are left
-/// as they are.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MissingPack {
-    pub pack: String,
-}
-
-impl std::fmt::Display for MissingPack {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let text = crate::tr!("这个版本不完整：云端缺少内容包 {}", "This version is incomplete: the content pack {} is missing from the cloud", self.pack);
-        write!(f, "{text}")
-    }
-}
-impl std::error::Error for MissingPack {}
-
-/// The pack that is missing, when that is why reading failed.
-pub fn missing_pack(e: &anyhow::Error) -> Option<&MissingPack> {
-    e.chain().find_map(|c| c.downcast_ref::<MissingPack>())
-}
 
 /// Fetch files of a snapshot into `dest` (`<dest>/<canonical path>`): all of
 /// them, or the paths in `only`.
@@ -625,10 +503,25 @@ pub fn missing_pack(e: &anyhow::Error) -> Option<&MissingPack> {
 /// it was. All that can still fail once the moving has begun is this
 /// device's own disk. Files already in `dest` under the same path are
 /// replaced, others are left alone.
+///
+/// `folders` have to be all of the game's: a pack that is in none of them is
+/// gone. Where a device may not know them all: [`read_with`].
 pub fn read(store: &dyn Store, folders: &[String], line_dir: &str, manifest: &Manifest, only: Option<&[String]>, dest: &Path, staging: &Path) -> Result<()> {
+    read_with(&mut Search::among(store, folders, &Cards::at_hand()), line_dir, manifest, only, dest, staging)
+}
+
+/// Why this build can't read the snapshot, when it was written with features
+/// it doesn't know.
+pub(super) fn needs_newer(manifest: &Manifest) -> Option<String> {
     let lacking = manifest.unsupported();
-    if !lacking.is_empty() {
-        bail!(crate::tr!("这个版本要用更新的 Ludonimbus 才能读取（{}）", "This version needs a newer Ludonimbus to be read ({})", lacking.join(", ")));
+    (!lacking.is_empty())
+        .then(|| crate::tr!("这个版本要用更新的 Ludonimbus 才能读取（{}）", "This version needs a newer Ludonimbus to be read ({})", lacking.join(", ")))
+}
+
+/// [`read`], from wherever `search` finds the packs.
+pub fn read_with(search: &mut Search<'_>, line_dir: &str, manifest: &Manifest, only: Option<&[String]>, dest: &Path, staging: &Path) -> Result<()> {
+    if let Some(why) = needs_newer(manifest) {
+        bail!(why);
     }
     let by_path: BTreeMap<&str, &FileRef> = manifest.files.iter().map(|f| (f.path.as_str(), f)).collect();
     let wanted: Vec<&FileRef> = match only {
@@ -657,8 +550,13 @@ pub fn read(store: &dyn Store, folders: &[String], line_dir: &str, manifest: &Ma
         // Named by position: a pack id from the cloud isn't trusted as a
         // local file name.
         let zip = scratch.0.join(format!("pack-{n}.zip"));
-        fetch(store, &places(folders, line_dir, manifest, pack)?, pack, &zip)?;
-        extract(&zip, pack, files, &checked)?;
+        match search.take(line_dir, manifest, pack, files, &checked, &zip)? {
+            Taken::From(_) => {}
+            // What one copy lacks another may have.
+            Taken::Damaged(_, has) if has.len() == files.len() => {}
+            Taken::Damaged(e, _) => return Err(e),
+            Taken::Missing(gone) => return Err(gone.into()),
+        }
         // One pack on disk at a time.
         let _ = moment::remove_file(&zip);
     }
@@ -679,73 +577,69 @@ pub fn read(store: &dyn Store, folders: &[String], line_dir: &str, manifest: &Ma
     Ok(())
 }
 
-/// Where a pack of `manifest` may be, the likeliest place first.
-fn places(folders: &[String], line_dir: &str, manifest: &Manifest, pack: &str) -> Result<Vec<String>> {
-    // `join` would take a `/` in the name as a folder.
-    if !is_file_name(pack) {
-        bail!(crate::tr!("内容包的名字无效：{pack}", "Invalid content pack name: {pack}"));
-    }
-    if manifest.v < 2 {
-        return Ok(vec![join(&[line_dir, &format!("{pack}.zip")])]);
-    }
-    // Nowhere to look is a mistake of the caller, not a pack that is gone.
-    if folders.is_empty() {
-        bail!(crate::tr!("这个游戏在云端没有文件夹", "This game has no folder in the cloud"));
-    }
-    Ok(folders.iter().map(|folder| v2::pack_path(folder, pack)).collect())
-}
-
-/// Download a pack from the first of `places` that has it.
-fn fetch(store: &dyn Store, places: &[String], pack: &str, dest: &Path) -> Result<()> {
-    let mut failed = Vec::new();
-    for path in places {
-        match store.download(path, dest) {
-            Ok(()) => return Ok(()),
-            // No connection says nothing about the pack: the caller tries
-            // again later.
-            Err(e) if super::is_unavailable(&e) => return Err(e),
-            Err(e) => failed.push((path, e)),
-        }
-    }
-    // A store reports a file that isn't there like any other failure. Only
-    // now, when no place gave the pack, is a listing spent on telling "gone"
-    // from "there, but the download failed".
-    for (path, e) in failed {
-        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
-        if store.list(dir)?.iter().any(|x| !x.is_dir && x.name == name) {
-            return Err(e.context(crate::tr!("下载内容包 {pack} 失败", "Couldn't download the content pack {pack}")));
-        }
-    }
-    Err(MissingPack { pack: pack.to_string() }.into())
-}
-
-/// Unpack `files` from a downloaded pack into `into`, checking each against
-/// the manifest.
-fn extract(zip: &Path, pack: &str, files: &[&FileRef], into: &Path) -> Result<()> {
+/// Unpack `files` from the pack at `zip`, on this device, into `into`, each
+/// checked against the manifest: a pack may have been put back in part
+/// ([`super::saves::put_back`]), and what is in it is as good as ever. `has`
+/// says which of them are in `into` as they should be. One that is there
+/// already, from another copy of the pack, is only checked here. The inner
+/// error says what is wrong with this copy; the outer one is about this
+/// device, whose disk may be full.
+pub(super) fn extract(zip: &Path, pack: &str, files: &[&FileRef], into: &Path, has: &mut [bool]) -> Result<Result<()>> {
+    // What the system reports says nothing about what is in the pack.
+    let here = |e: &std::io::Error| e.raw_os_error().is_some() || e.kind() == std::io::ErrorKind::WriteZero;
     let damaged = || crate::tr!("内容包 {pack} 已损坏", "The content pack {pack} is damaged");
-    let mut archive = zip::ZipArchive::new(moment::open(zip)?).with_context(damaged)?;
-    for f in files {
-        let mut entry = archive
-            .by_name(&format!("files/{}", f.path))
-            .map_err(|_| anyhow!(crate::tr!("内容包 {pack} 里缺少文件 {}", "The content pack {pack} is missing the file {}", f.path)))?;
+    let unreadable = || crate::tr!("无法读取 {}", "Can't read {}", zip.display());
+    let mut archive = match zip::ZipArchive::new(moment::open(zip).with_context(unreadable)?) {
+        Err(ZipError::Io(e)) if here(&e) => return Err(e).with_context(unreadable),
+        Err(e) => return Ok(Err(e).with_context(damaged)),
+        Ok(archive) => archive,
+    };
+    let mut check = |f: &FileRef, unpack: bool| -> Result<Result<()>> {
+        let mut entry = match archive.by_name(&format!("files/{}", f.path)) {
+            Err(ZipError::Io(e)) if here(&e) => return Err(e).with_context(unreadable),
+            Err(_) => {
+                return Ok(Err(anyhow!(crate::tr!("内容包 {pack} 里缺少文件 {}", "The content pack {pack} is missing the file {}", f.path))));
+            }
+            Ok(entry) => entry,
+        };
         let path = local_path(into, &f.path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut out = moment::create(&path).with_context(|| crate::tr!("无法写入 {}", "Can't write {}", path.display()))?;
+        let unwritable = || crate::tr!("无法写入 {}", "Can't write {}", path.display());
+        let mut out: Box<dyn Write> = match unpack {
+            true => {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                Box::new(moment::create(&path).with_context(unwritable)?)
+            }
+            false => Box::new(std::io::sink()),
+        };
         // One byte past the size in the manifest is enough to see that an
         // entry is too long, without unpacking whatever it claims to hold.
-        let (size, hash) = copy_hashed(&mut entry, &mut out, f.size.saturating_add(1)).with_context(damaged)?;
+        let (size, hash) = match copy_hashed(&mut entry, &mut *out, f.size.saturating_add(1)) {
+            Err(e) if here(&e) => return Err(e).with_context(unwritable),
+            Err(e) => return Ok(Err(e).with_context(damaged)),
+            Ok(copied) => copied,
+        };
         out.flush()?;
         if size != f.size || hash != f.hash {
-            bail!(crate::tr!(
+            return Ok(Err(anyhow!(crate::tr!(
                 "内容包 {pack} 里的文件 {} 和这个版本记录的不一致",
                 "The file {} in the content pack {pack} isn't what this version recorded",
                 f.path
-            ));
+            ))));
+        }
+        Ok(Ok(()))
+    };
+    let mut wrong = None;
+    for (f, has) in files.iter().zip(has) {
+        match check(f, !*has)? {
+            Ok(()) => *has = true,
+            Err(e) => {
+                wrong.get_or_insert(e);
+            }
         }
     }
-    Ok(())
+    Ok(wrong.map_or(Ok(()), Err))
 }
 
 /// Move a checked file to its place. A rename when both are on one drive;
@@ -858,7 +752,7 @@ fn copy_hashed(from: &mut dyn Read, to: &mut dyn Write, limit: u64) -> std::io::
 
 /// A canonical path becomes a zip entry and a path below a local folder: it
 /// must stay inside both (the rules of 0.6, snapshot.rs).
-fn check_path(p: &str) -> Result<()> {
+pub(super) fn check_path(p: &str) -> Result<()> {
     let ok = !p.is_empty() && !p.contains('\\') && !p.contains(':') && p.split('/').all(|c| !c.is_empty() && c != "." && c != "..");
     if !ok {
         bail!(crate::tr!("快照中包含不安全的路径：{p}", "The snapshot contains an unsafe path: {p}"));
@@ -866,7 +760,7 @@ fn check_path(p: &str) -> Result<()> {
     Ok(())
 }
 
-fn is_file_name(s: &str) -> bool {
+pub(super) fn is_file_name(s: &str) -> bool {
     !s.is_empty() && s != "." && s != ".." && !s.contains(['/', '\\', ':'])
 }
 

@@ -449,9 +449,11 @@ fn log(msg: impl AsRef<str>) {
 }
 
 /// The cloud can't take what this device wants to write right now, and
-/// will later: it can't be reached, or another device is upgrading it.
+/// will later: it can't be reached, another device is upgrading it, or a pack
+/// the version builds on wasn't found and nobody can tell whether it is gone.
 pub(crate) fn must_wait(e: &anyhow::Error) -> bool {
-    cloud::is_unavailable(e) || cloud::upgrade::is_busy(e)
+    let unsure = || cloud::packs::missing_pack(e).is_some_and(|m| !m.is_certain());
+    cloud::is_unavailable(e) || cloud::upgrade::is_busy(e) || unsure()
 }
 
 // ------------------------------------------------------------ what was synced
