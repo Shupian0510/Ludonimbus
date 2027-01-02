@@ -286,6 +286,7 @@ Issues and pull requests are welcome, especially new emulator and game save rule
 - [borealis](https://github.com/xfangfang/borealis) (Apache-2.0): the Switch app's interface.
 - [Kenney Input Prompts](https://kenney.nl/assets/input-prompts) (CC0): the big screen's controller button glyphs.
 - [Tauri](https://tauri.app/)
+- [SQLite](https://sqlite.org/) (public domain) and [rusqlite](https://github.com/rusqlite/rusqlite) (MIT): the database of this device's sync records.
 
 ## License
 

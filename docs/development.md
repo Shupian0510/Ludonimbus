@@ -328,7 +328,7 @@ cargo test --manifest-path services/report-relay/Cargo.toml
 ## 项目结构
 
 ```text
-crates/core          同步引擎：存档扫描、快照、云盘、Steam 快捷方式、同步判定、Millennium 安装、给 Steam 插件用的本机接口（localapi）
+crates/core          同步引擎：存档扫描、快照、云盘、Steam 快捷方式、同步判定、同步记录的数据库（ledger）、Millennium 安装、给 Steam 插件用的本机接口（localapi）
 crates/cli           ludonimbus 命令行
 crates/runner        ludonimbus-run，Steam 快捷方式实际启动的程序
 crates/agent         ludonimbus-agent，不带界面的后台服务（Steam Deck 游戏模式）

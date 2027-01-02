@@ -149,6 +149,8 @@ jobs:
           cd app
           npm ci
           npx tauri build --bundles appimage,deb
+      - name: The app keeps its SQLite to itself
+        run: bash scripts/check-own-sqlite.sh target/release/ludonimbus-app
       # The package itself, on this architecture, in a home of its own: the
       # background service puts the launch wrapper and Ludusavi outside the
       # AppImage, where Steam starts them, and Ludusavi runs from there (1.0.1

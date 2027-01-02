@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
-import { affected, capabilities, changes, checkLinks, checkMain, needsBuild, review, tracked } from "./check-engineering.mjs";
+import { affected, capabilities, changes, checkLinks, checkMain, checkRecords, needsBuild, review, tracked } from "./check-engineering.mjs";
 
 const row = "| sync-all | Desktop and Decky | [run](../core/run.rs) | [test](../core/tests/upload.rs) |";
 const fixture = "rules/games/a/switch/slot 1/存档.sav";
@@ -69,6 +69,29 @@ test("relative links and local heading anchors must resolve", () => {
   assert.throws(() => check("missing.md"), /unresolved/);
   assert.throws(() => check("guide.md#gone"), /heading/);
   assert.throws(() => checkLinks("docs/feature-matrix.md", row, new Set(["core/run.rs"])), /upload.rs/);
+});
+
+test("only one module opens the sync records", (t) => {
+  const check = (path, text) => checkRecords(new Set(["crates/", path]), () => text);
+  for (const path of ["crates/core/src/ledger/db.rs", "crates/core/tests/ledger/main.rs", "crates/core/Cargo.toml", "docs/development.md"]) {
+    check(path, 'dir.join("sync.db"); use rusqlite::Connection;');
+  }
+  for (const path of ["crates/core/src/sync/mod.rs", "crates/core/src/ledger.rs", "crates/core/tests/sync_v2.rs", "app/src-tauri/src/main.rs", "plugin-decky/main.py",
+    "scripts/install-linux.sh"]) {
+    assert.throws(() => check(path, 'copy("sync.db")'), new RegExp("^Error: " + path + ": sync.db"));
+  }
+  assert.throws(() => check("crates/cli/Cargo.toml", 'rusqlite = "0.44"'), /rusqlite/);
+  assert.throws(() => check("app/src-tauri/Cargo.toml", 'libsqlite3-sys = "0.41"'), /libsqlite3/);
+  // Other databases, and words that only look like it.
+  check("crates/core/src/openlist.rs", '"type": "sqlite3", "data.db", "resync.dbx", "my_sync.db"');
+  // As CI runs it.
+  const { put, run } = repo(t, project);
+  put("crates/core/src/ledger/db.rs", '"sync.db"');
+  assert.equal(run({}).status, 0);
+  put("crates/core/src/state.rs", '"sync.db"');
+  const { status, said } = run({});
+  assert.notEqual(status, 0);
+  assert.ok(said.includes("crates/core/src/state.rs: sync.db belongs to crates/core/src/ledger alone"), said);
 });
 
 test("each capability needs a distinct key and a test", () => {

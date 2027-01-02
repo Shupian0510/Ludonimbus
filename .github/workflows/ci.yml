@@ -199,6 +199,8 @@ jobs:
         run: |
           bash scripts/prepare-sidecars.sh --stand-ins
           cargo build --locked -p ludonimbus-app
+      - name: Desktop app keeps its SQLite to itself
+        run: bash scripts/check-own-sqlite.sh target/debug/ludonimbus-app
       - name: Desktop app tests
         run: cargo test --locked -p ludonimbus-app
       - name: Clippy
