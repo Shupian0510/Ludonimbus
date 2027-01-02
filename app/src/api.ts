@@ -185,6 +185,7 @@ export type {
   SteamArtState,
   SteamCloudApp,
   SteamCloudDone,
+  SteamCloudNow,
   SteamCloudState,
   SteamCloudStatus,
   SteamPluginProgress,

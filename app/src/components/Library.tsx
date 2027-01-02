@@ -10,7 +10,7 @@ import { bytes, duration, playtimeTip, relTime, statusInfo } from "../format";
 import { currentLang, msg, useT } from "../i18n";
 import { sceneIs } from "../scene";
 import { type SourceGroup, tagText } from "../source";
-import { notBackedUp, syncRuleOf, syncRuleText } from "../syncRule";
+import { notBackedUp, onlyBackedUp, syncRuleOf, syncRuleText } from "../syncRule";
 import { useFlip } from "../useFlip";
 import { AddToSteam } from "./AddToSteam";
 import { EmulatorPanel } from "./EmulatorPanel";
@@ -110,7 +110,8 @@ function memberState(m: Member, check: StatusReport | undefined, checking: boole
     if (st === "canRestore" && !g.autoPull) return { label: s.canRestore, tone: "info", icon: "download", actionable: true, rank: 4 };
   }
   if (g.running) return { label: t.library.running, tone: "info", icon: "play", actionable: false, rank: 10 };
-  if (st === "cloudNewer" || st === "canRestore") return { label: `${s[st]} · ${t.hub.autoPulled}`, tone: "info", icon: "download", actionable: false, rank: 11 };
+  if (st === "cloudNewer" || st === "canRestore")
+    return { label: onlyBackedUp(g) ? s[st] : `${s[st]} · ${t.hub.autoPulled}`, tone: "info", icon: "download", actionable: false, rank: 11 };
   // Saves here the cloud doesn't have yet go up by themselves: said, never asked.
   if (waitsToUpload(g, check)) return { label: st === "notUploaded" ? s.notUploaded : s.localChanged, tone: "info", icon: "upload", actionable: false, rank: 12 };
   if (!check) return { label: checking ? t.library.checking : t.library.notChecked, tone: "muted", icon: checking ? "sync" : "clock", actionable: false, rank: 40 };
@@ -1595,7 +1596,8 @@ export function Library({
   /** 「收藏」 beside a card's name: a small mark, never on the cover. */
   /** Small marks beside a card's name: a favourite; online auto-sync on (sync/auto.rs). */
   const flags = (c: Card) => {
-    const auto = c.members.some((m) => m.game?.auto.on && m.game.autoSync);
+    // Not while nothing comes here by itself (`GameView.autoPull`).
+    const auto = c.members.some((m) => m.game?.auto.on && m.game.autoPull);
     if (!c.favorite && !auto) return null;
     return (
       <span className="card-flags">

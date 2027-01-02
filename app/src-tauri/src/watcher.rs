@@ -403,6 +403,7 @@ impl Unwrapped {
                         logger::log("watcher", format!("{}: Steam Cloud is on again; backup only from now on", g.key));
                         let _ = app.emit("library-changed", ());
                     }
+                    Ok(Polled::Waits(report)) => hear(&app, ctx.cfg.cloud_newer_notifications, Told::Checked { game: g, report: &report, up: false }),
                     Ok(Polled::Synced(out)) => {
                         logger::log("watcher", format!("{}: background sync (no wrapper) {out:?}", g.key));
                         if !out.is_final() {

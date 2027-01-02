@@ -9,6 +9,7 @@
 use ludonimbus_core::config::{self, AppConfig, CloudConfig, GameEntry};
 use ludonimbus_core::snapshot::Trigger;
 use ludonimbus_core::state;
+use ludonimbus_core::steamcloud::Look;
 use ludonimbus_core::sync::auto::{self, Doorbell};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Skip, Status};
 use std::fs;
@@ -141,7 +142,7 @@ fn online_auto_sync_takes_what_continues_the_saves_here() {
     // Turned on from B: the newer version continues B's saves, so it comes.
     b.set_auto(true);
     assert!(auto::on(&b.entry()));
-    assert!(sync::pulls_by_itself(&b.entry()));
+    assert!(sync::pulls_by_itself(&b.entry(), &mut Look::here()));
     pulled(b.sync(Trigger::Passive));
     assert_eq!(b.read(), "v2");
 

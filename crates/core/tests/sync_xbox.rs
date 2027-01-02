@@ -527,7 +527,7 @@ fn steam_first(root: &Path) {
     a.write("Saves/0.celeste", "chapter 9");
     let steam = uploaded(a.sync());
     let before = tree(&b.wgs);
-    assert!(matches!(b.sync(), Outcome::Skipped { why: Skip::XboxContainers, ref cloud } if cloud.id == steam));
+    assert!(matches!(b.sync(), Outcome::Skipped { why: Skip::XboxContainers, ref cloud, .. } if cloud.id == steam));
     assert!(matches!(b.try_sync(Resolution::Auto, Trigger::PreLaunch).unwrap(), Outcome::Skipped { why: Skip::XboxContainers, .. }));
     assert_eq!(tree(&b.wgs), before);
     assert_eq!(b.status(), Status::CloudNewer);

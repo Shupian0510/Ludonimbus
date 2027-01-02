@@ -21,6 +21,7 @@ import { importText } from "./CloudFound";
 import { CloudDevices, familyOf, type Member, variantLabel, VersionSwitch } from "./SaveLibrary";
 import { Saves } from "./Saves";
 import { TakeOverDialog } from "./SteamCloud";
+import { syncAtOnce } from "./SteamGames";
 import { Bars, DeviceChip, Stat, When } from "./kit";
 import { Button, Hint, Icon, Modal, Spinner, useUi } from "./ui";
 
@@ -174,8 +175,7 @@ export function CloudGameDetail({
       const [d] = await api.steamCloudAdd([appid]);
       if (!d?.key || d.error) throw new Error(d?.error ?? "");
       forgetScan();
-      if (mode === "sync" && cloudUsed) return setTaking({ key: d.key, name: game.name });
-      if (mode === "sync") await api.updateGame(d.key, { autoSync: true });
+      if (mode === "sync" && !(await syncAtOnce(d.key))) return setTaking({ key: d.key, name: game.name });
       ui.toast(mode === "sync" ? m.syncOn(game.name) : m.backupOn(game.name), "ok");
       await onAdded(d.key);
     } catch (e) {

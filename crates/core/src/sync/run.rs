@@ -30,6 +30,7 @@ use crate::cloud::{self, line, packs, v2};
 use crate::config::{self, GameEntry};
 use crate::snapshot::{self, LocalState, SnapshotSummary, Trigger};
 use crate::state;
+use crate::steamcloud::Look;
 use anyhow::{bail, Result};
 use chrono::Utc;
 
@@ -127,12 +128,13 @@ pub fn upload(ctx: &Ctx, game: &GameEntry) -> Result<Outcome> {
 /// the wrapper). Any other game only uploads by itself; it shows that the
 /// cloud has newer saves, and the user takes them, unless the user turned
 /// on online auto-sync for its line ([`super::auto`]). A game whose saves
-/// Steam Cloud keeps is Steam's to bring up to date.
-pub fn pulls_by_itself(game: &GameEntry) -> bool {
-    game.auto_sync
-        && (game.steam.as_ref().is_some_and(|s| s.enabled)
-            || game.store.as_ref().is_some_and(|s| s.mode == config::StoreMode::Managed)
-            || super::auto::on(game))
+/// Steam Cloud keeps is Steam's to bring up to date, and while it can't be
+/// told whether it still doesn't (`steam`), nothing comes by itself either
+/// ([`Skip::SteamCloudUnsure`]).
+pub fn pulls_by_itself(game: &GameEntry, steam: &mut Look) -> bool {
+    let allowed =
+        game.steam.as_ref().is_some_and(|s| s.enabled) || game.store.as_ref().is_some_and(|s| s.mode == config::StoreMode::Managed) || super::auto::on(game);
+    game.auto_sync && allowed && steam.unsure(game).is_none()
 }
 
 fn run(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Trigger, gate: &Gate, upload: bool) -> Result<Outcome> {
@@ -257,8 +259,10 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         offline(ctx, game, trigger, e, &still)
     };
     still()?;
-    // A game Steam installed is managed only while Steam Cloud stays off.
-    let game = &crate::steamcloud::rechecked(&ctx.cfg, fresh(ctx, game));
+    // A game Steam installed is managed only while Steam Cloud stays off;
+    // while that can't be told, nothing is written into its saves by itself.
+    let (game, unsure) = crate::steamcloud::rechecked(&ctx.cfg, fresh(ctx, game));
+    let game = &game;
     if crate::pause::is_paused() {
         return match ctx.cloud() {
             Err(e) if cloud::is_not_configured(&e) => Ok(Outcome::NoCloud),
@@ -384,10 +388,13 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
             after
         };
         if missing_here(&local, &st) && !matches!(trigger, Trigger::PreLaunch | Trigger::SyncNow) {
-            action = hold(action, Skip::SavesMissing, &|a| not_into_missing(&game.key, a));
+            action = hold(action, Skip::SavesMissing { unsure: None }, &|a| not_into_missing(&game.key, a));
         }
         if game.backup_only() {
             action = hold(action, Skip::SteamCloud, &|a| backup_only(game, a, &loc, &seen));
+        }
+        if let Some(why) = unsure {
+            action = hold(action, Skip::SteamCloudUnsure { why }, &|a| upload_only(&game.key, a));
         }
         if upload || only_uploads(game, trigger) {
             action = hold(action, Skip::NotByItself, &|a| upload_only(&game.key, a));
@@ -399,9 +406,13 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
         action = hold(action, Skip::TooNew { version }, &|a| not_too_new(game, a, &seen, &local));
     }
     let device = ctx.device();
-    // Asked while this device still is at the version the files are missing
-    // from.
-    let missing_stay = resolution == Resolution::Auto && (stay_missing(game, trigger, upload) || may_have_moved(game, &local));
+    // Why the files missing here stay so; `None`: they are written back.
+    // Asked while this device still is at the version they are missing from.
+    let missing_stay = match resolution {
+        Resolution::Auto if stay_missing(game, trigger, upload) || may_have_moved(game, &local) => Some(Skip::SavesMissing { unsure: None }),
+        Resolution::Auto if unsure.is_some() => Some(Skip::SavesMissing { unsure }),
+        _ => None,
+    };
 
     // A line may need requests of its own before a version can go up: the
     // game's card in the cloud, or the whole cloud brought up to date. Here
@@ -415,7 +426,7 @@ fn sync_locked(ctx: &Ctx, game: &GameEntry, resolution: Resolution, trigger: Tri
     still()?;
     let outcome = match (action, &resolution) {
         (Action::Nothing, _) => match skipped.and_then(|(why, id)| summary_of(&seen, &id).map(|cloud| (why, cloud))) {
-            Some((why, cloud)) => Outcome::Skipped { why, cloud },
+            Some((why, cloud)) => Outcome::skipped(why, &local, cloud),
             None if local.is_empty() => Outcome::NothingToSave,
             None => Outcome::UpToDate,
         },
@@ -545,8 +556,8 @@ pub(super) fn missing_here(local: &LocalState, st: &state::GameState) -> bool {
 /// Whether a sync that nobody chose leaves the files missing here
 /// ([`LocalState::unseen`]) to the user, for what holds back a newer version
 /// too: nothing is written after playing or in the background
-/// ([`not_into_missing`]), nor by 「全部同步」 ([`upload`]), nor into saves
-/// Steam Cloud keeps or into the Xbox app's containers.
+/// ([`not_into_missing`]), nor by 「全部同步」 (`upload`), which only uploads, nor
+/// into saves Steam Cloud keeps or into the Xbox app's containers.
 fn stay_missing(game: &GameEntry, trigger: Trigger, upload: bool) -> bool {
     !matches!(trigger, Trigger::PreLaunch | Trigger::SyncNow) || upload || game.backup_only() || crate::bind::has_wgs(&game.bind)
 }
@@ -556,7 +567,8 @@ fn stay_missing(game: &GameEntry, trigger: Trigger, upload: bool) -> bool {
 ///
 /// - They are written back ([`Session::bring_back`]) when the user takes the
 ///   cloud's saves, and where a newer version would be written too, unless
-///   they `stay` ([`stay_missing`], [`may_have_moved`]).
+///   they `stay` ([`stay_missing`], [`may_have_moved`], or it can't be told
+///   whether Steam Cloud is still off).
 /// - Otherwise the sync says that they are missing, as it does when all are
 ///   ([`Skip::SavesMissing`]). So it does when they can't be written back
 ///   (their drive isn't there), which keeps no game from starting.
@@ -565,13 +577,15 @@ fn stay_missing(game: &GameEntry, trigger: Trigger, upload: bool) -> bool {
 ///   files have no place here any more ([`state::LeftOut`]).
 ///
 /// A version that was just uploaded took them along unchanged, and is what
-/// the sync says it did.
+/// the sync says it did. Only before a launch it says what is missing when
+/// just that doubt keeps it so: the user is asked then, and the game would
+/// start without those files otherwise.
 fn with_missing(
     s: &mut Session,
     game: &GameEntry,
     local: &LocalState,
     done: Outcome,
-    stay: bool,
+    stay: Option<Skip>,
     resolution: &Resolution,
     trigger: Trigger,
 ) -> Result<Outcome> {
@@ -583,7 +597,7 @@ fn with_missing(
     let key = &game.key;
     let Some(at) = state::game(key).last_synced_id.and_then(|id| summary_of(&s.line.view, &id)) else { return Ok(done) };
     let chosen = matches!(resolution, Resolution::UseCloud(_));
-    let back = if stay { Ok(0) } else { s.bring_back(local) };
+    let back = if stay.is_some() { Ok(0) } else { s.bring_back(local) };
     match back {
         Ok(n) if n > 0 && !uploaded => return Ok(Outcome::Pulled { id: at.id, device: at.device_name, created_at: at.created_at }),
         Ok(0) if chosen && !uploaded => return s.pull(local, &at.id),
@@ -592,7 +606,14 @@ fn with_missing(
         Err(e) if !uploaded && (chosen || trigger == Trigger::SyncNow || is_gave_up(&e)) => return Err(e),
         Err(e) => log(format!("{key}: writing back what is missing here failed: {e:#}")),
     }
-    Ok(if uploaded { done } else { Outcome::Skipped { why: Skip::SavesMissing, cloud: at } })
+    let unsure = match stay {
+        Some(Skip::SavesMissing { unsure }) => unsure.filter(|_| !snapshot::can_come_back(game, local).is_empty()),
+        _ => None,
+    };
+    Ok(match uploaded && !(unsure.is_some() && trigger == Trigger::PreLaunch) {
+        true => done,
+        false => Outcome::skipped(Skip::SavesMissing { unsure }, local, at),
+    })
 }
 
 /// What a sync that nobody chose does when saves here are gone

@@ -6,7 +6,7 @@ import { msg, useT } from "../i18n";
 import { pcgwSaves } from "../links";
 import { sceneIs } from "../scene";
 import { detectedGroup, groupBySource } from "../source";
-import { notBackedUp, syncRuleOf, syncRuleText } from "../syncRule";
+import { notBackedUp, steamMayAsk, syncRuleOf, syncRuleText } from "../syncRule";
 import { AddToSteam } from "./AddToSteam";
 import { ArtPicker } from "./ArtPicker";
 import { GameBackupPanel } from "./GameBackup";
@@ -104,7 +104,7 @@ export function GameDetail({
   useEffect(() => {
     const target = sceneIs("game-files")
       ? () => document.getElementById("game-backup")
-      : sceneIs("game-steam-settings")
+      : sceneIs("game-steam-settings", "game-steam-unsure", "game-steam-no-cloud")
         ? () => document.querySelector(".detail-body .cards2")
         : sceneIs("game-screenshots", "game-achievements", "versions", "save-sources")
         ? () => document.querySelector(".detail-body .tabs")
@@ -222,7 +222,7 @@ export function GameDetail({
     [
       game.xboxContainers ? t.saves.xboxNote : "",
       tooNew ? t.saves.tooNew(tooNew) : "",
-      game.store && game.store.mode !== "managed" ? t.steamCloud.restoreNote : "",
+      steamMayAsk(game) ? t.steamCloud.restoreNote : "",
     ].filter(Boolean);
   const confirmWrite = async (title: string, notes: string[]) =>
     notes.length === 0 ||
@@ -270,7 +270,7 @@ export function GameDetail({
   const idle = notBackedUp(game);
   const steamUse = useSteamUse(() => after());
   const backUpAgain = () =>
-    steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: useOf(game.store!.mode, game.autoSync, true), cloudUsed: true }, "backup");
+    steamUse.change({ appid: game.store!.appid, key: game.key, name: game.name, use: useOf(game.store!.mode, game.autoSync, true), cloud: "on" }, "backup");
 
   // 备份 / 打开存档文件夹 / 不再管理: the same actions as the card's menu in the save library.
   const actions = useSaveActions({
@@ -720,7 +720,7 @@ export function GameDetail({
             )}
           </section>
           {game.store ? (
-            <SteamGamePanel game={game} onChanged={() => after()} />
+            <SteamGamePanel game={game} paused={!!overview.paused} onChanged={() => after()} />
           ) : (
             <section className={`panel steam-card${game.steam?.enabled ? " on" : ""}`}>
               <div className="panel-head">

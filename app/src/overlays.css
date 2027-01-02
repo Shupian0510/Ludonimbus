@@ -610,6 +610,10 @@ img.game-icon:not([data-loaded]) {
   align-items: flex-start;
   animation: rise-in var(--dur-3) var(--ease-out) backwards;
 }
+/* The last thing in a card: the card's own padding is enough. */
+.panel > .alert:last-child {
+  margin-bottom: 0;
+}
 .alert-icon {
   display: grid;
   place-items: center;

@@ -12,8 +12,13 @@ import { msg } from "./i18n";
  *   (`sync::pulls_by_itself`); started any other way, the tray uploads.
  * - `background`: a Steam game Ludonimbus manages without the wrapper: the
  *   tray takes newer saves while it isn't running and uploads after it.
+ * - `uploadsOnly`: a Steam game Ludonimbus manages, while it can't be told
+ *   whether Steam Cloud is still off for it (`StoreView.unsure`): saves go up
+ *   as ever, newer ones in the cloud wait for the user.
  * - `steamCloud`: Steam Cloud keeps the saves; Ludonimbus stores versions of
  *   them and never writes into them.
+ * - `backupOnly`: the same game while Steam Cloud doesn't sync it either
+ *   (`onlyBackedUp`): nothing does.
  * - `onExit`: the tray uploads after the game exits; newer saves in the
  *   cloud wait for the user ("取回").
  * - `online`: online auto-sync is on for its line (`sync/auto.rs`): the
@@ -25,7 +30,7 @@ import { msg } from "./i18n";
  *   saves and Ludonimbus does nothing with it; what it backed up before
  *   stays in the cloud.
  */
-export type SyncRule = "paused" | "off" | "steamLaunch" | "background" | "steamCloud" | "onExit" | "online" | "byHand" | "none";
+export type SyncRule = "paused" | "off" | "steamLaunch" | "background" | "uploadsOnly" | "steamCloud" | "backupOnly" | "onExit" | "online" | "byHand" | "none";
 
 /** Saves the cloud's newer saves can simply replace: none here, or an older version of the line (as an import takes them, core cloudimport.rs). */
 export const takeable = (c?: StatusReport) => !!c && (c.status === "canRestore" || c.status === "cloudNewer" || c.status === "savesMissing") && !c.tooNew;
@@ -43,13 +48,33 @@ export function notBackedUp(game: GameView): boolean {
   return !!game.store && !game.autoSync;
 }
 
+/**
+ * A Steam game that is backed up beside Steam Cloud, which doesn't sync it: it
+ * has none, or it is off. While that can't be told, it counts as syncing it, as
+ * it does with a game that is set to this.
+ */
+export function onlyBackedUp(game: { store?: GameView["store"] }): boolean {
+  const s = game.store;
+  return s?.mode === "backup" && (s.cloud === "none" || s.cloud === "off");
+}
+
+/**
+ * Saves written into the game from elsewhere may have Steam ask which to
+ * keep, which is said beforehand (`t.steamCloud.restoreNote`): Steam Cloud
+ * syncs it too, or it can't be told whether it does.
+ */
+export function steamMayAsk(game: { store?: GameView["store"] }): boolean {
+  return !!game.store && (game.store.mode !== "managed" || !!game.store.unsure);
+}
+
 export function syncRuleOf(game: GameView, paused: Overview["paused"]): SyncRule {
   if (notBackedUp(game)) return "none";
   if (paused) return "paused";
   if (!game.autoSync) return "off";
   if (game.store) {
-    if (game.store.mode === "managed") return game.store.wrapper ? "steamLaunch" : "background";
-    return "steamCloud";
+    if (game.store.mode !== "managed") return onlyBackedUp(game) ? "backupOnly" : "steamCloud";
+    if (game.store.unsure) return "uploadsOnly";
+    return game.store.wrapper ? "steamLaunch" : "background";
   }
   // Online auto-sync: the other devices' progress comes by itself too.
   if (game.auto.on) return "online";

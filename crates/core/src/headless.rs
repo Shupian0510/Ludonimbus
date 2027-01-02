@@ -230,6 +230,7 @@ fn steam_games(busy: &Busy, cfg: &AppConfig) {
                     tr!("Steam 云存档又打开了，之后只备份它的存档。", "Steam Cloud is on again; from now on its saves are only backed up."),
                 );
             }
+            Ok(Polled::Waits(report)) => hear(Told::Checked { game: g, report: &report, up: false }, false),
             Ok(Polled::Synced(out)) => log(format!("{}: background sync (no wrapper) {out:?}", g.key)),
             Err(e) => log(format!("{}: background sync (no wrapper) failed: {e:#}", g.key)),
         }

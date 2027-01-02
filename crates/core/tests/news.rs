@@ -10,6 +10,7 @@ use ludonimbus_core::localapi::Busy;
 use ludonimbus_core::news::{self, Round, Told};
 use ludonimbus_core::notices::{self, Teller};
 use ludonimbus_core::snapshot::Trigger;
+use ludonimbus_core::steam;
 use ludonimbus_core::sync::auto::{self, Doorbell};
 use ludonimbus_core::sync::{self, Ctx, Outcome, Resolution, Status};
 use std::cell::RefCell;
@@ -103,6 +104,7 @@ impl Device {
                     Ok(Outcome::Pulled { .. }) => "pulled",
                     Ok(Outcome::UpToDate) => "up to date",
                     Ok(Outcome::Conflict { .. }) => "conflict",
+                    Ok(Outcome::Skipped { .. }) => "left in the cloud",
                     _ => "other",
                 };
                 said.borrow_mut().push(format!("{} {what}", g.key));
@@ -169,18 +171,53 @@ fn what_a_round_does_and_tells() {
     pc.play("v3 on the PC");
     assert_eq!(deck.round(regular(HashSet::new())).1, vec!["tale CloudNewer"]);
     assert_eq!(deck.read(), "v1");
+
+    // One that Steam installed and Ludonimbus syncs does come by itself, while
+    // Steam Cloud is known to be off for it. While that can't be told, it waits
+    // for the user as well.
+    let steam = tmp.path().join("Steam");
+    let off = r#""UserRoamingConfigStore" { "Software" { "Valve" { "Steam" { "CloudEnabled" "0" } } } }"#;
+    for (file, text) in [(steam::sharedconfig_path(&steam, "1"), off), (steam::localconfig_path(&steam, "1"), r#""UserLocalConfigStore" { }"#)] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+    let installed_by_steam = |c: &mut AppConfig| {
+        c.game_mut("tale").unwrap().store = Some(StoreLink { account: "1".into(), appid: 4_000_000_001, mode: StoreMode::Managed, ..Default::default() });
+    };
+    deck.change(|c| c.steam.root = Some(steam.clone()));
+    deck.change(installed_by_steam);
+    pc.play("v4 on the PC");
+    assert_eq!(deck.round(regular(HashSet::new())).1, Vec::<String>::new());
+    assert_eq!(deck.round(asked()).2.unwrap().1, other);
+    let aside = tmp.path().join("aside");
+    fs::rename(&steam, &aside).unwrap();
+    pc.play("v5 on the PC");
+    assert_eq!(deck.round(regular(HashSet::new())).1, vec!["tale CloudNewer"]);
+    assert_eq!(deck.round(asked()).2.unwrap().1, text);
+    deck.change(|c| c.game_mut("tale").unwrap().store = None);
+
     // Online auto-sync on: it is brought here once the game has been closed
     // for a while, and silently.
     let ctx = pc.ctx();
     auto::set(&ctx, &ctx.game("tale").unwrap(), true).unwrap();
     let learning = Round { learn: true, quiet: HashSet::new(), regular: true, ..Default::default() };
     assert_eq!(deck.round(learning).1, vec!["choices"]);
-    pc.play("v4 on the PC");
+    pc.play("v6 on the PC");
     let not_yet = Round { quiet: HashSet::new(), regular: true, ..Default::default() };
     assert_eq!(deck.round(not_yet).1, Vec::<String>::new());
-    let (_, said, _) = deck.round(Round { full: true, ..regular(HashSet::new()) });
-    assert_eq!(said, vec!["tale pulled"]);
-    assert_eq!(deck.read(), "v4 on the PC");
+    let all = || Round { full: true, ..regular(HashSet::new()) };
+    assert_eq!(deck.round(all()).1, vec!["tale pulled"]);
+    assert_eq!(deck.read(), "v6 on the PC");
+    // Not while it can't be told whether Steam Cloud is off: it waits for the
+    // user, who is told as of a game that doesn't come by itself.
+    deck.change(installed_by_steam);
+    pc.play("v7 on the PC");
+    assert_eq!(deck.round(regular(HashSet::new())).1, vec!["tale left in the cloud", "tale CloudNewer"]);
+    assert_eq!(deck.read(), "v6 on the PC");
+    fs::rename(&aside, &steam).unwrap();
+    assert_eq!(deck.round(all()).1, vec!["tale pulled"]);
+    assert_eq!(deck.read(), "v7 on the PC");
+    deck.change(|c| c.game_mut("tale").unwrap().store = None);
 
     // Both played: the conflict is the user's, and told in Steam once.
     let mut teller = Teller::default();
@@ -193,15 +230,15 @@ fn what_a_round_does_and_tells() {
         all.into_iter().map(|(kind, key)| format!("{kind} {key}")).collect::<Vec<_>>()
     };
     assert_eq!(told(&cfg, &HashSet::new()), Vec::<String>::new());
-    pc.play("v5 on the PC");
-    deck.write("v5 on the Deck");
+    pc.play("v8 on the PC");
+    deck.write("v8 on the Deck");
     let (_, said, _) = deck.round(regular(HashSet::new()));
     assert_eq!(said, vec!["tale conflict"]);
     assert_eq!(told(&cfg, &HashSet::new()), vec!["conflict tale"]);
     assert_eq!(told(&cfg, &HashSet::new()), Vec::<String>::new());
 
     // Steam Cloud keeps its saves: nothing is said.
-    pc.play("v6 on the PC");
+    pc.play("v9 on the PC");
     deck.change(|c| {
         c.game_mut("tale").unwrap().store = Some(StoreLink { account: "1".into(), appid: 4_000_000_001, mode: StoreMode::Backup, ..Default::default() })
     });

@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText, type GameDevices, type GameSync, type Outcome, type Overview, type PlatformMark as Mark, type SyncBlock, type SyncDevice, type SyncRow as Row, type SyncVersion } from "../api";
 import { outcomeText } from "../format";
 import { msg, useT } from "../i18n";
+import { onlyBackedUp } from "../syncRule";
 import { useFlip } from "../useFlip";
 import { DeviceChip, learnDeviceKinds, PlatformMark } from "./kit";
 import { familyOf, variantLabel } from "./SaveLibrary";
@@ -151,8 +152,10 @@ export function useGameSync({ overview, current, disabled, onChanged, onOpen, on
     }
   };
 
-  // Steam Cloud syncs this version between the devices: Ludonimbus only keeps versions of its saves.
+  // Steam Cloud syncs this version between the devices, or nothing does: Ludonimbus only keeps versions of its saves.
   const bySteam = !!game?.store && game.store.mode !== "managed";
+  const byNobody = !!game && onlyBackedUp(game);
+  const [label, hint] = byNobody ? [s.syncRowBackup, s.syncHintBackup] : bySteam ? [s.syncRowSteam, s.syncHintSteam] : [s.syncRow, s.syncHint];
   const row = sync && ahead(sync.row, turning);
   const locked = disabled ? s.running : undefined;
   const busy = turning && (turning.id === "here" ? "here" : versionMark(turning.id));
@@ -160,7 +163,9 @@ export function useGameSync({ overview, current, disabled, onChanged, onOpen, on
   const nodes = game ? marks() : [];
   function marks(): SyncNode[] {
     const everyone = !row || row.with === "everyone";
-    const here: SyncNode = { id: "here", kind: "here", device: { name: overview.deviceName, here: true }, joined: row?.with === "nobody" ? null : "mine", title: s.hereOnly(overview.deviceName) };
+    // No line to a device whose progress never comes here.
+    const ours = byNobody ? null : "mine";
+    const here: SyncNode = { id: "here", kind: "here", device: { name: overview.deviceName, here: true }, joined: row?.with === "nobody" ? null : ours, title: s.hereOnly(overview.deviceName) };
     if (!row) return [here];
 
     // This device's own switch: there once another device has this version, or while it is off.
@@ -175,14 +180,14 @@ export function useGameSync({ overview, current, disabled, onChanged, onOpen, on
     }
 
     const devices = row.devices.map((d): SyncNode => {
-      const joined = d.on && row.with !== "nobody" ? "mine" : (row.with === "nobody" ? d.on : !d.line && row.with === "few") ? "others" : null;
+      const shares = d.on && row.with !== "nobody" ? "mine" : (row.with === "nobody" ? d.on : !d.line && row.with === "few") ? "others" : null;
       return {
         id: `dev:${d.name}:${d.key ?? ""}`,
         kind: "device",
         device: { name: d.name, kind: d.kind },
-        joined,
-        tag: joined ? undefined : s.offTag,
-        title: joined === "mine" ? (bySteam ? d.name : s.deviceOn(d.name)) : joined ? s.deviceOthers(d.name) : s.deviceOff(d.name),
+        joined: shares === "mine" ? ours : shares,
+        tag: shares ? undefined : s.offTag,
+        title: shares === "mine" ? (bySteam ? d.name : s.deviceOn(d.name)) : shares ? s.deviceOthers(d.name) : s.deviceOff(d.name),
       };
     });
 
@@ -288,7 +293,7 @@ export function useGameSync({ overview, current, disabled, onChanged, onOpen, on
   // first time, when the library says there is something to come.
   const others = nodes.length > 1 || (!!row && row.with !== "everyone");
   const expected = !sync && loading && (members.length > 1 || (devs?.devices.length ?? 0) > 0);
-  return { nodes, few, bySteam, loading: expected, shown: reads && (sync ? others : expected) };
+  return { nodes, few, label, hint, bySteam, loading: expected, shown: reads && (sync ? others : expected) };
 }
 
 export type GameSyncState = ReturnType<typeof useGameSync>;
@@ -366,7 +371,7 @@ export function SyncRow({ sync }: { sync: GameSyncState }) {
     <section className={`gsync${sync.bySteam ? " by-steam" : ""}`} aria-label={s.syncRow}>
       <span className="gsync-label">
         {sync.bySteam && <Icon name="steam" size={14} />}
-        {sync.bySteam ? s.syncRowSteam : s.syncRow} <Hint text={sync.bySteam ? s.syncHintSteam : s.syncHint} />
+        {sync.label} <Hint text={sync.hint} />
       </span>
       <div className="gsync-list" ref={list}>
         {sync.nodes.map((n) => (

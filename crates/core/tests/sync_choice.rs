@@ -295,7 +295,7 @@ fn syncs_say_what_they_left_in_the_cloud(root: &Path) {
     a.write("v2");
     let v2 = uploaded(a.sync(Trigger::AutoExit));
     match b.sync(Trigger::Passive) {
-        Outcome::Skipped { why, cloud } => {
+        Outcome::Skipped { why, cloud, .. } => {
             assert_eq!(why, Skip::NotByItself);
             assert_eq!(cloud.id, v2, "the version left in the cloud");
         }
@@ -316,7 +316,7 @@ fn syncs_say_what_they_left_in_the_cloud(root: &Path) {
     let v3 = uploaded(a.sync(Trigger::AutoExit));
     fs::remove_dir_all(b.install.join("save")).unwrap();
     assert_eq!(b.check().status, Status::SavesMissing);
-    assert_eq!(skipped(b.sync(Trigger::AutoExit)), Skip::SavesMissing);
+    assert_eq!(skipped(b.sync(Trigger::AutoExit)), Skip::SavesMissing { unsure: None });
     assert_eq!(pulled(b.take_cloud(Device::seen(&b.check()))), v3);
     assert_eq!(b.read(), "v3");
 }

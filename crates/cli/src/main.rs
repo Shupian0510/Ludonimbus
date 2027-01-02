@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 use ludonimbus_core::cloud::{self, oauth};
 use ludonimbus_core::config::{self, CloudConfig};
 use ludonimbus_core::snapshot::{self, Trigger};
+use ludonimbus_core::steamcloud::Cloud;
 use ludonimbus_core::sync::{self, Ctx, Resolution};
 use ludonimbus_core::{discover, games, join, ludusavi, paths, steam, steamcloud};
 use std::path::PathBuf;
@@ -208,12 +209,11 @@ fn steam_cloud(cmd: SteamCloudCmd) -> Result<()> {
                     a.name,
                     format!("{:?}", a.state),
                     a.sync_state.unwrap_or_else(|| "-".into()),
-                    if !a.cloud_used {
-                        "[没有 Steam 云] "
-                    } else if a.cloud_enabled {
-                        ""
-                    } else {
-                        "[Steam 云已关] "
+                    match a.cloud {
+                        Cloud::On => "",
+                        Cloud::Off => "[Steam 云已关] ",
+                        Cloud::None => "[没有 Steam 云] ",
+                        Cloud::Unsure => "[Steam 云说不准] ",
                     },
                     a.key.map(|k| format!("[已添加: {k}]")).unwrap_or_default()
                 );

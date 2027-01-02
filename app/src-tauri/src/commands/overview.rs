@@ -153,6 +153,22 @@ pub struct StoreView {
     mode: steamcloud::State,
     /// Its launch options are meant to go through the wrapper.
     wrapper: bool,
+    /// How Steam Cloud stands with it.
+    cloud: steamcloud::Cloud,
+    /// Why that can't be told just now. A game Ludonimbus syncs is only
+    /// uploaded until it can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    unsure: Option<steamcloud::Unsure>,
+}
+
+impl StoreView {
+    /// `None` for a game Steam didn't install.
+    fn of(g: &GameEntry, steam: &mut steamcloud::Look) -> Option<StoreView> {
+        let link = g.store.as_ref()?;
+        let (cloud, unsure) = steam.stands(g)?;
+        Some(StoreView { appid: link.appid, mode: steamcloud::state(g), wrapper: link.wrapper, cloud, unsure })
+    }
 }
 
 #[derive(Serialize, TS)]
@@ -196,6 +212,7 @@ fn game_view(
     families: &HashMap<String, String>,
     playtimes: &Playtimes,
     shelves: &BTreeMap<String, Vec<String>>,
+    steam: &mut steamcloud::Look,
 ) -> GameView {
     let adapter = g.adapter.as_deref().and_then(adapters::find);
     let eff = spec::effective(g);
@@ -275,10 +292,10 @@ fn game_view(
         link: g.game.clone(),
         joined: !g.bind.is_empty(),
         xbox_containers: ludonimbus_core::bind::has_wgs(&g.bind),
-        store: g.store.as_ref().map(|s| StoreView { appid: s.appid, mode: steamcloud::state(g), wrapper: s.wrapper }),
+        store: StoreView::of(g, steam),
         installed_by: installed_by(g),
         format: savelib::format_of(g),
-        auto_pull: auto_pull(g),
+        auto_pull: auto_pull(g, steam),
         auto,
         last_played,
         // Set over the game's versions once they are all known (`mark_current`).
@@ -328,8 +345,8 @@ fn mark_current(games: &mut [GameView], cloud_only: &mut [CloudOnlyView]) {
 /// Newer saves of the game's own line come here without the user: through
 /// Steam ([`sync::pulls_by_itself`]), or through Steam Cloud for a game
 /// kept backup only. Any other game waits for the user to take them.
-pub(crate) fn auto_pull(g: &GameEntry) -> bool {
-    sync::pulls_by_itself(g) || (g.auto_sync && g.backup_only())
+pub(crate) fn auto_pull(g: &GameEntry, steam: &mut steamcloud::Look) -> bool {
+    (g.auto_sync && g.backup_only()) || sync::pulls_by_itself(g, steam)
 }
 
 /// Online auto-sync of a game's save line, as its page shows it.
@@ -508,9 +525,14 @@ pub async fn get_overview() -> CmdResult<Overview> {
         let cached = savelib::cached(&cfg);
         let families = savelib::index(&cfg, &cached.games);
         let playtimes = Playtimes::new(&cfg, &families);
+        let mut look = steamcloud::Look::at(steam::root(&cfg));
         // An entry for Ludonimbus itself (added before scans left it out) stays hidden.
-        let mut games: Vec<GameView> =
-            cfg.games.iter().filter(|g| !games::is_ludonimbus(g)).map(|g| game_view(&cfg, g, &playing, &families, &playtimes, &cached.tags)).collect();
+        let mut games: Vec<GameView> = cfg
+            .games
+            .iter()
+            .filter(|g| !games::is_ludonimbus(g))
+            .map(|g| game_view(&cfg, g, &playing, &families, &playtimes, &cached.tags, &mut look))
+            .collect();
         let mut cloud_only = cloud_only_views(&cfg, &cached, &families, &playtimes, false);
         let deleted = cloud_only_views(&cfg, &cached, &families, &playtimes, true);
         mark_current(&mut games, &mut cloud_only);

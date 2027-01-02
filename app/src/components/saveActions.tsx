@@ -14,7 +14,7 @@ import { withActivity } from "../activity";
 import { api, errorText, seenOf, type GameView, type Outcome, type StatusReport } from "../api";
 import { outcomeText } from "../format";
 import { msg } from "../i18n";
-import { notBackedUp } from "../syncRule";
+import { notBackedUp, steamMayAsk } from "../syncRule";
 import { withSteamClosed } from "./steamAction";
 import { focusAnchor, type MenuItem, useUi } from "./ui";
 
@@ -24,7 +24,7 @@ export function writeNotes(game: GameView, check: StatusReport): string[] {
   return [
     game.xboxContainers ? t.saves.xboxNote : "",
     check.tooNew ? t.saves.tooNew(check.tooNew) : "",
-    game.store && game.store.mode !== "managed" ? t.steamCloud.restoreNote : "",
+    steamMayAsk(game) ? t.steamCloud.restoreNote : "",
   ].filter(Boolean);
 }
 

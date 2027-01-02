@@ -612,7 +612,7 @@ fn a_location_made_narrower_deletes_nothing_elsewhere() {
 
 fn missing(outcome: Outcome) -> String {
     match outcome {
-        Outcome::Skipped { why: Skip::SavesMissing, cloud } => cloud.id,
+        Outcome::Skipped { why: Skip::SavesMissing { .. }, cloud, .. } => cloud.id,
         other => panic!("expected the missing saves to be said, got {other:?}"),
     }
 }

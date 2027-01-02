@@ -29,7 +29,7 @@ function Compare({ compare, platforms }: { compare: PromptCompare; platforms: Re
   const offer = there.newer && !compare.conflict;
   const side = (s: PromptSide, mine: boolean, other?: PromptSide | null): Side => ({
     name: s.name,
-    byPlace: compare.conflict,
+    byPlace: compare.byPlace,
     role: mine ? "local" : "cloud",
     mark: platforms[s.platform],
     device: s.device,
@@ -41,7 +41,7 @@ function Compare({ compare, platforms }: { compare: PromptCompare; platforms: Re
     files: s.files,
     newer: s.newer,
     plain: compare.conflict,
-    tag: mine && offer ? t.sources.here : undefined,
+    tag: mine && offer && !compare.byPlace ? t.sources.here : undefined,
   });
   return (
     <SaveCompare

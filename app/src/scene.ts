@@ -40,6 +40,10 @@ export const SCENE_GAME: Record<string, string> = {
   "game-achievements": "bloodborne-lantern",
   "game-files": "fe-fortunes-weave",
   "game-steam-settings": "slay-the-spire",
+  // Ludonimbus syncs it, and it can't be told whether Steam Cloud is still off for it: only uploads for now.
+  "game-steam-unsure": "hades",
+  // Backed up, and it has no Steam Cloud: nothing syncs it.
+  "game-steam-no-cloud": "slay-the-spire",
   // Steam zeroed the shortcut's playtime: the offer to put it back.
   "game-steam-playtime": "zelda-oot-longshot",
   // The library's own samples (mock.ts `libraryExtras`): a Steam game set to 「不备份」, and the Steam
