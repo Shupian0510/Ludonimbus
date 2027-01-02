@@ -40,9 +40,8 @@
 启动前：两边都有新进度，选「使用本机存档」
   #393 Replaced at swap cloud-cache/<name>/<name>.json > read the saves: fails
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #9 .. swap cloud-cache/<name>/<name>.json > read state.json #11: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #12: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #13 .. swap cloud-cache/<name>/<name>.json > read state.json #15: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #16 .. swap cloud-cache/<name>/<name>.json > read state.json #17: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #12 .. swap cloud-cache/<name>/<name>.json > read pending #6: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #17: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #18: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #19: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #20: held
@@ -90,6 +89,7 @@
   #375 GoneOver at read lines/<game>.json .. read index > swap cloud-cache/<name>/<name>.json: held
   #375 GoneOver at write lines/<game>.json .. swap lines/<game>.json: held
   #375 GoneOver at swap lines/<game>.json > read cloud-cache/<name>/<name>.json .. read version > swap cloud-cache/<name>/<name>.json: held
+  #375 GoneOver at read version > read pending: held
   #375 GoneOver at remove staging/<name>/packs/<name>/pack-0.zip: held
   #375 GoneOver at remove staging/<name>/packs/<name>: held
   #375 GoneOver at swap b.sav > read the saves .. write b.sav > remove staging/<name>: held
@@ -106,6 +106,7 @@
   #382 Torn at swap a.sav .. swap c.sav: Bob plays b8
 
 启动前：别的设备刚传完就被结束，最新的一份还没写进索引
+  #384 Question at read b.sav > read state.json #2: fails
   #377 Torn at swap a.sav: held
   #377 Torn at swap b.sav: held
   #382 Replaced at read b.sav > read state.json .. swap a.sav.lnold: Bob plays b8
@@ -172,12 +173,13 @@
 
 「立即同步」：Switch 和模拟器，两边都有新进度，选「使用本机存档」
   #393 Replaced at swap cloud-cache/<name>/<name>.json > read the saves: fails
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #8 .. swap cloud-cache/<name>/<name>.json > read state.json #10: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #11 .. swap cloud-cache/<name>/<name>.json > read state.json #13: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #8 .. swap cloud-cache/<name>/<name>.json > write state.json #2: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #11 .. swap cloud-cache/<name>/<name>.json > read pending #5: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > lock state.lock #3 .. swap cloud-cache/<name>/<name>.json > write state.json #3: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #14 .. swap cloud-cache/<name>/<name>.json > read state.json #17: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #18 .. swap cloud-cache/<name>/<name>.json > read state.json #20: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #21: held
-  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #22 .. swap cloud-cache/<name>/<name>.json > read state.json #23: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > swap state.json #4 .. swap cloud-cache/<name>/<name>.json > read state.json #20: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #21 .. swap cloud-cache/<name>/<name>.json > read state.json #22: held
+  #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #23: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #24: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #25: held
   #384 Question at swap cloud-cache/<name>/<name>.json > read state.json #26: held
@@ -192,8 +194,10 @@
   #347 Choice at lock locks/sync-<game>.lock > read config.json .. write pending/<id>.shown > remove cloud-cache/<name>/<name>.json: Ann picks the folder with a8
 
 「全部同步」：云端的更新，留给用户取
+  #384 Question at remove owed/<game>.json > read state.json #2: fails
   #393 Page at remove owed/<game>.json > read the saves: fails
   #393 Page at swap lines/<game>.json > read the saves: held
+  #384 Question at after put device > write state.json: held
   #393 Page at remove owed/<game>.json > read the saves: held
 
 恢复旧的一份：本机的都传过
