@@ -122,6 +122,6 @@ Files that are left out are listed apart, each with its reason (not a save, no m
 
 It can't start while something is in the way, and it says what: the game or the Xbox app is running, this version has no saves on this PC yet (start the game once and save), files still need a slot, or the two versions keep their saves in different formats and no rule says how to convert them. If the save was written by a newer version of the game than the target has, you're warned: an older game can't read a newer save, so update the game first.
 
-Before anything is written, the target's current saves are kept, and you can "Undo" afterwards.
+Before anything is written, the target's current saves are kept, and you can "Undo" afterwards. How long they stay and how to go back later: see [Kept first](./convert.md#kept).
 
 "Save conversion" in the sidebar lists every game with several versions, and converts between two of them even when neither is in the library, see [Save conversion](./convert.md).

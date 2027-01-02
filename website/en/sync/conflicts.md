@@ -14,7 +14,7 @@ Ludonimbus shows "Save conflict" with both sides: which device saved the cloud's
 
 <!-- screenshot: runner-conflict (real-environment screenshot needed) -->
 
-**The side you don't choose stays under [Saves](./versions.md)** (source "Kept in a conflict"), so you can restore it at any time.
+**The side you don't choose stays under [Saves](./versions.md) for at least 30 days** (source "Kept in a conflict"), so you can restore it.
 
 ## In Ludonimbus
 

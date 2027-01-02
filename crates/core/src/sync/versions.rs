@@ -10,7 +10,7 @@ use super::gate::Gate;
 use super::housekeeping::{best_effort_housekeeping, ring, tell_base};
 use super::lock::lock_game;
 use super::publish::{flush, flush_while, ready_to_write, May};
-use super::queue::{stage_local, Played, Shot};
+use super::queue::{stage_local, still_there, Played, Shot};
 use super::run::fresh;
 use super::session::Session;
 use super::{local_of, note_replaced, Ctx, Outcome};
@@ -167,6 +167,7 @@ pub fn apply_external(ctx: &Ctx, game: &GameEntry, comment: &str, copy_of: Optio
     }
     let loc = local_of(&after, &state::game(&game.key));
     let Action::Push { bases, parent } = decide::settle(&loc, &s.line.view) else { return Ok(Outcome::NothingToSave) };
+    let parent = still_there(parent, &s.line.view);
     let (origin, played, device) = match copy_of {
         Some(c) => (c.origin, Played::Was(c.playtime), c.device),
         None => (None, Played::Now, String::new()),

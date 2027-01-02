@@ -16,6 +16,7 @@
 //! | locked snapshots and manual backups | 0.6 keeps them forever, and they have no pin until the migration writes one |
 //! | the newest snapshot of each platform | the saves tab shows it (section 10.2) |
 //! | the snapshot a device synced last, until that device has not been seen for 90 days | the base of that device's next upload |
+//! | a snapshot given up for another one (not chosen, or replaced by restoring), for 30 days from then on, and the two that say so | the user may have picked the wrong one |
 //!
 //! A snapshot made while the game was played ([`crate::sync::checkpoint`]) is
 //! let go once a later one of the same device follows it, unless one of the
@@ -29,10 +30,28 @@
 //! pinned, locked and manual ones take none.
 //!
 //! Snapshots on the side (made before a restore, the losing side of a
-//! conflict) are automatic snapshots too, because 0.6 has no rule of its
-//! own for them: `Trigger::is_pinned` is true for manual backups only. They
-//! take a place among the 20 and a day like the others, and go the same
-//! way.
+//! conflict) count as given up from the moment they were made. Of those a
+//! conflict leaves there after every session while nobody settles it, only
+//! the last of a device does. They are automatic snapshots too, because 0.6
+//! has no rule of its own for them: `Trigger::is_pinned` is true for manual
+//! backups only. They take a place among the 20 and a day like the others,
+//! and go the same way once their 30 days are over.
+//!
+//! Saves given up when a copy of them was put aside a while ago already are
+//! put aside once more ([`put_aside_before`]), and the new copy's origin
+//! names the one from before ([`v2::AGAIN`]). It is there for its 30 days
+//! and nothing else: it takes no place among the 20 and no day, and of
+//! several with the same saves the last one is enough.
+//!
+//! So no ordinary snapshot goes earlier than it would without the 30 days.
+//! Except:
+//!
+//! - A device with 1.1.1 or older doesn't know that origin. It counts such a
+//!   copy like the others, and while it cleans up as well, an ordinary
+//!   snapshot may go earlier.
+//! - When places get free, what stays as given up takes some of them, and
+//!   fewer ordinary ones may stay. That is after the user deleted snapshots;
+//!   rarely, after a star was taken off or the settings keep more than before.
 //!
 //! A manifest that can't be understood is not among a [`LineView`]'s
 //! snapshots, so it is never named here: what this build can't read, it
@@ -45,20 +64,29 @@
 //! ([`LineView::place`]).
 
 use super::line::LineView;
-use super::v2::IndexEntry;
+use super::v2::{self, IndexEntry};
 use crate::{config, vv};
-use chrono::{DateTime, Utc};
-use std::collections::{BTreeMap, BTreeSet};
+use chrono::{DateTime, Duration, Utc};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// A device that has not been seen for this many days no longer has its
 /// base kept. A device that stayed away for 60 days uploads a complete pack
 /// again instead of building on its base, so the 30 days between are slack.
 pub const DEVICE_DAYS: i64 = 90;
 
+/// A snapshot given up for another one stays this many days from then on,
+/// whatever the settings say.
+pub const GIVEN_UP_DAYS: i64 = 30;
+
 /// The trigger of a backup the user made by hand.
 const MANUAL: &str = "manual";
 /// The trigger of a snapshot made while the game was played.
 const PLAYING: &str = "playing";
+/// The trigger of a snapshot put in the place of another: restored, taken
+/// back, copied in.
+const RESTORED: &str = "restore";
+/// The trigger of the saves put aside while a conflict is open.
+const CONFLICT: &str = "conflict-keep";
 /// What 0.6 sets in a snapshot's own file when the user locks it.
 const LOCKED: &str = "locked";
 
@@ -120,6 +148,8 @@ pub enum Reason {
     Recent,
     /// The newest automatic snapshot of its day.
     Daily,
+    /// Given up for another one less than [`GIVEN_UP_DAYS`] ago.
+    GivenUp,
 }
 
 /// What [`plan`] decided. Every snapshot of the view is in exactly one of
@@ -151,6 +181,71 @@ fn asked_for(s: &IndexEntry) -> Vec<Reason> {
         why.push(Reason::Manual);
     }
     why
+}
+
+/// What the history of a line says about the snapshots in it, worked out
+/// once per plan: a line can have thousands, and each of them is asked about.
+struct History<'a> {
+    /// The snapshots another one went on from.
+    went_on: HashSet<&'a str>,
+    /// Those that can say what was given up for them, oldest first, each
+    /// with what it went on from. None: it names no snapshot.
+    ///
+    /// One whose parent is no longer there says nothing: what was played in
+    /// between may have been cleaned up (the snapshots made while playing
+    /// are). That is why one the user put in the place of the newest names
+    /// none then. Nor does one of 0.6: its vector only says when it was made
+    /// ([`super::line::legacy_vv`]), not what it has in it.
+    steps: Vec<(&'a IndexEntry, Option<&'a IndexEntry>)>,
+}
+
+impl<'a> History<'a> {
+    /// `all` is the whole line, oldest first.
+    fn of(all: &[&'a IndexEntry]) -> Self {
+        let by_id: HashMap<&str, &'a IndexEntry> = all.iter().map(|s| (s.id.as_str(), *s)).collect();
+        let (mut went_on, mut steps) = (HashSet::new(), Vec::new());
+        for o in all.iter().copied().filter(|o| !o.is_side()) {
+            // One that was restored is a copy of the snapshot its origin
+            // names; its parent may only say what was here before.
+            let from = match o.trigger == RESTORED {
+                true => o.origin.as_ref().map(|from| from.snapshot.as_str()).filter(|id| by_id.contains_key(id)),
+                false => o.parent.as_deref(),
+            };
+            went_on.extend(from);
+            let from = from.or(o.parent.as_deref());
+            let found = from.and_then(|id| by_id.get(id).copied());
+            if from.is_some() == found.is_some() && !o.vv.iter().all(|(d, _)| d.starts_with(vv::LEGACY)) {
+                steps.push((o, found));
+            }
+        }
+        History { went_on, steps }
+    }
+
+    /// Which snapshot `s` was given up for, if it was, and what that one
+    /// went on from: the first that covers `s` (`vv`) although what it went
+    /// on from doesn't. That may be one on the side: undoing a choice goes
+    /// back to it.
+    fn given_up_for(&self, s: &IndexEntry) -> Option<(&'a IndexEntry, Option<&'a IndexEntry>)> {
+        if s.is_side() || self.went_on.contains(s.id.as_str()) {
+            return None;
+        }
+        // Put in the place of `s` itself, or made from what doesn't have `s`
+        // in it.
+        let without = |o: &IndexEntry, from: &IndexEntry| (o.trigger == RESTORED && from.id == s.id) || !from.vv.contains(&s.vv);
+        self.steps.iter().copied().find(|(o, from)| o.vv.compare(&s.vv) == vv::Order::Newer && from.is_none_or(|from| without(o, from)))
+    }
+}
+
+/// Whether a snapshot was put aside beside the history a while ago, and its
+/// 30 days ([`GIVEN_UP_DAYS`]) are running: what is given up now needs one
+/// of its own. `side` and `created_at` are the snapshot's.
+pub fn put_aside_before(side: bool, created_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    side && now - created_at > Duration::hours(1)
+}
+
+/// Whether `s` was put aside once more because of that.
+fn put_aside_again(s: &IndexEntry) -> bool {
+    s.is_side() && s.origin.as_ref().is_some_and(|o| o.how == v2::AGAIN)
 }
 
 /// Decide what to delete from the line in `view`. `bases` are the snapshots
@@ -196,7 +291,8 @@ pub fn plan(view: &LineView, bases: &[DeviceBase], policy: &Policy, now: DateTim
     // rest are, the ones kept above and the ones on the side included: this
     // is the list 0.6 counts its 20 and its days in.
     // One made while the game was played, which a later one of the device
-    // followed: not one of them either, it takes no place among the 20.
+    // followed: not one of them either, it takes no place among the 20. Nor
+    // is one put aside once more.
     let passed = |s: &IndexEntry| {
         let follows = |o: &&IndexEntry| !o.is_side() && o.device_id == s.device_id && o.vv.compare(&s.vv) == vv::Order::Newer;
         s.trigger == PLAYING && !s.is_side() && all.iter().any(follows)
@@ -204,7 +300,7 @@ pub fn plan(view: &LineView, bases: &[DeviceBase], policy: &Policy, now: DateTim
     let mut autos: Vec<&IndexEntry> = Vec::new();
     for s in all.iter().rev() {
         let asked = asked_for(s);
-        if asked.is_empty() && !passed(s) {
+        if asked.is_empty() && !passed(s) && !put_aside_again(s) {
             autos.push(s);
         }
         for reason in asked {
@@ -221,6 +317,27 @@ pub fn plan(view: &LineView, bases: &[DeviceBase], policy: &Policy, now: DateTim
     for s in &autos {
         if (now - s.created_at).num_days() < policy.keep_daily_days && days.insert(s.created_at.date_naive()) {
             mark(s, Reason::Daily);
+        }
+    }
+
+    let lately = |at: DateTime<Utc>| now - at < Duration::days(GIVEN_UP_DAYS);
+    let history = History::of(&all);
+    for s in &all {
+        if s.is_side() {
+            // A conflict left open is put aside again after every session,
+            // and the same saves each time they are given up: the last one
+            // is enough.
+            let open = |o: &IndexEntry| s.trigger == CONFLICT && o.trigger == s.trigger && o.device_id == s.device_id && o.parent == s.parent;
+            let same = |o: &IndexEntry| put_aside_again(s) && put_aside_again(o) && o.content_hash == s.content_hash && !o.is_incomplete();
+            if lately(s.created_at) && !all.iter().any(|o| o.created_at > s.created_at && (open(o) || same(o))) {
+                mark(s, Reason::GivenUp);
+            }
+        } else if let Some((by, from)) = history.given_up_for(s).filter(|(by, _)| lately(by.created_at.max(s.created_at))) {
+            // The two that say so stay with it, or the next clean-up
+            // couldn't tell.
+            for e in [Some(*s), Some(by), from].into_iter().flatten() {
+                mark(e, Reason::GivenUp);
+            }
         }
     }
 

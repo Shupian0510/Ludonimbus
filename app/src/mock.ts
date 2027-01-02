@@ -2375,8 +2375,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           prompt: {
             title: L("Ludonimbus · 存档冲突", "Ludonimbus · Save conflict"),
             text: L(
-              "「Bloodborne」的存档在本机和云端都有新的改动。\n\n云端：GPD-Win-Mini 于 2026-11-24 21:30 保存（16 个文件，14.6 MB）\n本机：16 个文件，14.6 MB\n\n请选择这次要使用哪一份。没选的那份也会留在「存档」里，随时可以设回去。",
-              "Both this PC and the cloud have new changes to the saves of \"Bloodborne\".\n\nCloud: saved by GPD-Win-Mini at 2026-11-24 21:30 (16 files, 14.6 MB)\nThis PC: 16 files, 14.6 MB\n\nChoose which one to use this time. The other one stays under Saves and can be made current again at any time.",
+              "「Bloodborne」的存档在本机和云端都有新的改动。\n\n云端：GPD-Win-Mini 于 2026-11-24 21:30 保存（16 个文件，14.6 MB）\n本机：16 个文件，14.6 MB\n\n请选择这次要使用哪一份。没选的那份在「存档」里至少留 30 天，可以设回去。",
+              "Both this PC and the cloud have new changes to the saves of \"Bloodborne\".\n\nCloud: saved by GPD-Win-Mini at 2026-11-24 21:30 (16 files, 14.6 MB)\nThis PC: 16 files, 14.6 MB\n\nChoose which one to use this time. The other one stays under Saves for at least 30 days and can be made current again.",
             ),
             level: "warn",
             buttons: [

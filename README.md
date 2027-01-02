@@ -216,7 +216,7 @@ It uploads them: while Ludonimbus is in the tray, it notices when the game exits
 <details>
 <summary><b>I played on two PCs and the saves conflict. What now?</b></summary>
 
-Before the game starts you're asked whether to use the cloud's saves or this PC's. Both stay in the game's Saves tab, so you can switch back at any time.
+Before the game starts you're asked whether to use the cloud's saves or this PC's. Both stay in the game's Saves tab, the one you don't choose for at least 30 days, so you can switch back.
 </details>
 
 <details>

@@ -243,7 +243,8 @@ impl SnapshotSummary {
             side: entry.is_side(),
             incomplete: entry.is_incomplete(),
             playtime: entry.playtime(),
-            copied: entry.origin.as_ref().map(|o| o.how.clone()).unwrap_or_default(),
+            // Put aside once more is no copy of another version.
+            copied: entry.origin.as_ref().map(|o| o.how.clone()).filter(|how| how != crate::cloud::v2::AGAIN).unwrap_or_default(),
         }
     }
 }
